@@ -38,6 +38,11 @@ public partial class SidePanelsViewModel : ObservableObject
     /// <summary>Открыт ли проект: тогда <c>@product</c> выбирается из выпадающего списка продуктов, а не набирается.</summary>
     public bool HasProject => _workspace.Project is not null;
 
+    /// <summary>Имена ключей активного проекта — для выпадающего списка @keyref/@conkeyref.</summary>
+    public IReadOnlyList<string> KeyNames => _workspace.Project is { } project
+        ? project.Keys.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList()
+        : Array.Empty<string>();
+
     // ------------------------------------------------------------ атрибуты
 
     [ObservableProperty]
@@ -366,7 +371,9 @@ public sealed partial class AttributeRowViewModel : ObservableObject
         _node = node;
         Name = name;
         this.value = value;
-        Values = def is { Type: AttrType.Enumeration } ? def.Values : Array.Empty<string>();
+        Values = name is "keyref" or "conkeyref"
+            ? owner.KeyNames
+            : def is { Type: AttrType.Enumeration } ? def.Values : Array.Empty<string>();
         Description = def?.Description ?? string.Empty;
 
         // @product — значения выбираются из выпадающего списка продуктов проекта (можно несколько), а не набираются руками.

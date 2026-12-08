@@ -2340,6 +2340,24 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    /// <summary>@keyref/@conkeyref — значение выбирается из выпадающего списка ключей проекта, а не только набирается.</summary>
+    [AvaloniaFact]
+    public async Task KeyrefAttribute_OffersExistingKeys()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+
+        var keyword = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "keyword");
+        Assert.True(pane.FocusNode(keyword));
+        vm.SidePanels.RefreshAttributes();
+
+        vm.SidePanels.AddAttribute("keyref");
+        var row = vm.SidePanels.Attributes.First(a => a.Name == "keyref");
+        Assert.True(row.IsEnumeration, "keyref показывается выпадающим списком, а не только полем ввода");
+        Assert.Contains("product-name", row.Values);
+        window.Close();
+    }
+
     private async Task<(MainWindow Window, MainViewModel Vm)> OpenAsync()
     {
         var window = new MainWindow();
