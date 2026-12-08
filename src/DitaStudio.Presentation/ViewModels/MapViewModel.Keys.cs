@@ -37,6 +37,8 @@ public partial class MapViewModel
             return;
         }
 
+        pane.CommitPendingEdits();
+
         var keydef = BuildKeydef(ownerMap, result);
         pane.PushUndo(Loc.T("Msg_AddKey"));
 
@@ -56,6 +58,42 @@ public partial class MapViewModel
 
         Select(keydef, reveal: true);
         _shell.StatusText = Loc.T("Msg_Key0CreatedIn1", FirstKey(result.Keys), Path.GetFileName(ownerMap));
+    }
+
+    /// <summary>Изменить существующий ключ: тот же диалог, но с текущими значениями; узел заменяется в его карте.</summary>
+    public async Task EditKeydefAsync(KeyDefinition key)
+    {
+        var project = _workspace.Project;
+        if (project is null || key.Source.Parent is null)
+        {
+            return;
+        }
+
+        var result = await _ui.Dialogs.CreateKeyAsync(project, key);
+        if (result is null)
+        {
+            return;
+        }
+
+        var pane = OpenMapPane(mapPath: key.SourceMap);
+        if (pane is null)
+        {
+            return;
+        }
+
+        pane.CommitPendingEdits();
+        pane.PushUndo(Loc.T("Msg_EditKey"));
+
+        var replacement = KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, key.SourceMap);
+        var parent = key.Source.Parent;
+        var index = key.Source.IndexInParent;
+        key.Source.RemoveSelf();
+        parent.Insert(index, replacement);
+
+        AfterMapEdit(pane);
+        project.RebuildKeySpace();
+        _workspace.NotifyKeysChanged();
+        _shell.StatusText = Loc.T("Msg_Key0Updated", FirstKey(result.Keys));
     }
 
     private static string FirstKey(string keys) =>

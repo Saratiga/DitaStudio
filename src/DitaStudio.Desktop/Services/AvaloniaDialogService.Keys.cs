@@ -17,7 +17,7 @@ public sealed partial class AvaloniaDialogService
         FileFilter.All
     };
 
-    public async Task<KeyCreateResult?> CreateKeyAsync(DitaProject project)
+    public async Task<KeyCreateResult?> CreateKeyAsync(DitaProject project, KeyDefinition? existing = null)
     {
         var name = Input();
         name.Watermark = Loc.T("Key_NameHint");
@@ -75,6 +75,34 @@ public sealed partial class AvaloniaDialogService
         kind.SelectionChanged += (_, _) => RebuildValueFields();
         RebuildValueFields();
 
+        if (existing is not null)
+        {
+            name.Text = existing.Key;
+            var initialKind = DetectKind(existing);
+            kind.SelectedItem = kinds.First(c => c.Value == initialKind);
+            RebuildValueFields();
+            switch (initialKind)
+            {
+                case KeyKind.Text:
+                    text.Text = existing.KeyText ?? string.Empty;
+                    break;
+                case KeyKind.Topic:
+                    topicPath.Text = existing.Href ?? string.Empty;
+                    linkText.Text = existing.KeyText ?? string.Empty;
+                    break;
+                case KeyKind.External:
+                    url.Text = existing.Href ?? string.Empty;
+                    linkText.Text = existing.KeyText ?? string.Empty;
+                    break;
+                case KeyKind.Image:
+                    imagePath.Text = existing.Href ?? string.Empty;
+                    break;
+                case KeyKind.Glossary:
+                    glossaryPath.Text = existing.Href ?? string.Empty;
+                    break;
+            }
+        }
+
         var error = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
@@ -88,7 +116,19 @@ public sealed partial class AvaloniaDialogService
         bool TryBuild()
         {
             var keys = name.Text?.Trim();
+            error.IsVisible = false;
             var keyKind = (kind.SelectedItem as Choice<KeyKind>)?.Value ?? KeyKind.Text;
+            var firstName = (keys ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+            if (firstName.Length > 0 && project.Keys.TryGetValue(firstName, out var found))
+            {
+                if (existing is null || !ReferenceEquals(found.Source, existing.Source))
+                {
+                    error.Text = Loc.T(existing is null ? "Key_AlreadyExists" : "Key_NameTaken", firstName);
+                    error.IsVisible = true;
+                    return false;
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(keys))
             {
                 error.Text = Loc.T("Key_NameRequired");
@@ -145,7 +185,7 @@ public sealed partial class AvaloniaDialogService
         root.Children.Add(valuePanel);
         root.Children.Add(error);
 
-        var window = Shell(Loc.T("Key_DialogTitle"), root, 520);
+        var window = Shell(existing is null ? Loc.T("Key_DialogTitle") : Loc.T("Key_EditTitle"), root, 520);
 
         var ok = new Button
         {
@@ -183,6 +223,26 @@ public sealed partial class AvaloniaDialogService
 
         window.Opened += (_, _) => name.Focus();
         return await ShowAsync(window) ? result : null;
+    }
+
+    private static KeyKind DetectKind(KeyDefinition key)
+    {
+        if (string.IsNullOrEmpty(key.Href))
+        {
+            return KeyKind.Text;
+        }
+
+        if (key.Scope == "external")
+        {
+            return KeyKind.External;
+        }
+
+        if (key.Format is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp")
+        {
+            return KeyKind.Image;
+        }
+
+        return KeyKind.Topic; // глоссарий без format неотличим — редактируется как «Ссылка на топик»
     }
 
     /// <summary>Поле пути с кнопкой «Обзор…» справа, заполняющей его выбранным файлом.</summary>

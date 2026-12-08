@@ -527,9 +527,12 @@
                         <TextBlock DockPanel.Dock="Bottom" Margin="8,4,8,8" Classes="hint"
                                    Text="{Binding ProjectPanel.ScopedKeysHintText}"
                                    IsVisible="{Binding ProjectPanel.ScopedKeysHintVisible, FallbackValue=False}" />
-                        <Button DockPanel.Dock="Top" Margin="8,6,8,6" Padding="10,4" HorizontalAlignment="Left"
-                                Content="{loc:Tr Btn_AddKey}" Command="{Binding ProjectPanel.CreateKeyCommand}"
-                                ToolTip.Tip="{loc:Tr Tip_AddKey}" />
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,6,8,6" Spacing="6">
+                            <Button Padding="10,4" Content="{loc:Tr Btn_AddKey}" Command="{Binding ProjectPanel.CreateKeyCommand}"
+                                    ToolTip.Tip="{loc:Tr Tip_AddKey}" />
+                            <Button Padding="10,4" Content="{loc:Tr Btn_EditKey}" Command="{Binding ProjectPanel.EditKeyCommand}"
+                                    ToolTip.Tip="{loc:Tr Tip_EditKey}" />
+                        </StackPanel>
                         <DataGrid Name="KeysGrid" ItemsSource="{Binding ProjectPanel.Keys}" SelectedItem="{Binding ProjectPanel.SelectedKey}" DoubleTapped="OnKeyDoubleTapped">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="{loc:Tr Col_Key}" Width="110" Binding="{Binding Key}" />

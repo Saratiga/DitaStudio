@@ -5319,4 +5319,25 @@
   <data name="Msg_OpenAProjectAndSelectAMap" xml:space="preserve">
     <value>Откройте проект и выберите карту, чтобы создать ключ.</value>
   </data>
+  <data name="Btn_EditKey" xml:space="preserve">
+    <value>Изменить…</value>
+  </data>
+  <data name="Tip_EditKey" xml:space="preserve">
+    <value>Изменить выбранный ключ</value>
+  </data>
+  <data name="Key_EditTitle" xml:space="preserve">
+    <value>Изменить ключ</value>
+  </data>
+  <data name="Key_AlreadyExists" xml:space="preserve">
+    <value>Ключ «{0}» уже существует — отредактируйте его, а не создавайте заново.</value>
+  </data>
+  <data name="Key_NameTaken" xml:space="preserve">
+    <value>Имя «{0}» уже занято другим ключом.</value>
+  </data>
+  <data name="Msg_EditKey" xml:space="preserve">
+    <value>Изменение ключа</value>
+  </data>
+  <data name="Msg_Key0Updated" xml:space="preserve">
+    <value>Ключ «{0}» изменён</value>
+  </data>
 </root>

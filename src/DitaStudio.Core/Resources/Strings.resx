@@ -5319,4 +5319,25 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_OpenAProjectAndSelectAMap" xml:space="preserve">
     <value>Open a project and select a map to create a key.</value>
   </data>
+  <data name="Btn_EditKey" xml:space="preserve">
+    <value>Edit…</value>
+  </data>
+  <data name="Tip_EditKey" xml:space="preserve">
+    <value>Edit the selected key</value>
+  </data>
+  <data name="Key_EditTitle" xml:space="preserve">
+    <value>Edit key</value>
+  </data>
+  <data name="Key_AlreadyExists" xml:space="preserve">
+    <value>Key “{0}” already exists — edit it instead of creating a new one.</value>
+  </data>
+  <data name="Key_NameTaken" xml:space="preserve">
+    <value>The name “{0}” is already used by another key.</value>
+  </data>
+  <data name="Msg_EditKey" xml:space="preserve">
+    <value>Edit key</value>
+  </data>
+  <data name="Msg_Key0Updated" xml:space="preserve">
+    <value>Key “{0}” updated</value>
+  </data>
 </root>

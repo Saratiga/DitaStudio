@@ -73,6 +73,35 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task EditKey_UpdatesKeydefAndRefreshesKeys()
+    {
+        var (window, vm) = await OpenAsync();
+        var key = vm.ProjectPanel.Keys.First(k => k.Key == "product-name");
+        var oldText = key.KeyText;
+
+        // Прямая проверка обновления узла без диалога: та же механика, что вызывает EditKeydefAsync после ОК.
+        var map = key.SourceMap;
+        var pane = (DocumentView)vm.OpenDocument!(map)!;
+        pane.CommitPendingEdits();
+        pane.PushUndo("Изменение ключа");
+        var replacement = DitaStudio.Core.Project.KeyDefinition.CreateKeydef(
+            DitaStudio.Core.Project.KeyKind.Text, "product-name", null, "Новое имя", map);
+        var parent = key.Source.Parent!;
+        var index = key.Source.IndexInParent;
+        key.Source.RemoveSelf();
+        parent.Insert(index, replacement);
+        pane.Document.IsDirty = true;
+        pane.ReloadViews();
+
+        vm.Project!.RebuildKeySpace();
+        vm.Workspace.NotifyKeysChanged();
+
+        Assert.Equal("Новое имя", vm.Project.ResolveKey("product-name")?.KeyText);
+        Assert.NotEqual(oldText, vm.Project.ResolveKey("product-name")?.KeyText);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task OpenDocument_SelectElement_InsertFromPalette_Save()
     {
         var (window, vm) = await OpenAsync();

@@ -261,6 +261,16 @@ public partial class ProjectViewModel : ObservableObject
     [RelayCommand]
     private void CreateKey() => _map.AddKeydefCommand.Execute(null);
 
+    /// <summary>«Изменить ключ» со вкладки «Ключи» — тот же диалог с текущими значениями выбранного ключа.</summary>
+    [RelayCommand]
+    private async Task EditKey()
+    {
+        if (SelectedKey is { } key)
+        {
+            await _map.EditKeydefAsync(key);
+        }
+    }
+
     /// <summary>Подключает другой проект как источник ключей (мультипроектный workspace):
     /// его карты не публикуются вместе с текущим проектом, но keyref/conref на ключ, которого
     /// нет в своём проекте, теперь ищется и там. Связь сохраняется вместе с проектом.</summary>
