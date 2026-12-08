@@ -199,6 +199,47 @@ internal static partial class CoreChecks
         Check(bare.Children.Count == 0, "ключ без значения: без дочерних элементов");
     }
 
+    internal static void KeydefKindBuilderTests()
+    {
+        Section("KeyDefinition.CreateKeydef(KeyKind, ...): маппинг типа в узел keydef");
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var map = Path.Combine(root, "map.ditamap");
+
+        try
+        {
+            var text = KeyDefinition.CreateKeydef(KeyKind.Text, "product", null, "СЕ207 R7", map);
+            Check(text.FirstElement("topicmeta")?.FirstElement("keywords")?.FirstElement("keyword")?.InnerText == "СЕ207 R7",
+                "текстовый ключ: значение в keywords/keyword");
+            Check(text.GetAttribute("href") is null, "текстовый ключ без href");
+
+            var topic = KeyDefinition.CreateKeydef(KeyKind.Topic, "install", Path.Combine(root, "tasks", "install.dita"), "Установка", map);
+            Check(topic.GetAttribute("href") == "tasks/install.dita", "ссылка на топик: абсолютный путь пересчитан относительно карты");
+            Check(topic.FirstElement("topicmeta")?.FirstElement("navtitle")?.InnerText == "Установка", "заголовок ссылки в navtitle");
+
+            var topicRelative = KeyDefinition.CreateKeydef(KeyKind.Topic, "install2", "tasks/install.dita", null, map);
+            Check(topicRelative.GetAttribute("href") == "tasks/install.dita", "уже относительный href не пересчитывается (режим редактирования)");
+
+            var external = KeyDefinition.CreateKeydef(KeyKind.External, "site", "https://example.com", "сайт", map);
+            Check(external.GetAttribute("href") == "https://example.com" &&
+                  external.GetAttribute("scope") == "external" && external.GetAttribute("format") == "html",
+                "внешний адрес: href/scope/format");
+
+            var image = KeyDefinition.CreateKeydef(KeyKind.Image, "logo", Path.Combine(root, "images", "logo.png"), null, map);
+            Check(image.GetAttribute("href") == "images/logo.png" && image.GetAttribute("format") == "png",
+                "изображение: относительный путь и format из расширения");
+
+            var glossary = KeyDefinition.CreateKeydef(KeyKind.Glossary, "plc", Path.Combine(root, "glossary", "plc.dita"), null, map);
+            Check(glossary.GetAttribute("href") == "glossary/plc.dita" && glossary.GetAttribute("format") is null,
+                "глоссарий: href без format");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
     internal static void MultiProjectWorkspaceTests()
     {
         Section("Мультипроектный workspace (проекты-источники ключей)");

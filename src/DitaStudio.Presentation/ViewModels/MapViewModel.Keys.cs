@@ -61,45 +61,7 @@ public partial class MapViewModel
     private static string FirstKey(string keys) =>
         keys.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? keys;
 
-    /// <summary>Превращает результат диалога в узел <c>keydef</c>; пути файлов пересчитываются относительно карты.</summary>
-    private static DitaNode BuildKeydef(string mapPath, KeyCreateResult result)
-    {
-        string? href = null;
-        string? scope = null;
-        string? format = null;
-        string? keyword = null;
-        string? navtitle = null;
-
-        switch (result.Kind)
-        {
-            case KeyKind.Text:
-                keyword = result.Text;
-                break;
-            case KeyKind.Topic:
-                href = RefResolver.MakeRelative(mapPath, result.Href!);
-                navtitle = string.IsNullOrWhiteSpace(result.Text) ? null : result.Text;
-                break;
-            case KeyKind.External:
-                href = result.Href;
-                scope = "external";
-                format = "html";
-                keyword = string.IsNullOrWhiteSpace(result.Text) ? null : result.Text;
-                break;
-            case KeyKind.Image:
-                href = RefResolver.MakeRelative(mapPath, result.Href!);
-                format = ImageFormatOf(result.Href!);
-                break;
-            case KeyKind.Glossary:
-                href = RefResolver.MakeRelative(mapPath, result.Href!);
-                break;
-        }
-
-        return KeyDefinition.CreateKeydef(result.Keys, href, scope, format, keyword, navtitle);
-    }
-
-    private static string? ImageFormatOf(string href)
-    {
-        var ext = Path.GetExtension(href).TrimStart('.').ToLowerInvariant();
-        return ext is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp" ? ext : null;
-    }
+    /// <summary>Превращает результат диалога в узел <c>keydef</c>; пути файлов пересчитываются относительно карты в ядре.</summary>
+    private static DitaNode BuildKeydef(string mapPath, KeyCreateResult result) =>
+        KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, mapPath);
 }

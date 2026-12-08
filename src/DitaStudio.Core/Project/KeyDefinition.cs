@@ -2,6 +2,16 @@ using DitaStudio.Core.Model;
 
 namespace DitaStudio.Core.Project;
 
+/// <summary>Тип ключа — что стоит за именем в <c>keydef</c>.</summary>
+public enum KeyKind
+{
+    Text,
+    Topic,
+    External,
+    Image,
+    Glossary
+}
+
 /// <summary>Определение ключа из карты (keydef или topicref с @keys).</summary>
 public sealed class KeyDefinition
 {
@@ -109,5 +119,63 @@ public sealed class KeyDefinition
 
         keydef.Add(meta);
         return keydef;
+    }
+
+    /// <summary>
+    /// Собирает <c>keydef</c> по типу ключа. <paramref name="href"/> — путь файла («Топик»/«Изображение»/
+    /// «Глоссарий», пересчитывается относительно <paramref name="mapPath"/>, если задан абсолютным) или внешний адрес;
+    /// <paramref name="text"/> — текст ключа («Текст»), заголовок ссылки («Топик») или текст внешней ссылки.
+    /// </summary>
+    public static DitaNode CreateKeydef(KeyKind kind, string keys, string? href, string? text, string? mapPath)
+    {
+        string? h = null, scope = null, format = null, keyword = null, navtitle = null;
+        switch (kind)
+        {
+            case KeyKind.Text:
+                keyword = text;
+                break;
+            case KeyKind.Topic:
+                h = Relativize(mapPath, href);
+                navtitle = EmptyToNull(text);
+                break;
+            case KeyKind.External:
+                h = href;
+                scope = "external";
+                format = "html";
+                keyword = EmptyToNull(text);
+                break;
+            case KeyKind.Image:
+                h = Relativize(mapPath, href);
+                format = ImageFormatOf(href);
+                break;
+            case KeyKind.Glossary:
+                h = Relativize(mapPath, href);
+                break;
+        }
+
+        return CreateKeydef(keys, h, scope, format, keyword, navtitle);
+    }
+
+    private static string? Relativize(string? mapPath, string? href)
+    {
+        if (string.IsNullOrWhiteSpace(href) || string.IsNullOrWhiteSpace(mapPath) || RefResolver.IsExternal(href))
+        {
+            return href;
+        }
+
+        return System.IO.Path.IsPathRooted(href) ? RefResolver.MakeRelative(mapPath, href) : href;
+    }
+
+    private static string? EmptyToNull(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    private static string? ImageFormatOf(string? href)
+    {
+        if (string.IsNullOrWhiteSpace(href))
+        {
+            return null;
+        }
+
+        var ext = System.IO.Path.GetExtension(href).TrimStart('.').ToLowerInvariant();
+        return ext is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp" ? ext : null;
     }
 }
