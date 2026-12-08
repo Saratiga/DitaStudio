@@ -5340,4 +5340,7 @@
   <data name="Msg_Key0Updated" xml:space="preserve">
     <value>Ключ «{0}» изменён</value>
   </data>
+  <data name="Msg_KeyNotAKeydef" xml:space="preserve">
+    <value>Этот ключ определён на topicref, а не на keydef — измените его в исходном коде карты.</value>
+  </data>
 </root>

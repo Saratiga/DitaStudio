@@ -69,6 +69,12 @@ public partial class MapViewModel
             return;
         }
 
+        if (key.Source.Name != "keydef")
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotAKeydef");
+            return;
+        }
+
         var result = await _ui.Dialogs.CreateKeyAsync(project, key);
         if (result is null)
         {

@@ -5340,4 +5340,7 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_Key0Updated" xml:space="preserve">
     <value>Key “{0}” updated</value>
   </data>
+  <data name="Msg_KeyNotAKeydef" xml:space="preserve">
+    <value>This key is defined on a topicref, not a keydef — edit it in the map's source code.</value>
+  </data>
 </root>
