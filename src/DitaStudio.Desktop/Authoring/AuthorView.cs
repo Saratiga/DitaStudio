@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Presentation.Authoring;
 using DitaStudio.Core.Localization;
@@ -95,6 +96,9 @@ public sealed partial class AuthorView : UserControl
     private static void OnWindowDeactivated(object? sender, EventArgs e) => AuthorMenus.Close();
 
     public DitaDocument? Document { get; private set; }
+
+    /// <summary>Проект документа — для разрешения текста ключей в подписях плашек. Выставляет DocumentView.</summary>
+    public DitaProject? Project { get; set; }
 
     /// <summary>Операции «Автора» для общих ViewModel'ей (IAuthorSurface).</summary>
     public AuthorSurfaceBase Surface { get; }

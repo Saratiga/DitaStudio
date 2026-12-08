@@ -865,7 +865,7 @@ public sealed class InlineContent
     // ---------------------------------------------------------------- подписи плашек
 
     /// <summary>Подпись плашки — как в WPF-версии.</summary>
-    public static string DescribeChip(DitaNode node)
+    public static string DescribeChip(DitaNode node, Func<string, string?>? resolveKeyText = null)
     {
         if (node.Kind == NodeKind.Comment)
         {
@@ -907,6 +907,13 @@ public sealed class InlineContent
         if (node.HasAttribute("conref") || node.HasAttribute("conkeyref"))
         {
             return $"⇗ {node.Name}";
+        }
+
+        if (resolveKeyText is not null && node.Children.Count == 0 &&
+            node.GetAttribute("keyref") is { Length: > 0 } keyref)
+        {
+            var resolved = resolveKeyText(keyref);
+            return resolved is { Length: > 0 } ? resolved : $"◆ {keyref}";
         }
 
         var text = node.InnerText.Trim();

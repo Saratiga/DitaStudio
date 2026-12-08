@@ -1272,6 +1272,9 @@ public sealed class BlockEditor : TextEditor
     /// <summary>Свой вид плашки (например, картинка вместо подписи); null — обычная плашка.</summary>
     public Func<DitaNode, Control?>? ChipFactory { get; set; }
 
+    /// <summary>Разрешает имя ключа в его текст — для подписи плашки пустого keyref. null — не разрешать.</summary>
+    public Func<string, string?>? KeyTextResolver { get; set; }
+
     /// <summary>Щелчок по плашке (без протаскивания): интерфейс открывает правку её атрибутов.</summary>
     public event EventHandler<ChipClickedEventArgs>? ChipClicked;
 
@@ -1334,7 +1337,7 @@ public sealed class BlockEditor : TextEditor
             return custom;
         }
 
-        var label = node is null ? "?" : InlineContent.DescribeChip(node);
+        var label = node is null ? "?" : InlineContent.DescribeChip(node, KeyTextResolver);
         var chip = new Border
         {
             Background = ThemeBrush("EditorChipBackground"),

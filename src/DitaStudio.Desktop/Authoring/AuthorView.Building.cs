@@ -458,6 +458,7 @@ public sealed partial class AuthorView
             ? new ResizableImage(bitmap, ResizableImage.WidthFromAttributes(chip.GetAttribute("width"), chip.GetAttribute("height"), bitmap),
                 480, 240, width => ResizeImage(chip, width, editor))
             : null;
+        editor.KeyTextResolver = key => Project is { } p ? p.ResolveKey(key)?.KeyText : null;
         editor.Focused += (_, _) =>
         {
             ClearInsertPoint(); // курсор в тексте — черта между блоками убирается
