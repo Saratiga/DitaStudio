@@ -68,6 +68,15 @@ public sealed class KeyDefinition
         }
     }
 
+    /// <summary>Ключ ведёт на изображение: <c>format</c> или расширение <c>href</c> — картинка.</summary>
+    public bool IsImage =>
+        Format is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp" ||
+        (Href is not null && ImageFormatOf(Href) is not null);
+
+    /// <summary>Элемент, которым ссылаются на этот ключ в тексте топика: <c>keyword</c> (текст),
+    /// <c>image</c> (картинка) или <c>xref</c> (ссылка на топик/адрес).</summary>
+    public string ReferenceElement => string.IsNullOrEmpty(Href) ? "keyword" : IsImage ? "image" : "xref";
+
     public override string ToString() => $"{Key} -> {Href}";
 
     /// <summary>

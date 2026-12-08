@@ -261,6 +261,44 @@ public partial class InsertViewModel
         _docs.RefreshAllTabTitles();
     }
 
+    /// <summary>Вставляет ссылку через ключ: выбирается ключ, на месте курсора ставится пустой элемент с keyref
+    /// (keyword — текст, xref — ссылка, image — картинка), без заготовки текста.</summary>
+    [RelayCommand]
+    private async Task InsertKey()
+    {
+        var pane = _docs.Current;
+        var project = _workspace.Project;
+        if (pane is null || project is null)
+        {
+            return;
+        }
+
+        if (project.Keys.Count == 0)
+        {
+            _shell.StatusText = Loc.T("Msg_NoKeysInProject");
+            return;
+        }
+
+        var key = await _ui.Dialogs.PickKeyAsync(project);
+        if (key is null)
+        {
+            return;
+        }
+
+        pane.Mode = EditorMode.Author;
+        var element = DitaNode.Element(key.ReferenceElement);
+        element.SetAttribute("keyref", key.Key);
+
+        if (!pane.Author.InsertInlineNode(element))
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInTheText");
+            return;
+        }
+
+        _docs.RefreshAllTabTitles();
+        _shell.StatusText = Loc.T("Msg_KeyInserted0", key.Key);
+    }
+
     [RelayCommand]
     private async Task RenameId()
     {

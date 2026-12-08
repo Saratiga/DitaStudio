@@ -85,6 +85,7 @@
                 <MenuItem Header="{loc:Tr Menu_ImageAsFigure}" Command="{Binding Insert.WrapImageAsFigureCommand}" />
                 <MenuItem Header="{loc:Tr Menu_ToggleCaption}" Command="{Binding Insert.ToggleCaptionCommand}" />
                 <MenuItem Header="{loc:Tr Menu_CrossReference}" Command="{Binding Insert.InsertXrefCommand}" />
+                <MenuItem Header="{loc:Tr Menu_InsertKey}" Command="{Binding Insert.InsertKeyCommand}" />
                 <Separator />
                 <MenuItem Header="{loc:Tr Menu_Bold}" Command="{Binding Insert.FormatBoldCommand}" InputGesture="Ctrl+B" />
                 <MenuItem Header="{loc:Tr Menu_Italic}" Command="{Binding Insert.FormatItalicCommand}" InputGesture="Ctrl+I" />
@@ -245,6 +246,7 @@
                 <Button Classes="tool" Name="CodeButton" Content="&lt;/&gt;" FontFamily="{DynamicResource MonoFont}" FontSize="12" Command="{Binding Insert.FormatCodeCommand}" ToolTip.Tip="{loc:Tr Menu_InlineCode}" />
                 <Rectangle Classes="separator" />
                 <Button Classes="tool" Content="🔗" Command="{Binding Insert.InsertXrefCommand}" ToolTip.Tip="{loc:Tr Menu_CrossReference}" />
+                <Button Classes="tool" Content="🔑" Command="{Binding Insert.InsertKeyCommand}" ToolTip.Tip="{loc:Tr Menu_InsertKey}" />
                 <Button Classes="tool" Content="🖼" Command="{Binding Insert.InsertImageCommand}" ToolTip.Tip="{loc:Tr Menu_InsertImage}" />
                 <Button Classes="tool" Content="¹" FontWeight="Bold" Command="{Binding Insert.InsertFootnoteCommand}" ToolTip.Tip="{loc:Tr Tip_FootnoteAtCursor}" />
                 <Button Classes="tool" Name="EquationButton" ToolTip.Tip="{loc:Tr Tip_Equation}">

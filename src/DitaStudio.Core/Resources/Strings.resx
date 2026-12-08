@@ -5343,4 +5343,19 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_KeyNotAKeydef" xml:space="preserve">
     <value>This key is defined on a topicref, not a keydef — edit it in the map's source code.</value>
   </data>
+  <data name="Menu_InsertKey" xml:space="preserve">
+    <value>Key…</value>
+  </data>
+  <data name="Key_PickTitle" xml:space="preserve">
+    <value>Insert key</value>
+  </data>
+  <data name="Key_PickFilter" xml:space="preserve">
+    <value>Search keys…</value>
+  </data>
+  <data name="Msg_KeyInserted0" xml:space="preserve">
+    <value>Key “{0}” inserted</value>
+  </data>
+  <data name="Msg_NoKeysInProject" xml:space="preserve">
+    <value>The project has no keys. Create them on the Keys tab.</value>
+  </data>
 </root>

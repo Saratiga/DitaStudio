@@ -245,6 +245,67 @@ public sealed partial class AvaloniaDialogService
         return KeyKind.Topic; // глоссарий без format неотличим — редактируется как «Ссылка на топик»
     }
 
+    /// <summary>Окно выбора ключа проекта: фильтр + список «имя — значение/цель»; двойной щелчок выбирает.</summary>
+    public async Task<KeyDefinition?> PickKeyAsync(DitaProject project)
+    {
+        var keys = project.Keys.Values
+            .OrderBy(k => k.Key, StringComparer.Ordinal)
+            .Select(k => new Choice<KeyDefinition>(k, DescribeKey(k)))
+            .ToList();
+
+        var filter = new TextBox { Padding = new Thickness(4, 3, 4, 3), Margin = new Thickness(0, 0, 0, 8) };
+        filter.Watermark = Loc.T("Key_PickFilter");
+        var list = new ListBox { MinHeight = 220 };
+
+        void Refill()
+        {
+            var query = (filter.Text ?? string.Empty).Trim();
+            list.ItemsSource = query.Length == 0
+                ? keys
+                : keys.Where(c => c.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        filter.TextChanged += (_, _) => Refill();
+        list.ItemsSource = keys;
+        list.SelectedIndex = keys.Count > 0 ? 0 : -1;
+
+        KeyDefinition? result = null;
+        var root = new DockPanel { Margin = new Thickness(16) };
+        var window = Shell(Loc.T("Key_PickTitle"), root, 560, 480, autoHeight: false);
+        var buttons = Buttons(window, () =>
+        {
+            if (list.SelectedItem is Choice<KeyDefinition> chosen)
+            {
+                result = chosen.Value;
+            }
+        }, Loc.T("Author_Paste"));
+        AcceptOnDoubleTap(list, buttons);
+
+        DockPanel.SetDock(filter, Dock.Top);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        root.Children.Add(filter);
+        root.Children.Add(buttons);
+        root.Children.Add(list);
+
+        window.Opened += (_, _) => filter.Focus();
+        return await ShowAsync(window) ? result : null;
+    }
+
+    private static string DescribeKey(KeyDefinition key)
+    {
+        if (key.IsImage)
+        {
+            return $"🖼 {key.Key} — {key.Href}";
+        }
+
+        if (!string.IsNullOrEmpty(key.Href))
+        {
+            return $"{key.Key} — {key.Href}";
+        }
+
+        return string.IsNullOrEmpty(key.KeyText) ? key.Key : $"{key.Key} — {key.KeyText}";
+    }
+
     /// <summary>Поле пути с кнопкой «Обзор…» справа, заполняющей его выбранным файлом.</summary>
     private DockPanel PickRow(DitaProject project, TextBox target, IReadOnlyList<FileFilter> filters, string title)
     {

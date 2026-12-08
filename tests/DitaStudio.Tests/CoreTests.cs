@@ -58,6 +58,7 @@ public sealed class CoreTests
     [Fact] public void KeyDefinitionMiscTests() => Run(CoreChecks.KeyDefinitionMiscTests);
     [Fact] public void KeydefBuilderTests() => Run(CoreChecks.KeydefBuilderTests);
     [Fact] public void KeydefKindBuilderTests() => Run(CoreChecks.KeydefKindBuilderTests);
+    [Fact] public void KeyReferenceElementTests() => Run(CoreChecks.KeyReferenceElementTests);
     [Fact] public void MultiProjectWorkspaceTests() => Run(CoreChecks.MultiProjectWorkspaceTests);
     [Fact] public void ValidationAndAnchorFixTests() => Run(CoreChecks.ValidationAndAnchorFixTests);
     [Fact] public void RelTableTests() => Run(CoreChecks.RelTableTests);

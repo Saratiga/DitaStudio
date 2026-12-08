@@ -5343,4 +5343,19 @@
   <data name="Msg_KeyNotAKeydef" xml:space="preserve">
     <value>Этот ключ определён на topicref, а не на keydef — измените его в исходном коде карты.</value>
   </data>
+  <data name="Menu_InsertKey" xml:space="preserve">
+    <value>Ключ…</value>
+  </data>
+  <data name="Key_PickTitle" xml:space="preserve">
+    <value>Вставить ключ</value>
+  </data>
+  <data name="Key_PickFilter" xml:space="preserve">
+    <value>Поиск по ключам…</value>
+  </data>
+  <data name="Msg_KeyInserted0" xml:space="preserve">
+    <value>Ключ «{0}» вставлен</value>
+  </data>
+  <data name="Msg_NoKeysInProject" xml:space="preserve">
+    <value>В проекте нет ключей. Создайте их на вкладке «Ключи».</value>
+  </data>
 </root>

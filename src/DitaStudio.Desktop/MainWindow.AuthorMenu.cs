@@ -481,6 +481,7 @@ public partial class MainWindow
             CommandItem(Loc.T("Menu_ToggleCaption"), insert.ToggleCaptionCommand),
             CommandItem(Loc.T("Menu_CaptionNameItem"), insert.RenameCaptionCommand),
             CommandItem(Loc.T("Menu_CrossReference"), insert.InsertXrefCommand),
+            CommandItem(Loc.T("Menu_InsertKey"), insert.InsertKeyCommand),
             CommandItem(Loc.T("Menu_InsertTable"), insert.InsertTableCommand),
             new Separator(),
             ElementsItem(Loc.T("Win_IntoTheLineOfText"), inline),

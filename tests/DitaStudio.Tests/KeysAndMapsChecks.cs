@@ -240,6 +240,29 @@ internal static partial class CoreChecks
         }
     }
 
+    internal static void KeyReferenceElementTests()
+    {
+        Section("KeyDefinition.ReferenceElement: элемент для вставки keyref по типу ключа");
+
+        var node = DitaNode.Element("keydef");
+
+        var text = new KeyDefinition("product", null, null, node, "map.ditamap", null, null);
+        Check(text.ReferenceElement == "keyword", "текстовый ключ (без href) вставляется как keyword");
+
+        var topic = new KeyDefinition("install", "tasks/install.dita", "tasks/install.dita", node, "map.ditamap", null, null);
+        Check(topic.ReferenceElement == "xref", "ключ-топик вставляется как xref");
+
+        var external = new KeyDefinition("site", "https://example.com", null, node, "map.ditamap", "external", "html");
+        Check(external.ReferenceElement == "xref", "внешний ключ вставляется как xref");
+
+        var image = new KeyDefinition("logo", "images/logo.png", "images/logo.png", node, "map.ditamap", null, "png");
+        Check(image.ReferenceElement == "image", "ключ-картинка вставляется как image");
+
+        var imageByExt = new KeyDefinition("logo2", "images/logo.svg", "images/logo.svg", node, "map.ditamap", null, null);
+        Check(imageByExt.IsImage && imageByExt.ReferenceElement == "image",
+            "картинка распознаётся и по расширению href, когда format не задан");
+    }
+
     internal static void MultiProjectWorkspaceTests()
     {
         Section("Мультипроектный workspace (проекты-источники ключей)");

@@ -93,4 +93,7 @@ public interface IDialogService
 
     /// <summary>Окно «Создать ключ» (или «Изменить ключ» при <paramref name="existing"/>): имя, тип и значение keydef; null — отмена.</summary>
     Task<KeyCreateResult?> CreateKeyAsync(DitaProject project, KeyDefinition? existing = null);
+
+    /// <summary>Окно выбора существующего ключа проекта для вставки keyref; null — отмена.</summary>
+    Task<KeyDefinition?> PickKeyAsync(DitaProject project);
 }
