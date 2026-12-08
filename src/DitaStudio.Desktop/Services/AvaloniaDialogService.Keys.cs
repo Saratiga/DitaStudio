@@ -1,0 +1,212 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using DitaStudio.Core.Localization;
+using DitaStudio.Core.Project;
+using DitaStudio.Presentation.Services;
+
+namespace DitaStudio.Desktop.Services;
+
+// Окно «Создать ключ»: имя, тип и значение нового keydef в карте.
+public sealed partial class AvaloniaDialogService
+{
+    private static FileFilter[] KeyImageFilters => new[]
+    {
+        new FileFilter(Loc.T("Dlg_Images"), "*.png", "*.jpg", "*.jpeg", "*.gif", "*.svg", "*.bmp"),
+        FileFilter.All
+    };
+
+    public async Task<KeyCreateResult?> CreateKeyAsync(DitaProject project)
+    {
+        var name = Input();
+        name.Watermark = Loc.T("Key_NameHint");
+
+        var kinds = new[]
+        {
+            new Choice<KeyKind>(KeyKind.Text, Loc.T("Key_KindText")),
+            new Choice<KeyKind>(KeyKind.Topic, Loc.T("Key_KindTopic")),
+            new Choice<KeyKind>(KeyKind.External, Loc.T("Key_KindExternal")),
+            new Choice<KeyKind>(KeyKind.Image, Loc.T("Key_KindImage")),
+            new Choice<KeyKind>(KeyKind.Glossary, Loc.T("Key_KindGlossary")),
+        };
+        var kind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = kinds, SelectedIndex = 0 };
+
+        var text = Input();
+        var topicPath = Input();
+        var linkText = Input();
+        var url = Input();
+        var imagePath = Input();
+        var glossaryPath = Input();
+
+        var valuePanel = new StackPanel();
+        void RebuildValueFields()
+        {
+            valuePanel.Children.Clear();
+            switch ((kind.SelectedItem as Choice<KeyKind>)?.Value ?? KeyKind.Text)
+            {
+                case KeyKind.Text:
+                    valuePanel.Children.Add(Label(Loc.T("Key_Text")));
+                    valuePanel.Children.Add(text);
+                    break;
+                case KeyKind.Topic:
+                    valuePanel.Children.Add(Label(Loc.T("Key_TopicFile")));
+                    valuePanel.Children.Add(PickRow(project, topicPath, new[] { FileFilter.All }, Loc.T("Key_TopicFile")));
+                    valuePanel.Children.Add(Label(Loc.T("Key_LinkText")));
+                    valuePanel.Children.Add(linkText);
+                    break;
+                case KeyKind.External:
+                    valuePanel.Children.Add(Label(Loc.T("Key_Url")));
+                    valuePanel.Children.Add(url);
+                    valuePanel.Children.Add(Label(Loc.T("Key_LinkText")));
+                    valuePanel.Children.Add(linkText);
+                    break;
+                case KeyKind.Image:
+                    valuePanel.Children.Add(Label(Loc.T("Key_ImageFile")));
+                    valuePanel.Children.Add(PickRow(project, imagePath, KeyImageFilters, Loc.T("Key_ImageFile")));
+                    break;
+                case KeyKind.Glossary:
+                    valuePanel.Children.Add(Label(Loc.T("Key_GlossaryTopic")));
+                    valuePanel.Children.Add(PickRow(project, glossaryPath, new[] { FileFilter.All }, Loc.T("Key_GlossaryTopic")));
+                    break;
+            }
+        }
+
+        kind.SelectionChanged += (_, _) => RebuildValueFields();
+        RebuildValueFields();
+
+        var error = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0),
+            IsVisible = false
+        };
+        WithBrush(error, "Danger");
+
+        KeyCreateResult? result = null;
+
+        bool TryBuild()
+        {
+            var keys = name.Text?.Trim();
+            var keyKind = (kind.SelectedItem as Choice<KeyKind>)?.Value ?? KeyKind.Text;
+            if (string.IsNullOrWhiteSpace(keys))
+            {
+                error.Text = Loc.T("Key_NameRequired");
+                error.IsVisible = true;
+                return false;
+            }
+
+            string? href = null;
+            string? value = null;
+            switch (keyKind)
+            {
+                case KeyKind.Text:
+                    value = text.Text?.Trim();
+                    if (string.IsNullOrWhiteSpace(value))
+                    {
+                        error.Text = Loc.T("Key_TextRequired");
+                        error.IsVisible = true;
+                        return false;
+                    }
+
+                    break;
+                case KeyKind.Topic:
+                    href = topicPath.Text?.Trim();
+                    value = linkText.Text?.Trim();
+                    break;
+                case KeyKind.External:
+                    href = url.Text?.Trim();
+                    value = linkText.Text?.Trim();
+                    break;
+                case KeyKind.Image:
+                    href = imagePath.Text?.Trim();
+                    break;
+                case KeyKind.Glossary:
+                    href = glossaryPath.Text?.Trim();
+                    break;
+            }
+
+            if (keyKind != KeyKind.Text && string.IsNullOrWhiteSpace(href))
+            {
+                error.Text = Loc.T("Key_ValueRequired");
+                error.IsVisible = true;
+                return false;
+            }
+
+            result = new KeyCreateResult(keys!, keyKind, href, value);
+            return true;
+        }
+
+        var root = new StackPanel { Margin = new Thickness(16) };
+        root.Children.Add(Label(Loc.T("Key_Name")));
+        root.Children.Add(name);
+        root.Children.Add(Label(Loc.T("Key_Kind")));
+        root.Children.Add(kind);
+        root.Children.Add(valuePanel);
+        root.Children.Add(error);
+
+        var window = Shell(Loc.T("Key_DialogTitle"), root, 520);
+
+        var ok = new Button
+        {
+            Content = Loc.T("Dlg_OK"),
+            Padding = new Thickness(18, 5, 18, 5),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 14, 0, 0),
+            IsDefault = true
+        };
+        ok.Click += (_, _) =>
+        {
+            if (TryBuild())
+            {
+                window.Close(true);
+            }
+        };
+
+        var cancel = new Button
+        {
+            Content = Loc.T("Dlg_Cancel"),
+            Padding = new Thickness(18, 5, 18, 5),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(8, 14, 0, 0),
+            IsCancel = true
+        };
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        root.Children.Add(buttons);
+
+        window.Opened += (_, _) => name.Focus();
+        return await ShowAsync(window) ? result : null;
+    }
+
+    /// <summary>Поле пути с кнопкой «Обзор…» справа, заполняющей его выбранным файлом.</summary>
+    private DockPanel PickRow(DitaProject project, TextBox target, IReadOnlyList<FileFilter> filters, string title)
+    {
+        var browse = new Button
+        {
+            Content = Loc.T("Key_Browse"),
+            Padding = new Thickness(12, 3),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        browse.Click += async (_, _) =>
+        {
+            if (await _files.OpenFileAsync(title, filters, project.RootPath) is { } picked)
+            {
+                target.Text = picked;
+            }
+        };
+
+        var row = new DockPanel();
+        DockPanel.SetDock(browse, Dock.Right);
+        row.Children.Add(browse);
+        row.Children.Add(target);
+        return row;
+    }
+}

@@ -5244,4 +5244,79 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Author_MarginSelectsBlock" xml:space="preserve">
     <value>Click to select the whole block; click again for the enclosing block; Shift+click for several blocks</value>
   </data>
+  <data name="Menu_AddKey" xml:space="preserve">
+    <value>Add key…</value>
+  </data>
+  <data name="Btn_AddKey" xml:space="preserve">
+    <value>Create key…</value>
+  </data>
+  <data name="Tip_AddKey" xml:space="preserve">
+    <value>Create a new key (keydef) in the selected map</value>
+  </data>
+  <data name="Key_DialogTitle" xml:space="preserve">
+    <value>Create key</value>
+  </data>
+  <data name="Key_Name" xml:space="preserve">
+    <value>Key name</value>
+  </data>
+  <data name="Key_NameHint" xml:space="preserve">
+    <value>One name, or several separated by spaces</value>
+  </data>
+  <data name="Key_Kind" xml:space="preserve">
+    <value>Key kind</value>
+  </data>
+  <data name="Key_KindText" xml:space="preserve">
+    <value>Text</value>
+  </data>
+  <data name="Key_KindTopic" xml:space="preserve">
+    <value>Topic link</value>
+  </data>
+  <data name="Key_KindExternal" xml:space="preserve">
+    <value>External address</value>
+  </data>
+  <data name="Key_KindImage" xml:space="preserve">
+    <value>Image</value>
+  </data>
+  <data name="Key_KindGlossary" xml:space="preserve">
+    <value>Glossary term</value>
+  </data>
+  <data name="Key_Text" xml:space="preserve">
+    <value>Text</value>
+  </data>
+  <data name="Key_TopicFile" xml:space="preserve">
+    <value>Topic</value>
+  </data>
+  <data name="Key_LinkText" xml:space="preserve">
+    <value>Link text (optional)</value>
+  </data>
+  <data name="Key_Url" xml:space="preserve">
+    <value>Address (URL)</value>
+  </data>
+  <data name="Key_ImageFile" xml:space="preserve">
+    <value>Image file</value>
+  </data>
+  <data name="Key_GlossaryTopic" xml:space="preserve">
+    <value>Glossary topic</value>
+  </data>
+  <data name="Key_Browse" xml:space="preserve">
+    <value>Browse…</value>
+  </data>
+  <data name="Key_NameRequired" xml:space="preserve">
+    <value>Enter a key name.</value>
+  </data>
+  <data name="Key_TextRequired" xml:space="preserve">
+    <value>Enter the key text.</value>
+  </data>
+  <data name="Key_ValueRequired" xml:space="preserve">
+    <value>Specify a file or address.</value>
+  </data>
+  <data name="Msg_AddKey" xml:space="preserve">
+    <value>Add key</value>
+  </data>
+  <data name="Msg_Key0CreatedIn1" xml:space="preserve">
+    <value>Key “{0}” created in map {1}</value>
+  </data>
+  <data name="Msg_OpenAProjectAndSelectAMap" xml:space="preserve">
+    <value>Open a project and select a map to create a key.</value>
+  </data>
 </root>

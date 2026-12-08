@@ -90,4 +90,7 @@ public interface IDialogService
 
     /// <summary>Окно построчного сравнения двух файлов со слиянием.</summary>
     Task ShowDiffAsync(string leftPath, string rightPath);
+
+    /// <summary>Окно «Создать ключ»: имя, тип и значение нового <c>keydef</c>; null — отмена.</summary>
+    Task<KeyCreateResult?> CreateKeyAsync(DitaProject project);
 }

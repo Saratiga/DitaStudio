@@ -447,6 +447,7 @@
                                     <MenuItem Header="{loc:Tr Menu_AddTopicBefore}" Command="{Binding Map.AddTopicrefBeforeCommand}" />
                                     <MenuItem Header="{loc:Tr Menu_AddChildTopic}" Command="{Binding Map.AddChildTopicrefCommand}" />
                                     <MenuItem Header="{loc:Tr Menu_AddSection}" Command="{Binding Map.AddTopicheadCommand}" />
+                                    <MenuItem Header="{loc:Tr Menu_AddKey}" Command="{Binding Map.AddKeydefCommand}" />
                                     <MenuItem Header="{loc:Tr Menu_Duplicate}" Command="{Binding Map.DuplicateCommand}" />
                                     <MenuItem Header="{loc:Tr Menu_PlaceOnNewPage}" ToggleType="CheckBox"
                                               IsChecked="{Binding Map.SelectedPageBreakBefore, Mode=OneWay}"
@@ -526,6 +527,9 @@
                         <TextBlock DockPanel.Dock="Bottom" Margin="8,4,8,8" Classes="hint"
                                    Text="{Binding ProjectPanel.ScopedKeysHintText}"
                                    IsVisible="{Binding ProjectPanel.ScopedKeysHintVisible, FallbackValue=False}" />
+                        <Button DockPanel.Dock="Top" Margin="8,6,8,6" Padding="10,4" HorizontalAlignment="Left"
+                                Content="{loc:Tr Btn_AddKey}" Command="{Binding ProjectPanel.CreateKeyCommand}"
+                                ToolTip.Tip="{loc:Tr Tip_AddKey}" />
                         <DataGrid Name="KeysGrid" ItemsSource="{Binding ProjectPanel.Keys}" SelectedItem="{Binding ProjectPanel.SelectedKey}" DoubleTapped="OnKeyDoubleTapped">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="{loc:Tr Col_Key}" Width="110" Binding="{Binding Key}" />

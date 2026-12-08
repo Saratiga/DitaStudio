@@ -172,6 +172,33 @@ internal static partial class CoreChecks
         }
     }
 
+    internal static void KeydefBuilderTests()
+    {
+        Section("KeyDefinition.CreateKeydef: сборка узла keydef по параметрам");
+
+        var text = KeyDefinition.CreateKeydef("product", keyword: "МойПродукт");
+        Check(text.Name == "keydef" && text.GetAttribute("keys") == "product", "текстовый ключ: имя и элемент keydef");
+        Check(text.GetAttribute("href") is null, "текстовый ключ без href");
+        Check(text.FirstElement("topicmeta")?.FirstElement("keywords")?.FirstElement("keyword")?.InnerText == "МойПродукт",
+            "текст ключа лежит в topicmeta/keywords/keyword");
+
+        var topic = KeyDefinition.CreateKeydef("install", href: "tasks/install.dita", navtitle: "Установка");
+        Check(topic.GetAttribute("href") == "tasks/install.dita", "ссылка на топик: href записан");
+        Check(topic.FirstElement("topicmeta")?.FirstElement("navtitle")?.InnerText == "Установка", "заголовок ссылки в navtitle");
+        Check(topic.FirstElement("topicmeta")?.FirstElement("keywords") is null, "у ссылки нет keywords/keyword");
+
+        var external = KeyDefinition.CreateKeydef("site", href: "https://example.com", scope: "external", format: "html", keyword: "сайт");
+        Check(external.GetAttribute("scope") == "external" && external.GetAttribute("format") == "html", "внешний адрес: scope и format");
+        Check(external.FirstElement("topicmeta")?.FirstElement("keywords")?.FirstElement("keyword")?.InnerText == "сайт",
+            "текст внешней ссылки — в keywords/keyword");
+
+        var image = KeyDefinition.CreateKeydef("logo", href: "images/logo.png", format: "png");
+        Check(image.GetAttribute("format") == "png" && image.FirstElement("topicmeta") is null, "изображение: format и без topicmeta");
+
+        var bare = KeyDefinition.CreateKeydef("x");
+        Check(bare.Children.Count == 0, "ключ без значения: без дочерних элементов");
+    }
+
     internal static void MultiProjectWorkspaceTests()
     {
         Section("Мультипроектный workspace (проекты-источники ключей)");

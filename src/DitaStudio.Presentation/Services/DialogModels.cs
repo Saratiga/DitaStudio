@@ -47,3 +47,21 @@ public sealed class ExtractToConrefResult
 public sealed record ConditionsResult(Dictionary<string, HashSet<string>> Exclude, bool ShowDraftComments);
 
 public sealed record PdfHeaderFooterResult(bool Show, string HeaderText, string FooterText);
+
+/// <summary>Тип создаваемого ключа — что будет стоять за именем в <c>keydef</c>.</summary>
+public enum KeyKind
+{
+    Text,
+    Topic,
+    External,
+    Image,
+    Glossary
+}
+
+/// <summary>
+/// Результат окна «Создать ключ»: имя (одно или несколько через пробел), тип и значение.
+/// <see cref="Href"/> — абсолютный путь файла (топик/изображение/глоссарий; путь к карте
+/// пересчитывается вызывающим) или внешний адрес; <see cref="Text"/> — текст ключа
+/// (для «Текст»), текст ссылки (внешний адрес) или заголовок ссылки (топик).
+/// </summary>
+public sealed record KeyCreateResult(string Keys, KeyKind Kind, string? Href, string? Text);

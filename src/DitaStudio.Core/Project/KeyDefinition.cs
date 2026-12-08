@@ -59,4 +59,55 @@ public sealed class KeyDefinition
     }
 
     public override string ToString() => $"{Key} -> {Href}";
+
+    /// <summary>
+    /// Собирает узел <c>&lt;keydef&gt;</c> для карты. <paramref name="keyword"/> — текст ключа
+    /// (<c>topicmeta/keywords/keyword</c>), <paramref name="navtitle"/> — заголовок ссылки
+    /// (<c>topicmeta/navtitle</c>); остальные параметры пишутся атрибутами напрямую, пустые пропускаются.
+    /// </summary>
+    public static DitaNode CreateKeydef(string keys, string? href = null, string? scope = null,
+        string? format = null, string? keyword = null, string? navtitle = null)
+    {
+        var keydef = DitaNode.Element("keydef");
+        keydef.SetAttribute("keys", keys);
+        if (!string.IsNullOrWhiteSpace(href))
+        {
+            keydef.SetAttribute("href", href);
+        }
+
+        if (!string.IsNullOrWhiteSpace(scope))
+        {
+            keydef.SetAttribute("scope", scope);
+        }
+
+        if (!string.IsNullOrWhiteSpace(format))
+        {
+            keydef.SetAttribute("format", format);
+        }
+
+        if (string.IsNullOrWhiteSpace(keyword) && string.IsNullOrWhiteSpace(navtitle))
+        {
+            return keydef;
+        }
+
+        var meta = DitaNode.Element("topicmeta");
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            var keywords = DitaNode.Element("keywords");
+            var word = DitaNode.Element("keyword");
+            word.SetText(keyword);
+            keywords.Add(word);
+            meta.Add(keywords);
+        }
+
+        if (!string.IsNullOrWhiteSpace(navtitle))
+        {
+            var title = DitaNode.Element("navtitle");
+            title.SetText(navtitle);
+            meta.Add(title);
+        }
+
+        keydef.Add(meta);
+        return keydef;
+    }
 }

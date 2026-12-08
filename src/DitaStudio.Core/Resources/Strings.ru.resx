@@ -5244,4 +5244,79 @@
   <data name="Author_MarginSelectsBlock" xml:space="preserve">
     <value>Щелчок — выделить блок целиком; ещё щелчок — блок вокруг него; Shift+щелчок — несколько блоков</value>
   </data>
+  <data name="Menu_AddKey" xml:space="preserve">
+    <value>Добавить ключ…</value>
+  </data>
+  <data name="Btn_AddKey" xml:space="preserve">
+    <value>Создать ключ…</value>
+  </data>
+  <data name="Tip_AddKey" xml:space="preserve">
+    <value>Создать новый ключ (keydef) в выбранной карте</value>
+  </data>
+  <data name="Key_DialogTitle" xml:space="preserve">
+    <value>Создать ключ</value>
+  </data>
+  <data name="Key_Name" xml:space="preserve">
+    <value>Имя ключа</value>
+  </data>
+  <data name="Key_NameHint" xml:space="preserve">
+    <value>Одно имя или несколько через пробел</value>
+  </data>
+  <data name="Key_Kind" xml:space="preserve">
+    <value>Тип ключа</value>
+  </data>
+  <data name="Key_KindText" xml:space="preserve">
+    <value>Текст</value>
+  </data>
+  <data name="Key_KindTopic" xml:space="preserve">
+    <value>Ссылка на топик</value>
+  </data>
+  <data name="Key_KindExternal" xml:space="preserve">
+    <value>Внешний адрес</value>
+  </data>
+  <data name="Key_KindImage" xml:space="preserve">
+    <value>Изображение</value>
+  </data>
+  <data name="Key_KindGlossary" xml:space="preserve">
+    <value>Термин глоссария</value>
+  </data>
+  <data name="Key_Text" xml:space="preserve">
+    <value>Текст</value>
+  </data>
+  <data name="Key_TopicFile" xml:space="preserve">
+    <value>Топик</value>
+  </data>
+  <data name="Key_LinkText" xml:space="preserve">
+    <value>Текст ссылки (необязательно)</value>
+  </data>
+  <data name="Key_Url" xml:space="preserve">
+    <value>Адрес (URL)</value>
+  </data>
+  <data name="Key_ImageFile" xml:space="preserve">
+    <value>Файл изображения</value>
+  </data>
+  <data name="Key_GlossaryTopic" xml:space="preserve">
+    <value>Топик глоссария</value>
+  </data>
+  <data name="Key_Browse" xml:space="preserve">
+    <value>Обзор…</value>
+  </data>
+  <data name="Key_NameRequired" xml:space="preserve">
+    <value>Введите имя ключа.</value>
+  </data>
+  <data name="Key_TextRequired" xml:space="preserve">
+    <value>Введите текст ключа.</value>
+  </data>
+  <data name="Key_ValueRequired" xml:space="preserve">
+    <value>Укажите файл или адрес.</value>
+  </data>
+  <data name="Msg_AddKey" xml:space="preserve">
+    <value>Добавление ключа</value>
+  </data>
+  <data name="Msg_Key0CreatedIn1" xml:space="preserve">
+    <value>Ключ «{0}» создан в карте {1}</value>
+  </data>
+  <data name="Msg_OpenAProjectAndSelectAMap" xml:space="preserve">
+    <value>Откройте проект и выберите карту, чтобы создать ключ.</value>
+  </data>
 </root>

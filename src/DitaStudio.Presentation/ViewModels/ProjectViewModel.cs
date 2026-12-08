@@ -257,6 +257,10 @@ public partial class ProjectViewModel : ObservableObject
         }
     }
 
+    /// <summary>«Создать ключ» со вкладки «Ключи» — диалог и запись keydef в карту (через MapViewModel).</summary>
+    [RelayCommand]
+    private void CreateKey() => _map.AddKeydefCommand.Execute(null);
+
     /// <summary>Подключает другой проект как источник ключей (мультипроектный workspace):
     /// его карты не публикуются вместе с текущим проектом, но keyref/conref на ключ, которого
     /// нет в своём проекте, теперь ищется и там. Связь сохраняется вместе с проектом.</summary>
