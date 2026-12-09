@@ -440,6 +440,28 @@ public sealed class BlockEditor : TextEditor
         return true;
     }
 
+    /// <summary>Вставляет неразрывный пробел (U+00A0) в позицию курсора или вместо выделения — Ctrl+Shift+Пробел, как в Word.</summary>
+    private void InsertNonBreakingSpace()
+    {
+        var selection = TextArea.Selection;
+        int offset, length;
+        if (selection.IsEmpty)
+        {
+            offset = CaretOffset;
+            length = 0;
+        }
+        else
+        {
+            var segment = selection.SurroundingSegment;
+            offset = segment.Offset;
+            length = segment.Length;
+        }
+
+        TextArea.ClearSelection();
+        Document.Replace(offset, length, "\u00A0");
+        CaretOffset = offset + 1;
+    }
+
     /// <summary>Вставляет готовый элемент (ссылку, изображение, сноску) плашкой в позицию курсора.</summary>
     public void InsertInlineNode(DitaNode node)
     {
@@ -735,10 +757,19 @@ public sealed class BlockEditor : TextEditor
                 return;
             }
 
-            if (e.Key == Key.Space && shift)
+            if (e.Key == Key.Space)
             {
                 e.Handled = true;
-                ClearFormatting();
+                if (shift)
+                {
+                    InsertNonBreakingSpace();
+                }
+                else
+                {
+                    // Ctrl+Пробел — снять фразовое оформление с выделения (как «Очистить форматирование» в Word).
+                    ClearFormatting();
+                }
+
                 return;
             }
 

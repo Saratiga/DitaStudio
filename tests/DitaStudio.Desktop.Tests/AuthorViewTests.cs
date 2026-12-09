@@ -162,7 +162,7 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
-    public void CtrlB_WrapsSelection_ShiftCtrlSpace_ClearsIt()
+    public void CtrlB_WrapsSelection_CtrlSpace_ClearsIt()
     {
         var (window, author, document, undo) = Show();
         var second = Paragraphs(document)[1];
@@ -175,9 +175,24 @@ public sealed class AuthorViewTests
         Assert.Contains("Оформление <b>", undo);
 
         editor.Select(0, editor.Document.TextLength);
-        Press(window, Key.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Press(window, Key.Space, RawInputModifiers.Control);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal("<p>Второй абзац.</p>", XmlSerializer.ToXml(second));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CtrlShiftSpace_InsertsNonBreakingSpace()
+    {
+        var (window, author, document, _) = Show();
+        var second = Paragraphs(document)[1];
+        Focus(window, author, second, 0);
+
+        Press(window, Key.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Dispatcher.UIThread.RunJobs();
+        author.FlushPendingEdits();
+
+        Assert.Equal("\u00A0Второй абзац.", second.InnerText);
         window.Close();
     }
 
