@@ -137,6 +137,7 @@ public sealed class CoreTests
     [Fact] public void NumberedParagraphTests() => Run(CoreChecks.NumberedParagraphTests);
     [Fact] public void PagePlacementTests() => Run(CoreChecks.PagePlacementTests);
     [Fact] public void RemarksTests() => Run(CoreChecks.RemarksTests);
+    [Fact] public void ParagraphFormattingTests() => Run(CoreChecks.ParagraphFormattingTests);
 
     private void Run(Action section)
     {

@@ -126,7 +126,8 @@ public static class TextFormatting
         IsCustomMark(token) ? $"background-color: {ParseMarkToken(token)}" + (IsDarkColor(ParseMarkToken(token)!) ? "; color: #FFFFFF" : string.Empty) : null;
 
     /// <summary>Правило CSS класса, которого нет во встроенном списке (свой размер или свой цвет маркера); null — класс обычный.</summary>
-    public static string? CustomClassCss(string token) => CustomSizeCss(token) ?? CustomMarkCss(token);
+    public static string? CustomClassCss(string token) =>
+        CustomSizeCss(token) ?? CustomMarkCss(token) ?? ParagraphFormatting.ClassCss(token);
 
     /// <summary>Наименьший и наибольший размер шрифта, пт, который можно задать своим числом.</summary>
     public const double MinCustomSize = 4;

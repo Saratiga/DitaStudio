@@ -958,4 +958,27 @@ internal static partial class CoreChecks
             Check(paragraphs.All(p => !p.Section || p.InnerText.Length > 0), "DOCX: пустых абзацев-меток не осталось: " + string.Join(" | ", paragraphs.Select(p => p.InnerText + (p.Section ? "§" : ""))));
         });
     }
+
+    /// <summary>Параметры абзаца — классы indent-left-…, space-after-…, line-height-… и их CSS.</summary>
+    internal static void ParagraphFormattingTests()
+    {
+        Section("ParagraphFormatting: токены и CSS");
+
+        var p = DitaNode.Element("p");
+        TextFormatting.SetToken(p, ParagraphFormatting.IndentLeftPrefix, ParagraphFormatting.MakeToken(ParagraphFormatting.IndentLeftPrefix, 20));
+        TextFormatting.SetToken(p, ParagraphFormatting.LineHeightPrefix, ParagraphFormatting.MakeToken(ParagraphFormatting.LineHeightPrefix, 1.5));
+
+        Check(ParagraphFormatting.IndentLeftOf(p) == 20, "IndentLeftOf читает 20pt");
+        Check(ParagraphFormatting.LineHeightOf(p) is { } lh && Math.Abs(lh - 1.5) < 0.001, "LineHeightOf читает 1.5");
+        Check(ParagraphFormatting.IndentRightOf(p) is null, "не заданный отступ справа — null");
+
+        Check(ParagraphFormatting.ClassCss("indent-left-20") == "margin-left: 20pt", "CSS отступа слева");
+        Check(ParagraphFormatting.ClassCss("space-after-6") == "margin-bottom: 6pt", "CSS интервала после");
+        Check(ParagraphFormatting.ClassCss("first-line-12") == "text-indent: 12pt", "CSS первой строки");
+        Check(ParagraphFormatting.ClassCss("line-height-1_5") == "line-height: 1.5", "CSS межстрочного");
+        Check(ParagraphFormatting.ClassCss("size-13_5") is null, "чужой префикс — null");
+
+        // Через TextFormatting.CustomClassCss (путь HTML/DOCX)
+        Check(TextFormatting.CustomClassCss("indent-left-20") == "margin-left: 20pt", "CustomClassCss отдаёт CSS отступа");
+    }
 }
