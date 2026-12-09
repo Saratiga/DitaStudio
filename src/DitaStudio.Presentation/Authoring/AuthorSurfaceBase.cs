@@ -711,6 +711,43 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return true;
     }
 
+    public bool SetBlockFormats(IReadOnlyList<(string Prefix, string? Token)> groups)
+    {
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        var node = CurrentNode;
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_ParagraphSettings"));
+        foreach (var (prefix, token) in groups)
+        {
+            if (prefix == TextFormatting.AlignPrefix && node.Name == "entry")
+            {
+                // Выравнивание ячейки CALS — стандартным @align, а не классом.
+                var value = TextFormatting.Alignments.FirstOrDefault(a => a.Token == token).Css;
+                if (value is null)
+                {
+                    node.RemoveAttribute("align");
+                }
+                else
+                {
+                    node.SetAttribute("align", value);
+                }
+
+                TextFormatting.SetToken(node, prefix, null);
+            }
+            else
+            {
+                TextFormatting.SetToken(node, prefix, token);
+            }
+        }
+
+        Changed(FirstEditable(node), node.Parent, node);
+        return true;
+    }
+
     public bool? ToggleCurrentRev()
     {
         if (Document is null || CurrentNode is null)

@@ -78,6 +78,51 @@ public partial class InsertViewModel
         }
     }
 
+    /// <summary>Диалог «Параметры абзаца»: читает текущие значения блока, применяет выбранные одной операцией.</summary>
+    [RelayCommand]
+    private async Task ParagraphSettings()
+    {
+        var author = _docs.Current?.Author;
+        if (author?.CurrentNode is not { } node)
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInAParagraph5");
+            return;
+        }
+
+        var current = new ParagraphSettings(
+            TextFormatting.AlignmentOf(node) is { } css ? TextFormatting.Alignments.First(a => a.Css == css).Token : null,
+            ParagraphFormatting.IndentLeftOf(node),
+            ParagraphFormatting.IndentRightOf(node),
+            ParagraphFormatting.FirstLineOf(node),
+            ParagraphFormatting.SpaceBeforeOf(node),
+            ParagraphFormatting.SpaceAfterOf(node),
+            ParagraphFormatting.LineHeightOf(node));
+
+        var result = await _ui.Dialogs.ParagraphSettingsAsync(current);
+        if (result is null)
+        {
+            return;
+        }
+
+        var groups = new List<(string, string?)>
+        {
+            (TextFormatting.AlignPrefix, result.Alignment is null or "align-left" ? null : result.Alignment),
+            (ParagraphFormatting.IndentLeftPrefix, result.IndentLeftPt is { } indentLeft ? ParagraphFormatting.MakeToken(ParagraphFormatting.IndentLeftPrefix, indentLeft) : null),
+            (ParagraphFormatting.IndentRightPrefix, result.IndentRightPt is { } indentRight ? ParagraphFormatting.MakeToken(ParagraphFormatting.IndentRightPrefix, indentRight) : null),
+            (ParagraphFormatting.FirstLinePrefix, result.FirstLinePt is { } firstLine ? ParagraphFormatting.MakeToken(ParagraphFormatting.FirstLinePrefix, firstLine) : null),
+            (ParagraphFormatting.SpaceBeforePrefix, result.SpaceBeforePt is { } spaceBefore ? ParagraphFormatting.MakeToken(ParagraphFormatting.SpaceBeforePrefix, spaceBefore) : null),
+            (ParagraphFormatting.SpaceAfterPrefix, result.SpaceAfterPt is { } spaceAfter ? ParagraphFormatting.MakeToken(ParagraphFormatting.SpaceAfterPrefix, spaceAfter) : null),
+            (ParagraphFormatting.LineHeightPrefix, result.LineHeight is { } lineHeight ? ParagraphFormatting.MakeToken(ParagraphFormatting.LineHeightPrefix, lineHeight) : null)
+        };
+
+        if (author.SetBlockFormats(groups))
+        {
+            _docs.RefreshAllTabTitles();
+            _hooks.RefreshAttributePanel?.Invoke();
+            _shell.StatusText = Loc.T("Msg_ParagraphSettingsApplied");
+        }
+    }
+
     /// <summary>Размеры шрифта для списка на панели: «Обычный» и размеры в пт.</summary>
     public IReadOnlyList<string> FontSizes => new[] { NormalSize }.Concat(TextFormatting.Sizes.Select(s => s.ToString())).Append(CustomSize).ToList();
 

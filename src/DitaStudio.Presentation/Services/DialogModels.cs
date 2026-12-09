@@ -55,3 +55,13 @@ public sealed record PdfHeaderFooterResult(bool Show, string HeaderText, string 
 /// (для «Текст»), текст ссылки (внешний адрес) или заголовок ссылки (топик).
 /// </summary>
 public sealed record KeyCreateResult(string Keys, KeyKind Kind, string? Href, string? Text);
+
+/// <summary>Параметры абзаца: null-поля = «не задано» (значение снимается). Выравнивание — токен align-…, остальные — в pt, межстрочный — множитель.</summary>
+public sealed record ParagraphSettings(
+    string? Alignment,
+    double? IndentLeftPt,
+    double? IndentRightPt,
+    double? FirstLinePt,
+    double? SpaceBeforePt,
+    double? SpaceAfterPt,
+    double? LineHeight);

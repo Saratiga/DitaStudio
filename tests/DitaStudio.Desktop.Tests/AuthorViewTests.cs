@@ -759,6 +759,25 @@ public sealed class AuthorViewTests
         window.Close();
     }
 
+    /// <summary>Параметры абзаца: несколько групп оформления блока ставятся одной операцией — и одним шагом отмены.</summary>
+    [AvaloniaFact]
+    public void SetBlockFormats_AppliesIndentAndSpacing_AsOneUndoStep()
+    {
+        var (window, author, document, undo) = Show();
+        var first = Paragraphs(document)[0];
+        Focus(window, author, first, 0);
+
+        Assert.True(author.Surface.SetBlockFormats(new[]
+        {
+            (DitaStudio.Core.Publishing.ParagraphFormatting.IndentLeftPrefix, "indent-left-20"),
+            (DitaStudio.Core.Publishing.ParagraphFormatting.SpaceAfterPrefix, "space-after-6")
+        }));
+
+        Assert.Equal("indent-left-20 space-after-6", first.GetAttribute("outputclass"));
+        Assert.Single(undo);
+        window.Close();
+    }
+
     /// <summary>Г13: щелчок по свободному месту снимает выделение — и рамки выбранного контейнера, и выделенного текста;
     /// переход в другой блок снимает выделение текста в прежнем.</summary>
     [AvaloniaFact]

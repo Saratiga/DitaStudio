@@ -225,6 +225,9 @@ public interface IAuthorSurface
     /// <summary>Оформление текущего блока — класс группы вместо прежнего (null — снять).</summary>
     bool SetCurrentBlockFormat(string prefix, string? token) => false;
 
+    /// <summary>Ставит несколько групп оформления блока за одну операцию (null-токен снимает группу). false — блока нет.</summary>
+    bool SetBlockFormats(IReadOnlyList<(string Prefix, string? Token)> groups) => false;
+
     /// <summary>Вертикальное выравнивание ячейки таблицы CALS под курсором (или выделенных ячеек): top, middle, bottom; null — снять. false — курсор не в ячейке.</summary>
     bool SetCellValign(string? valign) => false;
 

@@ -959,6 +959,9 @@ Content: {2}</value>
   <data name="Dlg_Added0" xml:space="preserve">
     <value>Added: {0}.</value>
   </data>
+  <data name="Dlg_Alignment" xml:space="preserve">
+    <value>Alignment</value>
+  </data>
   <data name="Dlg_AndTickedInBuildConditionsA" xml:space="preserve">
     <value>and ticked in “Build conditions”. A name is one word: a space is replaced with “_”.</value>
   </data>
@@ -1179,6 +1182,9 @@ Content: {2}</value>
   <data name="Dlg_FirstConnectADitavalFileVia" xml:space="preserve">
     <value>First connect a .ditaval file via “Publish → Connect .ditaval…”.</value>
   </data>
+  <data name="Dlg_FirstLine" xml:space="preserve">
+    <value>First line</value>
+  </data>
   <data name="Dlg_FitImagesToTheHeaderOr" xml:space="preserve">
     <value>Fit images to the header or footer (height from the page margin, proportions kept)</value>
   </data>
@@ -1266,6 +1272,15 @@ Content: {2}</value>
   <data name="Dlg_IncludeDraftCommentsDraftComment" xml:space="preserve">
     <value>Include draft comments (draft-comment)</value>
   </data>
+  <data name="Dlg_Indent" xml:space="preserve">
+    <value>Indent</value>
+  </data>
+  <data name="Dlg_IndentLeft" xml:space="preserve">
+    <value>Left</value>
+  </data>
+  <data name="Dlg_IndentRight" xml:space="preserve">
+    <value>Right</value>
+  </data>
   <data name="Dlg_InDOCXTheRulesBecomeWord" xml:space="preserve">
     <value>In DOCX the rules become Word styles; rules for Word only go in @media docx { … }.</value>
   </data>
@@ -1304,6 +1319,9 @@ Content: {2}</value>
   </data>
   <data name="Dlg_LinesAdded0Removed1" xml:space="preserve">
     <value>Lines added: {0}, removed: {1}.</value>
+  </data>
+  <data name="Dlg_LineSpacing" xml:space="preserve">
+    <value>Line spacing</value>
   </data>
   <data name="Dlg_ListReplaced0Products" xml:space="preserve">
     <value>List replaced: {0} products.</value>
@@ -1389,11 +1407,17 @@ Content: {2}</value>
   <data name="Dlg_PaperSizeOrientationAndMarginsApply" xml:space="preserve">
     <value>Paper size, orientation and margins apply to export to DOCX and PDF. An empty field means the value </value>
   </data>
+  <data name="Dlg_Paragraph" xml:space="preserve">
+    <value>Paragraph</value>
+  </data>
   <data name="Dlg_PDFHeadersAndFooters" xml:space="preserve">
     <value>PDF headers and footers</value>
   </data>
   <data name="Dlg_Portrait" xml:space="preserve">
     <value>Portrait</value>
+  </data>
+  <data name="Dlg_Pt" xml:space="preserve">
+    <value>pt</value>
   </data>
   <data name="Dlg_PositionOfImage0OfThe" xml:space="preserve">
     <value>Position of image {0} of the header or footer</value>
@@ -3186,6 +3210,9 @@ Content: {2}</value>
   <data name="Menu_Paragraph" xml:space="preserve">
     <value>Paragraph</value>
   </data>
+  <data name="Menu_ParagraphSettings" xml:space="preserve">
+    <value>Paragraph settings…</value>
+  </data>
   <data name="Menu_PasteAfter" xml:space="preserve">
     <value>Paste after</value>
   </data>
@@ -3918,6 +3945,12 @@ Attributes: {0}</value>
   <data name="Msg_PageSetupSavedItAppliesAt" xml:space="preserve">
     <value>Page setup saved — it applies at the next export to DOCX and PDF.</value>
   </data>
+  <data name="Msg_ParagraphSettings" xml:space="preserve">
+    <value>Paragraph settings</value>
+  </data>
+  <data name="Msg_ParagraphSettingsApplied" xml:space="preserve">
+    <value>Paragraph settings applied.</value>
+  </data>
   <data name="Msg_PasteBlocks0" xml:space="preserve">
     <value>Paste blocks: {0}</value>
   </data>
@@ -4006,6 +4039,9 @@ Attributes: {0}</value>
   </data>
   <data name="Msg_PutTheCursorInAParagraph4" xml:space="preserve">
     <value>Put the cursor in a paragraph.</value>
+  </data>
+  <data name="Msg_PutTheCursorInAParagraph5" xml:space="preserve">
+    <value>Place the cursor in a paragraph.</value>
   </data>
   <data name="Msg_PutTheCursorInATable" xml:space="preserve">
     <value>Put the cursor in a table cell.</value>
@@ -5075,6 +5111,15 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   </data>
   <data name="Dlg_MapTitleOnTitlePage" xml:space="preserve">
     <value>Map title on the title page</value>
+  </data>
+  <data name="Dlg_Spacing" xml:space="preserve">
+    <value>Spacing</value>
+  </data>
+  <data name="Dlg_SpacingAfter" xml:space="preserve">
+    <value>After</value>
+  </data>
+  <data name="Dlg_SpacingBefore" xml:space="preserve">
+    <value>Before</value>
   </data>
   <data name="Dlg_SpecialHeadersFooters" xml:space="preserve">
     <value>Special headers and footers</value>

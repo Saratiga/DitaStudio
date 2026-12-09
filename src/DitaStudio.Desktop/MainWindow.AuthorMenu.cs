@@ -184,6 +184,12 @@ public partial class MainWindow
             {
                 new MenuItem { Header = Loc.T("Win_Alignment"), ItemsSource = align },
                 new MenuItem { Header = Loc.T("Win_Valign"), ItemsSource = valign, IsEnabled = cell is { Name: "entry" } },
+                new MenuItem
+                {
+                    Header = Loc.T("Menu_ParagraphSettings"),
+                    Command = ViewModel.Insert.ParagraphSettingsCommand,
+                    IsEnabled = node is not null
+                },
                 new MenuItem { Header = Loc.T("Win_FontSize"), ItemsSource = sizes },
                 new MenuItem { Header = Loc.T("Win_TextColor"), ItemsSource = colors },
                 new MenuItem { Header = Loc.T("Win_Marker"), ItemsSource = marks },

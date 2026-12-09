@@ -959,6 +959,9 @@
   <data name="Dlg_Added0" xml:space="preserve">
     <value>Добавлен: {0}.</value>
   </data>
+  <data name="Dlg_Alignment" xml:space="preserve">
+    <value>Выравнивание</value>
+  </data>
   <data name="Dlg_AndTickedInBuildConditionsA" xml:space="preserve">
     <value>и отмечаются в «Условиях сборки». Имя — одно слово: пробел заменяется на «_».</value>
   </data>
@@ -1179,6 +1182,9 @@
   <data name="Dlg_FirstConnectADitavalFileVia" xml:space="preserve">
     <value>Сначала подключите файл .ditaval через «Публикация → Подключить .ditaval…».</value>
   </data>
+  <data name="Dlg_FirstLine" xml:space="preserve">
+    <value>Первой строки</value>
+  </data>
   <data name="Dlg_FitImagesToTheHeaderOr" xml:space="preserve">
     <value>Подгонять картинки под колонтитул (высота — по полю страницы, пропорции сохраняются)</value>
   </data>
@@ -1266,6 +1272,15 @@
   <data name="Dlg_IncludeDraftCommentsDraftComment" xml:space="preserve">
     <value>Включать черновые комментарии (draft-comment)</value>
   </data>
+  <data name="Dlg_Indent" xml:space="preserve">
+    <value>Отступ</value>
+  </data>
+  <data name="Dlg_IndentLeft" xml:space="preserve">
+    <value>Слева</value>
+  </data>
+  <data name="Dlg_IndentRight" xml:space="preserve">
+    <value>Справа</value>
+  </data>
   <data name="Dlg_InDOCXTheRulesBecomeWord" xml:space="preserve">
     <value>В DOCX правила становятся стилями Word; правила только для Word — в @media docx { … }.</value>
   </data>
@@ -1304,6 +1319,9 @@
   </data>
   <data name="Dlg_LinesAdded0Removed1" xml:space="preserve">
     <value>Добавлено строк: {0}, удалено: {1}.</value>
+  </data>
+  <data name="Dlg_LineSpacing" xml:space="preserve">
+    <value>Межстрочный</value>
   </data>
   <data name="Dlg_ListReplaced0Products" xml:space="preserve">
     <value>Список заменён: {0} продуктов.</value>
@@ -1389,11 +1407,17 @@
   <data name="Dlg_PaperSizeOrientationAndMarginsApply" xml:space="preserve">
     <value>Размер бумаги, ориентация и поля действуют на экспорт в DOCX и PDF. Пустое поле — значение </value>
   </data>
+  <data name="Dlg_Paragraph" xml:space="preserve">
+    <value>Параметры абзаца</value>
+  </data>
   <data name="Dlg_PDFHeadersAndFooters" xml:space="preserve">
     <value>Колонтитулы PDF</value>
   </data>
   <data name="Dlg_Portrait" xml:space="preserve">
     <value>Книжная</value>
+  </data>
+  <data name="Dlg_Pt" xml:space="preserve">
+    <value>пт</value>
   </data>
   <data name="Dlg_PositionOfImage0OfThe" xml:space="preserve">
     <value>Место картинки {0} колонтитула</value>
@@ -3186,6 +3210,9 @@
   <data name="Menu_Paragraph" xml:space="preserve">
     <value>Абзац</value>
   </data>
+  <data name="Menu_ParagraphSettings" xml:space="preserve">
+    <value>Параметры абзаца…</value>
+  </data>
   <data name="Menu_PasteAfter" xml:space="preserve">
     <value>Вставить после</value>
   </data>
@@ -3919,6 +3946,12 @@
   <data name="Msg_PageSetupSavedItAppliesAt" xml:space="preserve">
     <value>Параметры страницы сохранены — применятся при следующем экспорте в DOCX и PDF.</value>
   </data>
+  <data name="Msg_ParagraphSettings" xml:space="preserve">
+    <value>Параметры абзаца</value>
+  </data>
+  <data name="Msg_ParagraphSettingsApplied" xml:space="preserve">
+    <value>Параметры абзаца применены.</value>
+  </data>
   <data name="Msg_PasteBlocks0" xml:space="preserve">
     <value>Вставка блоков: {0}</value>
   </data>
@@ -4006,6 +4039,9 @@
     <value>Поставьте курсор в абзац, рисунок, таблицу или заметку прямо в тексте топика (не в списке).</value>
   </data>
   <data name="Msg_PutTheCursorInAParagraph4" xml:space="preserve">
+    <value>Поставьте курсор в абзац.</value>
+  </data>
+  <data name="Msg_PutTheCursorInAParagraph5" xml:space="preserve">
     <value>Поставьте курсор в абзац.</value>
   </data>
   <data name="Msg_PutTheCursorInATable" xml:space="preserve">
@@ -5075,6 +5111,15 @@
   </data>
   <data name="Dlg_MapTitleOnTitlePage" xml:space="preserve">
     <value>Название карты на титульной странице</value>
+  </data>
+  <data name="Dlg_Spacing" xml:space="preserve">
+    <value>Интервал</value>
+  </data>
+  <data name="Dlg_SpacingAfter" xml:space="preserve">
+    <value>После</value>
+  </data>
+  <data name="Dlg_SpacingBefore" xml:space="preserve">
+    <value>Перед</value>
   </data>
   <data name="Dlg_SpecialHeadersFooters" xml:space="preserve">
     <value>Особые колонтитулы</value>

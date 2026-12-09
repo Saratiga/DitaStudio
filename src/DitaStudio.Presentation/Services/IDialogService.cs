@@ -85,6 +85,9 @@ public interface IDialogService
 
     Task<DocxLayout?> DocxLayoutSettingsAsync(DitaProject project);
 
+    /// <summary>Диалог «Параметры абзаца»: выравнивание, отступы, интервалы, межстрочный; null — отмена.</summary>
+    Task<ParagraphSettings?> ParagraphSettingsAsync(ParagraphSettings current);
+
     /// <summary>Размер бумаги, ориентация и поля (DOCX и PDF); без своей реализации — общий диалог оформления.</summary>
     Task<DocxLayout?> PageSetupAsync(DitaProject project) => DocxLayoutSettingsAsync(project);
 
