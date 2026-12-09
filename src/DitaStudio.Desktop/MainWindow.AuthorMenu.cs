@@ -125,6 +125,16 @@ public partial class MainWindow
             IsChecked = current == a.Css
         }).ToList();
 
+        var cell = node is null ? null : TableCommands.CellOf(node);
+        var valign = TextFormatting.Valigns.Select(v => (Control)new MenuItem
+        {
+            Header = v.Label,
+            Command = ViewModel.Insert.SetVerticalAlignmentCommand,
+            CommandParameter = v.Token,
+            ToggleType = MenuItemToggleType.Radio,
+            IsChecked = cell is { Name: "entry" } && (cell.GetAttribute("valign") ?? "top") == v.Token
+        }).ToList();
+
         var sizes = ViewModel.Insert.FontSizes.Select(size => (Control)new MenuItem
         {
             Header = size == InsertViewModel.NormalSize || size == InsertViewModel.CustomSize ? size : size + Loc.T("Win_Pt"),
@@ -173,6 +183,7 @@ public partial class MainWindow
             ItemsSource = new List<Control>
             {
                 new MenuItem { Header = Loc.T("Win_Alignment"), ItemsSource = align },
+                new MenuItem { Header = Loc.T("Win_Valign"), ItemsSource = valign, IsEnabled = cell is { Name: "entry" } },
                 new MenuItem { Header = Loc.T("Win_FontSize"), ItemsSource = sizes },
                 new MenuItem { Header = Loc.T("Win_TextColor"), ItemsSource = colors },
                 new MenuItem { Header = Loc.T("Win_Marker"), ItemsSource = marks },

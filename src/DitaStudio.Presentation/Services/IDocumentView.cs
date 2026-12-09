@@ -225,6 +225,9 @@ public interface IAuthorSurface
     /// <summary>Оформление текущего блока — класс группы вместо прежнего (null — снять).</summary>
     bool SetCurrentBlockFormat(string prefix, string? token) => false;
 
+    /// <summary>Вертикальное выравнивание ячейки таблицы CALS под курсором (или выделенных ячеек): top, middle, bottom; null — снять. false — курсор не в ячейке.</summary>
+    bool SetCellValign(string? valign) => false;
+
     /// <summary>Строки и столбцы таблицы под курсором; false — здесь невозможно (или оболочка не умеет).</summary>
     bool EditCurrentTable(TableOperation operation) => false;
 

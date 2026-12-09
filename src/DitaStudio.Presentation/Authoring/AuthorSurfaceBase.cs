@@ -678,6 +678,39 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return true;
     }
 
+    /// <summary>Вертикальное выравнивание ячейки CALS: у выделенных ячеек — у всех сразу, иначе — у ячейки под курсором.
+    /// Стандартный DITA-атрибут <c>@valign</c> (top, middle, bottom); null — снять (вернётся верх по умолчанию).</summary>
+    public bool SetCellValign(string? valign)
+    {
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        if (CellSelection is { } selected && CellGrid.Of(selected.Table) is { } selectedGrid)
+        {
+            var cells = selectedGrid.CellsIn(selected.Range).Select(c => c.Entry).ToList();
+            FlushPendingEdits();
+            BeforeStructuralEdit(Loc.T("Msg_CellVerticalAlignment"));
+            TableRanges.SetValign(cells, valign);
+            Changed(FirstEditable(cells[0]), selected.Table.Parent, selected.Table);
+            ReselectCells(selected.Table, selected.Range);
+            return true;
+        }
+
+        var cell = TableCommands.CellOf(CurrentNode);
+        if (cell is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_CellVerticalAlignment"));
+        TableRanges.SetValign(new[] { cell }, valign);
+        Changed(FirstEditable(CurrentNode), cell.Parent, cell);
+        return true;
+    }
+
     public bool? ToggleCurrentRev()
     {
         if (Document is null || CurrentNode is null)

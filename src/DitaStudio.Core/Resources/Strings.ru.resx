@@ -179,6 +179,9 @@
   <data name="Author_CellSplit" xml:space="preserve">
     <value>Ячейка разделена.</value>
   </data>
+  <data name="Author_CellVerticalAlignment" xml:space="preserve">
+    <value>Вертикальное выравнивание ячеек: </value>
+  </data>
   <data name="Author_ClearCell" xml:space="preserve">
     <value>Очистка ячейки</value>
   </data>
@@ -385,6 +388,9 @@
   </data>
   <data name="Author_TopicsInTheMap0" xml:space="preserve">
     <value>Топиков в карте: {0}</value>
+  </data>
+  <data name="Author_Valign" xml:space="preserve">
+    <value>Вертикальное выравнивание</value>
   </data>
   <data name="Author_WhatEnterDidWithoutTheHint" xml:space="preserve">
     <value>То, что Enter делал без подсказки: следующий блок того же вида. Двойной Enter — сразу он.</value>
@@ -3463,6 +3469,9 @@
   <data name="Msg_CellsMergedVertically" xml:space="preserve">
     <value>Ячейки объединены по вертикали.</value>
   </data>
+  <data name="Msg_CellVerticalAlignment" xml:space="preserve">
+    <value>Вертикальное выравнивание ячеек</value>
+  </data>
   <data name="Msg_Change0" xml:space="preserve">
     <value>Изменение @{0}</value>
   </data>
@@ -4002,6 +4011,9 @@
   <data name="Msg_PutTheCursorInATable" xml:space="preserve">
     <value>Поставьте курсор в ячейку таблицы.</value>
   </data>
+  <data name="Msg_PutTheCursorInATableCell2" xml:space="preserve">
+    <value>Поставьте курсор в ячейку таблицы.</value>
+  </data>
   <data name="Msg_PutTheCursorInATopic" xml:space="preserve">
     <value>Поставьте курсор в заголовок топика или раздела.</value>
   </data>
@@ -4348,6 +4360,9 @@
   <data name="Msg_UnsavedDocuments0SaveBeforeExit" xml:space="preserve">
     <value>Не сохранено документов: {0}. Сохранить перед выходом?</value>
   </data>
+  <data name="Msg_VerticalAlignment" xml:space="preserve">
+    <value>Вертикальное выравнивание: </value>
+  </data>
   <data name="Msg_Warning" xml:space="preserve">
     <value>Предупреждение: </value>
   </data>
@@ -4633,6 +4648,15 @@
   <data name="Tip_ValidateProject" xml:space="preserve">
     <value>Проверить проект (F7)</value>
   </data>
+  <data name="Tip_ValignBottom" xml:space="preserve">
+    <value>По нижнему краю</value>
+  </data>
+  <data name="Tip_ValignMiddle" xml:space="preserve">
+    <value>По центру</value>
+  </data>
+  <data name="Tip_ValignTop" xml:space="preserve">
+    <value>По верхнему краю</value>
+  </data>
   <data name="Tip_WrapIn" xml:space="preserve">
     <value>Вложить выделенные блоки (или блок под курсором) в другой элемент: примечание, раздел, div… Список — только допустимые обёртки</value>
   </data>
@@ -4714,6 +4738,9 @@
 {0}
 
 {1}</value>
+  </data>
+  <data name="Win_Valign" xml:space="preserve">
+    <value>Вертикальное выравнивание</value>
   </data>
   <data name="Author_ImageProperties" xml:space="preserve">
     <value>Свойства изображения</value>

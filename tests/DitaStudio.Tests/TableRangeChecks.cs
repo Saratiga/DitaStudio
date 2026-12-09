@@ -1,5 +1,6 @@
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Validation;
 
 namespace DitaStudio.Tests;
@@ -84,5 +85,24 @@ internal static partial class CoreChecks
         Check(entries.All(e => e.GetAttribute("align") is null), "снятие выравнивания");
         TableRanges.Clear(entries);
         Check(entries.All(e => e.Children.Count == 0) && g4.Cells.Count == 16 && ErrorCount(d4) == 0, "очистка: содержимое ушло, ячейки на месте");
+    }
+
+    internal static void ValignTests()
+    {
+        Section("TableRanges.SetValign / TextFormatting.ValignOf");
+
+        var entry = DitaNode.Element("entry");
+        entry.SetAttribute("valign", "top");
+        TableRanges.SetValign(new[] { entry }, "middle");
+        Check(entry.GetAttribute("valign") == "middle", "SetValign middle записывает @valign=middle");
+        Check(TextFormatting.ValignOf(entry) == "middle", "ValignOf читает middle");
+
+        TableRanges.SetValign(new[] { entry }, null);
+        Check(entry.GetAttribute("valign") is null, "SetValign null снимает атрибут");
+        Check(TextFormatting.ValignOf(entry) is null, "ValignOf без атрибута — null");
+
+        TableRanges.SetValign(new[] { entry }, "top");
+        Check(entry.GetAttribute("valign") is null, "SetValign top — атрибут снимается (значение по умолчанию)");
+        Check(TextFormatting.ValignOf(entry) is null, "top — как по умолчанию");
     }
 }

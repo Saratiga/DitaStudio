@@ -272,6 +272,16 @@ public sealed partial class AuthorView
             })).ToList()
         };
 
+        var valign = new MenuItem
+        {
+            Header = Loc.T("Author_Valign"),
+            ItemsSource = TextFormatting.Valigns.Select(v => (Control)Item(v.Label, () =>
+            {
+                Surface.SetCellValign(v.Token);
+                MenuStatus(Loc.T("Author_CellVerticalAlignment") + v.Label.ToLowerInvariant() + ".");
+            })).ToList()
+        };
+
         var items = new List<Control>
         {
             Item(Loc.T("Menu_TableName"), () => CaptionNameRequested?.Invoke(this, EventArgs.Empty)),
@@ -295,6 +305,7 @@ public sealed partial class AuthorView
                 MenuStatus(Loc.T("Author_CellContentsCleared"));
             }),
             align,
+            valign,
             new MenuItem { Header = Loc.T("Menu_Borders"), ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
             new Separator(),
             Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()),

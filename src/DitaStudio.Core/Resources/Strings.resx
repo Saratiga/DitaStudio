@@ -179,6 +179,9 @@ Content: {2}</value>
   <data name="Author_CellSplit" xml:space="preserve">
     <value>Cell split.</value>
   </data>
+  <data name="Author_CellVerticalAlignment" xml:space="preserve">
+    <value>Cell vertical alignment: </value>
+  </data>
   <data name="Author_ClearCell" xml:space="preserve">
     <value>Clear cell</value>
   </data>
@@ -385,6 +388,9 @@ Content: {2}</value>
   </data>
   <data name="Author_TopicsInTheMap0" xml:space="preserve">
     <value>Topics in the map: {0}</value>
+  </data>
+  <data name="Author_Valign" xml:space="preserve">
+    <value>Vertical alignment</value>
   </data>
   <data name="Author_WhatEnterDidWithoutTheHint" xml:space="preserve">
     <value>What Enter did without the hint: the next block of the same kind. A double Enter gives it at once.</value>
@@ -3463,6 +3469,9 @@ Attributes: {0}</value>
   <data name="Msg_CellsMergedVertically" xml:space="preserve">
     <value>Cells merged vertically.</value>
   </data>
+  <data name="Msg_CellVerticalAlignment" xml:space="preserve">
+    <value>Cell vertical alignment</value>
+  </data>
   <data name="Msg_Change0" xml:space="preserve">
     <value>Change @{0}</value>
   </data>
@@ -4001,6 +4010,9 @@ Attributes: {0}</value>
   <data name="Msg_PutTheCursorInATable" xml:space="preserve">
     <value>Put the cursor in a table cell.</value>
   </data>
+  <data name="Msg_PutTheCursorInATableCell2" xml:space="preserve">
+    <value>Place the cursor in a table cell.</value>
+  </data>
   <data name="Msg_PutTheCursorInATopic" xml:space="preserve">
     <value>Put the cursor in a topic or section title.</value>
   </data>
@@ -4347,6 +4359,9 @@ Rename the file “{0}” to “{1}”? </value>
   <data name="Msg_UnsavedDocuments0SaveBeforeExit" xml:space="preserve">
     <value>Unsaved documents: {0}. Save before exit?</value>
   </data>
+  <data name="Msg_VerticalAlignment" xml:space="preserve">
+    <value>Vertical alignment: </value>
+  </data>
   <data name="Msg_Warning" xml:space="preserve">
     <value>Warning: </value>
   </data>
@@ -4633,6 +4648,15 @@ What to do with the row «</value>
   <data name="Tip_ValidateProject" xml:space="preserve">
     <value>Validate project (F7)</value>
   </data>
+  <data name="Tip_ValignBottom" xml:space="preserve">
+    <value>Bottom</value>
+  </data>
+  <data name="Tip_ValignMiddle" xml:space="preserve">
+    <value>Middle</value>
+  </data>
+  <data name="Tip_ValignTop" xml:space="preserve">
+    <value>Top</value>
+  </data>
   <data name="Tip_WrapIn" xml:space="preserve">
     <value>Nest the selected blocks (or the block under the cursor) in another element: note, section, div… The list shows only valid wrappers</value>
   </data>
@@ -4714,6 +4738,9 @@ What to do with the row «</value>
 {0}
 
 {1}</value>
+  </data>
+  <data name="Win_Valign" xml:space="preserve">
+    <value>Vertical alignment</value>
   </data>
   <data name="Author_ImageProperties" xml:space="preserve">
     <value>Image properties</value>

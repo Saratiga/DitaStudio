@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -2596,6 +2597,28 @@ public sealed class AuthorViewTests
         Dispatcher.UIThread.RunJobs();
         Assert.NotNull(author.InsertMenu);
         Assert.Contains(author.InsertMenu!.Visible, s => s.Element == "p");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CellValign_WritesAttribute_AndCentersContent()
+    {
+        const string xml =
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<table><tgroup cols=\"1\"><tbody><row><entry>Текст</entry></row></tbody></tgroup></table>" +
+            "</conbody></concept>";
+        var (window, author, document, undo) = Show(xml);
+        var entry = document.Root.Descendants().First(n => n.Name == "entry");
+        var editor = author.EditorFor(entry)!;
+        editor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(author.Surface.SetCellValign("middle"));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("middle", entry.GetAttribute("valign"));
+        Assert.Equal(VerticalAlignment.Center, author.EditorFor(entry)!.VerticalAlignment);
+        Assert.Contains("Вертикальное выравнивание ячеек", undo);
         window.Close();
     }
 }

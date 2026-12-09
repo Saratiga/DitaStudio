@@ -112,6 +112,7 @@ public sealed class CoreTests
     [Fact] public void BlockRangeTests() => Run(CoreChecks.BlockRangeTests);
     [Fact] public void BlockClipboardTests() => Run(CoreChecks.BlockClipboardTests);
     [Fact] public void TableRangeTests() => Run(CoreChecks.TableRangeTests);
+    [Fact] public void ValignTests() => Run(CoreChecks.ValignTests);
     [Fact] public void TableEdgesTests() => Run(CoreChecks.TableEdgesTests);
     [Fact]
     public void CellParagraphsDocxTests() => Run(CoreChecks.CellParagraphsDocxTests);

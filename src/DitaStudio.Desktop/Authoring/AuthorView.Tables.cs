@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
@@ -174,7 +175,9 @@ public sealed partial class AuthorView
         if (InlineContent.HasStructuralChildren(cellNode))
         {
             // Ячейка из абзацев или со списком — вложенные блоки как в тексте топика.
-            border.Child = BuildContainer(cellNode, 0, headerText: null, backgroundKey: null);
+            var container = BuildContainer(cellNode, 0, headerText: null, backgroundKey: null);
+            container.VerticalAlignment = ValignOf(cellNode);
+            border.Child = container;
             AttachSelection(border, cellNode);
             return border;
         }
@@ -183,12 +186,22 @@ public sealed partial class AuthorView
         editor.FontWeight = isHeader ? FontWeight.SemiBold : FontWeight.Normal;
         ApplyBlockFormat(editor, cellNode);
         // Серая (цветная у правок) пометка — и у ячейки: продукт, правка track changes, помеченные слова внутри.
-        border.Child = AttributeNotesEnabled && AttributeNote(cellNode) is { } note
+        var content = AttributeNotesEnabled && AttributeNote(cellNode) is { } note
             ? WithAttributeNote(note, editor, NoteStatus(cellNode))
             : editor;
+        content.VerticalAlignment = ValignOf(cellNode);
+        border.Child = content;
         AttachSelection(border, cellNode);
         return border;
     }
+
+    /// <summary>Вертикальное выравнивание содержимого ячейки CALS: @valign → Avalonia; по умолчанию — верх.</summary>
+    private static VerticalAlignment ValignOf(DitaNode cellNode) => cellNode.GetAttribute("valign") switch
+    {
+        "middle" => VerticalAlignment.Center,
+        "bottom" => VerticalAlignment.Bottom,
+        _ => VerticalAlignment.Top
+    };
 
     /// <summary>Имена колонок из colspec; если их нет — "c1".."cN" по числу колонок в строках.
     /// Ничего не меняет в документе — только читает.</summary>

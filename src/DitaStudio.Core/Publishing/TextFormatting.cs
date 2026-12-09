@@ -28,6 +28,14 @@ public static class TextFormatting
         ("align-justify", Loc.T("Tip_AlignJustify"), "justify")
     };
 
+    /// <summary>Вертикальное выравнивание ячейки CALS: значение @valign → подпись.</summary>
+    public static IReadOnlyList<(string Token, string Label)> Valigns => new[]
+    {
+        ("top", Loc.T("Tip_ValignTop")),
+        ("middle", Loc.T("Tip_ValignMiddle")),
+        ("bottom", Loc.T("Tip_ValignBottom"))
+    };
+
     /// <summary>Размеры шрифта, пт.</summary>
     public static readonly IReadOnlyList<int> Sizes = new[] { 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28 };
 
@@ -235,6 +243,12 @@ public static class TextFormatting
             ? node.GetAttribute("align")
             : null;
     }
+
+    /// <summary>Вертикальное выравнивание ячейки CALS: значение @valign (top, middle, bottom); null — не задано.</summary>
+    public static string? ValignOf(DitaNode node) =>
+        node.Name is "entry" && node.GetAttribute("valign") is "top" or "middle" or "bottom"
+            ? node.GetAttribute("valign")
+            : null;
 
     private static IEnumerable<string> Tokens(DitaNode node) =>
         (node.GetAttribute("outputclass") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);

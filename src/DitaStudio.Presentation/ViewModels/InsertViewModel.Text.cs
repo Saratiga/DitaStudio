@@ -53,6 +53,31 @@ public partial class InsertViewModel
         }
     }
 
+    /// <summary>Вертикальное выравнивание ячейки таблицы: top (по умолчанию — атрибут снимается), middle, bottom.</summary>
+    [RelayCommand]
+    private void SetVerticalAlignment(string? token)
+    {
+        var author = _docs.Current?.Author;
+        if (author?.CurrentNode is null)
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInATableCell2");
+            return;
+        }
+
+        var value = token is null or "top" ? null : token;
+        if (author.SetCellValign(value))
+        {
+            _docs.RefreshAllTabTitles();
+            _hooks.RefreshAttributePanel?.Invoke();
+            _shell.StatusText = Loc.T("Msg_VerticalAlignment") +
+                TextFormatting.Valigns.First(a => a.Token == (value ?? "top")).Label.ToLowerInvariant() + ".";
+        }
+        else
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInATableCell2");
+        }
+    }
+
     /// <summary>Размеры шрифта для списка на панели: «Обычный» и размеры в пт.</summary>
     public IReadOnlyList<string> FontSizes => new[] { NormalSize }.Concat(TextFormatting.Sizes.Select(s => s.ToString())).Append(CustomSize).ToList();
 

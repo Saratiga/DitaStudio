@@ -207,4 +207,20 @@ public static class TableRanges
             }
         }
     }
+
+    /// <summary>Вертикальное выравнивание содержимого ячеек CALS (<c>valign</c>: top, middle, bottom); null — снять.</summary>
+    public static void SetValign(IEnumerable<DitaNode> entries, string? valign)
+    {
+        foreach (var entry in entries)
+        {
+            if (valign is null or "top")
+            {
+                entry.RemoveAttribute("valign");
+            }
+            else
+            {
+                entry.SetAttribute("valign", valign);
+            }
+        }
+    }
 }
