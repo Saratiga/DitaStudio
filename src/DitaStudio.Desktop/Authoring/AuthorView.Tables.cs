@@ -174,7 +174,7 @@ public sealed partial class AuthorView
 
         if (IsLoneImageCell(cellNode))
         {
-            var image = cellNode.Children[0];
+            var image = cellNode.Children.First(c => c is { Kind: NodeKind.Element, Name: "image" });
             var stack = new StackPanel();
             stack.Children.Add(BuildTextBlockRow(cellNode, InlineContent.Segment(cellNode, null, image)));
             stack.Children.Add(BuildImageBlock(image));
@@ -216,9 +216,15 @@ public sealed partial class AuthorView
         _ => VerticalAlignment.Top
     };
 
-    /// <summary>Содержимое ячейки — ровно одна картинка в строке (без текста): нужны пустые строки над/под ней.</summary>
-    private static bool IsLoneImageCell(DitaNode cellNode) =>
-        cellNode.Children.Count == 1 && cellNode.Children[0] is { Kind: NodeKind.Element, Name: "image" };
+    /// <summary>Содержимое ячейки — ровно одна картинка в строке (без значащего текста): нужны пустые строки над/под ней.
+    /// Пробельные текстовые узлы красивого форматирования XML не считаются.</summary>
+    private static bool IsLoneImageCell(DitaNode cellNode)
+    {
+        var children = cellNode.Children
+            .Where(c => c.Kind != NodeKind.Text || !string.IsNullOrWhiteSpace(c.Value))
+            .ToList();
+        return children.Count == 1 && children[0] is { Kind: NodeKind.Element, Name: "image" };
+    }
 
     /// <summary>Имена колонок из colspec; если их нет — "c1".."cN" по числу колонок в строках.
     /// Ничего не меняет в документе — только читает.</summary>

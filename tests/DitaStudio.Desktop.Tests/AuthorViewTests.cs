@@ -2655,4 +2655,20 @@ public sealed class AuthorViewTests
         Assert.Equal(2, author.Editors.Count(e => ReferenceEquals(e.Node, entry)));
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void CellWithLoneImage_PrettyPrinted_HasEditorsAboveAndBelow()
+    {
+        const string xml =
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<table><tgroup cols=\"1\"><tbody><row>" +
+            "<entry>\n  <image href=\"missing.png\"/>\n</entry>" +
+            "</row></tbody></tgroup></table>" +
+            "</conbody></concept>";
+        var (window, author, document, _) = Show(xml);
+        var entry = document.Root.Descendants().First(n => n.Name == "entry");
+
+        Assert.Equal(2, author.Editors.Count(e => ReferenceEquals(e.Node, entry)));
+        window.Close();
+    }
 }
