@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Project;
@@ -456,7 +457,7 @@ public sealed partial class AuthorView
         };
         editor.ChipFactory = chip => chip.Name == "image" && TryLoadImage(chip) is { } bitmap
             ? new ResizableImage(bitmap, ResizableImage.WidthFromAttributes(chip.GetAttribute("width"), chip.GetAttribute("height"), bitmap),
-                480, 240, width => ResizeImage(chip, width, editor))
+                480, 240, width => ResizeImage(chip, width, editor), growBeyondContainer: TableCommands.CellOf(chip) is not null)
             : null;
         editor.KeyTextResolver = key => Project is { } p ? p.ResolveKey(key)?.KeyText : null;
         editor.Focused += (_, _) =>

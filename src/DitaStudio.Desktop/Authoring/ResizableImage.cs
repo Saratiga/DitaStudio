@@ -18,16 +18,19 @@ namespace DitaStudio.Desktop.Authoring;
 public sealed class ResizableImage : Panel
 {
     private const double Smallest = 16;
+    private const double Largest = 4000;
     private readonly Image _image;
     private readonly Border _thumb;
     private readonly Action<double> _resized;
+    private readonly bool _growBeyondContainer;
     private readonly double _aspect;
     private Point? _dragStart;
     private double _startWidth;
 
-    public ResizableImage(Bitmap bitmap, double? width, double maxWidth, double maxHeight, Action<double> resized)
+    public ResizableImage(Bitmap bitmap, double? width, double maxWidth, double maxHeight, Action<double> resized, bool growBeyondContainer = false)
     {
         _resized = resized;
+        _growBeyondContainer = growBeyondContainer;
         var natural = bitmap.Size;
         _aspect = natural.Width > 0 ? natural.Height / natural.Width : 1;
         var shown = width ?? Math.Min(natural.Width, Math.Min(maxWidth, _aspect > 0 ? maxHeight / _aspect : maxWidth));
@@ -92,7 +95,7 @@ public sealed class ResizableImage : Panel
     /// <summary>Меняет ширину и сообщает о ней — то же, что перетаскивание маркера.</summary>
     public void ResizeTo(double width)
     {
-        _image.Width = Math.Clamp(width, Smallest, 4000);
+        _image.Width = Math.Clamp(width, Smallest, Largest);
         UpdateTip();
         _resized(Math.Round(_image.Width));
     }
@@ -155,7 +158,8 @@ public sealed class ResizableImage : Panel
         }
 
         var delta = e.GetPosition(this) - start;
-        _image.Width = Math.Clamp(_startWidth + Math.Max(delta.X, delta.Y / Math.Max(_aspect, 0.01)), Smallest, Math.Max(Smallest, AvailableWidth()));
+        var limit = _growBeyondContainer ? Largest : Math.Max(Smallest, AvailableWidth());
+        _image.Width = Math.Clamp(_startWidth + Math.Max(delta.X, delta.Y / Math.Max(_aspect, 0.01)), Smallest, limit);
         UpdateTip();
         e.Handled = true;
     }

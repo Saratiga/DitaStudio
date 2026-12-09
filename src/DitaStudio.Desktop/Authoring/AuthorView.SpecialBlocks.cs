@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Project;
@@ -56,7 +57,7 @@ public sealed partial class AuthorView
         {
             var picture = new ResizableImage(bitmap,
                 ResizableImage.WidthFromAttributes(node.GetAttribute("width"), node.GetAttribute("height"), bitmap),
-                520, 260, width => ResizeImage(node, width, null))
+                520, 260, width => ResizeImage(node, width, null), growBeyondContainer: TableCommands.CellOf(node) is not null)
             {
                 Margin = new Thickness(0, 0, 10, 0)
             };
@@ -94,14 +95,47 @@ public sealed partial class AuthorView
         return border;
     }
 
-    /// <summary>Размер картинки мышью: @width в px, @height снимается — пропорции сохраняются.</summary>
+    /// <summary>Размер картинки мышью: @width в px, @height снимается — пропорции сохраняются. В ячейке столбец растягивается под картинку.</summary>
     private void ResizeImage(DitaNode image, double width, BlockEditor? editor)
     {
         BeforeStructuralEdit?.Invoke(this, Loc.T("Author_ImageSize"));
         image.SetAttribute("width", width.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "px");
         image.RemoveAttribute("height");
+        GrowCellColumn(image, width);
         Modified();
         editor?.TextArea.TextView.Redraw();
+    }
+
+    /// <summary>Если картинка стала шире своей ячейки CALS — увеличивает долю столбца (colwidth) под новую ширину.</summary>
+    private void GrowCellColumn(DitaNode image, double width)
+    {
+        var cell = TableCommands.CellOf(image);
+        if (cell is not { Name: "entry" })
+        {
+            return;
+        }
+
+        var cellWidth = FindBlockBorder(cell)?.Bounds.Width ?? 0;
+        if (cellWidth <= 0 || width <= cellWidth)
+        {
+            return;
+        }
+
+        var grid = CellGrid.Of(cell.Closest("tgroup")!) ?? CellGrid.Of(TableCommands.TableOf(cell)!);
+        if (grid?.CellOf(cell) is not { } gridCell)
+        {
+            return;
+        }
+
+        var fractions = TableLayout.CalsFractions(grid.Tgroup) ?? Enumerable.Repeat(1.0 / grid.Columns, grid.Columns).ToArray();
+        fractions[gridCell.Col] *= width / cellWidth;
+        var total = fractions.Sum();
+        for (var i = 0; i < fractions.Length; i++)
+        {
+            fractions[i] /= total;
+        }
+
+        TableLayout.SetCalsWidths(grid.Tgroup, fractions);
     }
 
     private Bitmap? TryLoadImage(DitaNode node)

@@ -56,4 +56,40 @@ public sealed class ImageResizeAnywhereTests
         Assert.Null(author.SelectedCells); // протаскивание маркера не выделяет ячейки
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void ImageInCell_ResizedWider_GrowsColumnWidth()
+    {
+        const string png = "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJ0lEQVR4nGM8oaHBMBCAaUBsHbV41OJRi0ctHrV41OJRi0ctHhAAABx5AUDfR9jWAAAAAElFTkSuQmCC";
+        var dir = Path.Combine(Path.GetTempPath(), "DitaStudioImageCellTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "pic.png"), Convert.FromBase64String(png));
+        var path = Path.Combine(dir, "topic.dita");
+        File.WriteAllText(path, "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"1*\"/>" +
+            "<tbody><row><entry><image href=\"pic.png\" width=\"20px\"/></entry><entry>справа</entry></row></tbody></tgroup></table>" +
+            "</conbody></concept>");
+        var document = DitaDocument.Load(path);
+        var author = new AuthorView();
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var picture = author.GetVisualDescendants().OfType<ResizableImage>().Single();
+        var image = document.Root.Descendants().First(n => n.Name == "image");
+
+        // 800 px шире первого столбца таблицы (~половина окна) — столбец должен вырасти.
+        picture.ResizeTo(800);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("800px", image.GetAttribute("width"));
+        var colspecs = document.Root.Descendants().Where(n => n.Name == "colspec").ToList();
+        var first = double.Parse(colspecs[0].GetAttribute("colwidth")!.TrimEnd('*'), System.Globalization.CultureInfo.InvariantCulture);
+        var second = double.Parse(colspecs[1].GetAttribute("colwidth")!.TrimEnd('*'), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(first > second, "первый столбец (с картинкой) стал шире второго");
+        window.Close();
+    }
 }

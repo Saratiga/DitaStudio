@@ -172,6 +172,19 @@ public sealed partial class AuthorView
             return border;
         }
 
+        if (IsLoneImageCell(cellNode))
+        {
+            var image = cellNode.Children[0];
+            var stack = new StackPanel();
+            stack.Children.Add(BuildTextBlockRow(cellNode, InlineContent.Segment(cellNode, null, image)));
+            stack.Children.Add(BuildImageBlock(image));
+            stack.Children.Add(BuildTextBlockRow(cellNode, InlineContent.Segment(cellNode, image, null)));
+            stack.VerticalAlignment = ValignOf(cellNode);
+            border.Child = stack;
+            AttachSelection(border, cellNode);
+            return border;
+        }
+
         if (InlineContent.HasStructuralChildren(cellNode))
         {
             // Ячейка из абзацев или со списком — вложенные блоки как в тексте топика.
@@ -202,6 +215,10 @@ public sealed partial class AuthorView
         "bottom" => VerticalAlignment.Bottom,
         _ => VerticalAlignment.Top
     };
+
+    /// <summary>Содержимое ячейки — ровно одна картинка в строке (без текста): нужны пустые строки над/под ней.</summary>
+    private static bool IsLoneImageCell(DitaNode cellNode) =>
+        cellNode.Children.Count == 1 && cellNode.Children[0] is { Kind: NodeKind.Element, Name: "image" };
 
     /// <summary>Имена колонок из colspec; если их нет — "c1".."cN" по числу колонок в строках.
     /// Ничего не меняет в документе — только читает.</summary>

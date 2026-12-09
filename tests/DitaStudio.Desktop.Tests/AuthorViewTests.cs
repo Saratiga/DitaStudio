@@ -2640,4 +2640,19 @@ public sealed class AuthorViewTests
         Assert.Contains("Вертикальное выравнивание ячеек", undo);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void CellWithLoneImage_HasEditorsAboveAndBelow()
+    {
+        const string xml =
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<table><tgroup cols=\"1\"><tbody><row><entry><image href=\"missing.png\"/></entry></row></tbody></tgroup></table>" +
+            "</conbody></concept>";
+        var (window, author, document, _) = Show(xml);
+        var entry = document.Root.Descendants().First(n => n.Name == "entry");
+
+        // В ячейке с одной картинкой — три редактора: пустой сверху, картинка, пустой снизу (редакторы текста над и под картинкой).
+        Assert.Equal(2, author.Editors.Count(e => ReferenceEquals(e.Node, entry)));
+        window.Close();
+    }
 }
