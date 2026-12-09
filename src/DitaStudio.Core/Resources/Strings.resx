@@ -4040,14 +4040,8 @@ Attributes: {0}</value>
   <data name="Msg_PutTheCursorInAParagraph4" xml:space="preserve">
     <value>Put the cursor in a paragraph.</value>
   </data>
-  <data name="Msg_PutTheCursorInAParagraph5" xml:space="preserve">
-    <value>Place the cursor in a paragraph.</value>
-  </data>
   <data name="Msg_PutTheCursorInATable" xml:space="preserve">
     <value>Put the cursor in a table cell.</value>
-  </data>
-  <data name="Msg_PutTheCursorInATableCell2" xml:space="preserve">
-    <value>Place the cursor in a table cell.</value>
   </data>
   <data name="Msg_PutTheCursorInATopic" xml:space="preserve">
     <value>Put the cursor in a topic or section title.</value>

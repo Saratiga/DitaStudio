@@ -125,7 +125,7 @@ public static class TextFormatting
     public static string? CustomMarkCss(string token) =>
         IsCustomMark(token) ? $"background-color: {ParseMarkToken(token)}" + (IsDarkColor(ParseMarkToken(token)!) ? "; color: #FFFFFF" : string.Empty) : null;
 
-    /// <summary>Правило CSS класса, которого нет во встроенном списке (свой размер или свой цвет маркера); null — класс обычный.</summary>
+    /// <summary>Правило CSS класса, которого нет во встроенном списке (свой размер или цвет маркера, а также правила абзаца: отступы, интервалы, межстрочный); null — класс обычный.</summary>
     public static string? CustomClassCss(string token) =>
         CustomSizeCss(token) ?? CustomMarkCss(token) ?? ParagraphFormatting.ClassCss(token);
 

@@ -40,8 +40,8 @@ public sealed partial class DocxStyleSheet
     public IReadOnlySet<string> CustomClasses { get; private set; } = new HashSet<string>();
 
     /// <summary>
-    /// Свой размер шрифта (класс size-13_5) или свой цвет маркера (mark-ff8800): правила для них в CSS нет, поэтому оно создаётся при
-    /// первой встрече — как встроенные правила других размеров и цветов. false — класс не «свой».
+    /// Свой класс оформления (свой размер шрифта size-13_5, свой цвет маркера mark-ff8800 или класс абзаца из ParagraphFormatting.ClassCss):
+    /// правила для него в CSS нет, поэтому оно создаётся при первой встрече — как встроенные правила других размеров и цветов. false — класс не «свой».
     /// </summary>
     public bool RegisterSizeClass(string token)
     {

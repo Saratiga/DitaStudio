@@ -48,7 +48,8 @@
           <row><entry>Подстрочный и надстрочный знак</entry><entry><shortcut>Ctrl+=</shortcut>, <shortcut>Ctrl+Shift+=</shortcut></entry></row>
           <row><entry>Код в строке</entry><entry><shortcut>Ctrl+`</shortcut></entry></row>
           <row><entry>Элемент интерфейса (кнопка, меню)</entry><entry><shortcut>Ctrl+Shift+U</shortcut></entry></row>
-          <row><entry>Снять оформление</entry><entry><shortcut>Ctrl+Shift+Space</shortcut></entry></row>
+          <row><entry>Неразрывный пробел</entry><entry><shortcut>Ctrl+Shift+Space</shortcut></entry></row>
+          <row><entry>Снять оформление</entry><entry><shortcut>Ctrl+Space</shortcut></entry></row>
           <row><entry>Переместить блок вверх / вниз</entry><entry><shortcut>Ctrl+Shift+↑</shortcut> / <shortcut>Ctrl+Shift+↓</shortcut></entry></row>
           <row><entry>Перейти к палитре «Вставка»</entry><entry><shortcut>Ctrl+E</shortcut></entry></row>
           <row><entry>Справка по элементу под курсором</entry><entry><shortcut>F1</shortcut></entry></row>

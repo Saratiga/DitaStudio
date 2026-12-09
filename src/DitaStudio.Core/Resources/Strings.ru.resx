@@ -4041,13 +4041,7 @@
   <data name="Msg_PutTheCursorInAParagraph4" xml:space="preserve">
     <value>Поставьте курсор в абзац.</value>
   </data>
-  <data name="Msg_PutTheCursorInAParagraph5" xml:space="preserve">
-    <value>Поставьте курсор в абзац.</value>
-  </data>
   <data name="Msg_PutTheCursorInATable" xml:space="preserve">
-    <value>Поставьте курсор в ячейку таблицы.</value>
-  </data>
-  <data name="Msg_PutTheCursorInATableCell2" xml:space="preserve">
     <value>Поставьте курсор в ячейку таблицы.</value>
   </data>
   <data name="Msg_PutTheCursorInATopic" xml:space="preserve">

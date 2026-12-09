@@ -699,7 +699,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         var cell = TableCommands.CellOf(CurrentNode);
-        if (cell is null)
+        if (cell is not { Name: "entry" })
         {
             return false;
         }

@@ -60,7 +60,7 @@ public partial class InsertViewModel
         var author = _docs.Current?.Author;
         if (author?.CurrentNode is null)
         {
-            _shell.StatusText = Loc.T("Msg_PutTheCursorInATableCell2");
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInATable");
             return;
         }
 
@@ -74,7 +74,7 @@ public partial class InsertViewModel
         }
         else
         {
-            _shell.StatusText = Loc.T("Msg_PutTheCursorInATableCell2");
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInATable");
         }
     }
 
@@ -85,7 +85,7 @@ public partial class InsertViewModel
         var author = _docs.Current?.Author;
         if (author?.CurrentNode is not { } node)
         {
-            _shell.StatusText = Loc.T("Msg_PutTheCursorInAParagraph5");
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInAParagraph4");
             return;
         }
 

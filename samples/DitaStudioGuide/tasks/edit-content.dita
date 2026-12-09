@@ -62,7 +62,7 @@
             (элемент разрезается) или со всего элемента под курсором. Поле
             <uicontrol>Размер</uicontrol>, полоски цвета и маркера и кнопки выравнивания
             показывают оформление под курсором.
-            <shortcut>Ctrl+Shift+Space</shortcut> снимает всё оформление.</p>
+            <shortcut>Ctrl+Shift+Space</shortcut> вставляет неразрывный пробел, а <shortcut>Ctrl+Space</shortcut> снимает всё оформление.</p>
           <fig>
             <title>Курсор в полужирном тексте: «Ж» нажата (1); кнопка codeph (2)</title>
             <image href="../images/screens/format-buttons.png" placement="break">

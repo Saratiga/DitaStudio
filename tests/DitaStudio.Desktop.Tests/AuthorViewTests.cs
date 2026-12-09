@@ -2651,7 +2651,7 @@ public sealed class AuthorViewTests
         var (window, author, document, _) = Show(xml);
         var entry = document.Root.Descendants().First(n => n.Name == "entry");
 
-        // В ячейке с одной картинкой — три редактора: пустой сверху, картинка, пустой снизу (редакторы текста над и под картинкой).
+        // В ячейке с одной картинкой — два текстовых редактора, привязанных к entry: пустой сверху и пустой снизу; сама картинка — чип, а не редактор.
         Assert.Equal(2, author.Editors.Count(e => ReferenceEquals(e.Node, entry)));
         window.Close();
     }
