@@ -101,6 +101,9 @@ public partial class MapViewModel : ObservableObject
     /// любая, кроме корня карты.</summary>
     public bool HasStructureSelection => SelectedNode is { IsRoot: false };
 
+    /// <summary>Открыта ли карта документа (выбрана вкладка/карта): без неё кнопки ключей скрываются.</summary>
+    public bool HasSelectedMap => SelectedMap is not null;
+
     /// <summary>Окну нужно показать строку (она может быть за краем прокрутки): после добавления новой строки.</summary>
     public event Action<MapTreeNode>? RevealRequested;
 

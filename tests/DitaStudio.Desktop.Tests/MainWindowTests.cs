@@ -2387,6 +2387,26 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    [AvaloniaFact]
+    public async Task KeyButtons_Hidden_WhenNoMapOpen()
+    {
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var add = window.FindControl<Button>("AddKeyButton")!;
+        var edit = window.FindControl<Button>("EditKeyButton")!;
+        Assert.False(add.IsVisible);
+        Assert.False(edit.IsVisible);
+
+        await window.ViewModel.ProjectPanel.LoadProjectAsync(_project);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(add.IsVisible);
+        Assert.True(edit.IsVisible);
+        window.Close();
+    }
+
     private async Task<(MainWindow Window, MainViewModel Vm)> OpenAsync()
     {
         var window = new MainWindow();

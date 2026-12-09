@@ -89,6 +89,8 @@ public partial class MapViewModel
 
     partial void OnSelectedMapChanged(ProjectFile? value)
     {
+        OnPropertyChanged(nameof(HasSelectedMap));
+
         // Карту выбрали напрямую (список «Открыть карту», команды, тесты): для неё есть вкладка.
         if (!_syncingTabs && value is not null && (_workspace.ProjectOf(value.FullPath) ?? _workspace.Project) is { } owner)
         {

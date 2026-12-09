@@ -530,9 +530,11 @@
                                    Text="{Binding ProjectPanel.ScopedKeysHintText}"
                                    IsVisible="{Binding ProjectPanel.ScopedKeysHintVisible, FallbackValue=False}" />
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,6,8,6" Spacing="6">
-                            <Button Padding="10,4" Content="{loc:Tr Btn_AddKey}" Command="{Binding ProjectPanel.CreateKeyCommand}"
+                            <Button Name="AddKeyButton" Padding="10,4" Content="{loc:Tr Btn_AddKey}" Command="{Binding ProjectPanel.CreateKeyCommand}"
+                                    IsVisible="{Binding Map.HasSelectedMap, FallbackValue=False}"
                                     ToolTip.Tip="{loc:Tr Tip_AddKey}" />
-                            <Button Padding="10,4" Content="{loc:Tr Btn_EditKey}" Command="{Binding ProjectPanel.EditKeyCommand}"
+                            <Button Name="EditKeyButton" Padding="10,4" Content="{loc:Tr Btn_EditKey}" Command="{Binding ProjectPanel.EditKeyCommand}"
+                                    IsVisible="{Binding Map.HasSelectedMap, FallbackValue=False}"
                                     ToolTip.Tip="{loc:Tr Tip_EditKey}" />
                         </StackPanel>
                         <DataGrid Name="KeysGrid" ItemsSource="{Binding ProjectPanel.Keys}" SelectedItem="{Binding ProjectPanel.SelectedKey}" DoubleTapped="OnKeyDoubleTapped">
