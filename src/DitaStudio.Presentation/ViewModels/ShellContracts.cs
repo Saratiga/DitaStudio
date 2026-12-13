@@ -73,6 +73,14 @@ public interface IDocumentHost
     /// <summary>Документ сохранён или его вкладка закрыта без сохранения: копия для восстановления больше не нужна.</summary>
     event Action<string>? DocumentSettled;
 
+    /// <summary>Модель открытого документа изменилась (правка, пометка, отмена) — панель «Правки» обновляет список
+    /// без кнопки «Обновить». Оболочки, которым это не нужно, событие не поднимают.</summary>
+    event Action<IDocumentView>? DocumentModified
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>То же для всех несохранённых документов проекта (null — всех проектов): закрытие проекта или окна.</summary>
     event Action<DitaProject?>? ProjectSettled;
 

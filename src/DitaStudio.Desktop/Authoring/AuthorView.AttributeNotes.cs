@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
@@ -57,14 +58,18 @@ public sealed partial class AuthorView
 
     private const int NoteValueLimit = 60;
 
+    /// <summary>Часть пометки у блока: текст и статус правки, которой он окрашен (null — обычная серая пометка).
+    /// У пометки со смешанными правками части красятся каждая своим цветом: удалённое — красным, вставленное — зелёным.</summary>
+    public readonly record struct NotePart(string Text, string? Status);
+
     /// <summary>
-    /// Текст серой пометки у блока с атрибутами: «id: intro · product: Альфа, Бета · rev: 2 · class: warning-box». id и условные атрибуты — первыми,
-    /// остальные по алфавиту, классы оформления (<c>outputclass</c>) — в конце. Не показываются служебные атрибуты, раскладка
-    /// таблицы и классы, которые «Автор» рисует иначе. null — у элемента нечего показывать.
+    /// Части серой пометки у блока с атрибутами: описание правки, <c>id</c>, условные атрибуты, остальные атрибуты, классы оформления
+    /// и помеченные слова внутри. Правки получают свой статус — по нему пометка красится по частям (см. <see cref="NotePart"/>).
     /// </summary>
-    public static string? AttributeNote(DitaNode node)
+    public static IReadOnlyList<NotePart> AttributeNoteParts(DitaNode node)
     {
-        var parts = new List<string>();
+        var parts = new List<NotePart>();
+        var ownStatus = DitaStudio.Core.Editing.TrackChanges.IsTracked(node) ? node.GetAttribute("status") : null;
         void Add(string name, string value)
         {
             var tokens = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -74,13 +79,18 @@ public sealed partial class AuthorView
             }
 
             var text = ConditionAttributes.Contains(name) ? string.Join(", ", tokens) : string.Join(" ", tokens);
-            parts.Add($"{name}: {(text.Length > NoteValueLimit ? text[..(NoteValueLimit - 1)] + "…" : text)}");
+            parts.Add(new NotePart($"{name}: {(text.Length > NoteValueLimit ? text[..(NoteValueLimit - 1)] + "…" : text)}", null));
         }
 
-        // Правка track changes — первой и по-человечески: «Изменено · Иванов · 17.11.2026 14:05».
+        // Правка track changes — первой и по-человечески: «Изменено · Иванов · 17.11.2026 14:05», за ней комментарий рецензента.
         if (DitaStudio.Core.Editing.TrackChanges.Describe(node) is { } change)
         {
-            parts.Add(change);
+            parts.Add(new NotePart(change, ownStatus));
+        }
+
+        if (DitaStudio.Core.Editing.TrackChanges.CommentOf(node) is { } comment)
+        {
+            parts.Add(new NotePart(Loc.T("Track_Comment0", comment), ownStatus));
         }
 
         // id самого топика есть всегда и виден в имени файла и на вкладке — его пометкой не дублируем.
@@ -125,9 +135,16 @@ public sealed partial class AuthorView
             }
 
             var marks = new List<string>();
+            var status = null as string;
             if (DitaStudio.Core.Editing.TrackChanges.StatusLabel(inline) is { } label)
             {
+                status = inline.GetAttribute("status");
                 marks.Add(label.ToLowerInvariant());
+            }
+
+            if (DitaStudio.Core.Editing.TrackChanges.CommentOf(inline) is { } wordComment)
+            {
+                marks.Add(Loc.T("Track_Comment0", wordComment));
             }
 
             foreach (var name in ConditionAttributes)
@@ -138,10 +155,21 @@ public sealed partial class AuthorView
                 }
             }
 
-            parts.Add($"‹{words}› {string.Join(", ", marks)}");
+            parts.Add(new NotePart($"‹{words}› {string.Join(", ", marks)}", status));
         }
 
-        return parts.Count == 0 ? null : string.Join(" · ", parts);
+        return parts;
+    }
+
+    /// <summary>
+    /// Текст серой пометки у блока с атрибутами: «id: intro · product: Альфа, Бета · rev: 2 · class: warning-box». id и условные атрибуты — первыми,
+    /// остальные по алфавиту, классы оформления (<c>outputclass</c>) — в конце. Не показываются служебные атрибуты, раскладка
+    /// таблицы и классы, которые «Автор» рисует иначе. null — у элемента нечего показывать.
+    /// </summary>
+    public static string? AttributeNote(DitaNode node)
+    {
+        var parts = AttributeNoteParts(node);
+        return parts.Count == 0 ? null : string.Join(" · ", parts.Select(part => part.Text));
     }
 
     private static readonly string[] TrackAttributes = { "status", "tcauthor", "tcdate" };
@@ -170,18 +198,20 @@ public sealed partial class AuthorView
         }
     }
 
-    /// <summary>Статус для цвета пометки: у самого блока, а если он не помечен — у первых помеченных слов внутри.</summary>
-    public static string? NoteStatus(DitaNode node) =>
-        node.GetAttribute("status") is { } own && DitaStudio.Core.Editing.TrackChanges.IsTracked(node)
-            ? own
-            : InlineMarked(node).FirstOrDefault(DitaStudio.Core.Editing.TrackChanges.IsTracked)?.GetAttribute("status");
-
     /// <summary>
     /// Пересобирает только обёртки блока (метка размещения, серая пометка атрибутов) после того, как атрибуты узла изменились
     /// без перестройки блока (панель «Атрибуты»): блок и его редакторы остаются на месте, курсор не сбивается.
     /// </summary>
     public void RefreshMarks(DitaNode node)
     {
+        // Пометка слов внутри блока — в пометке самого блока: у фразового элемента своего представления нет, поднимаемся к блоку.
+        var target = node;
+        while (DitaCatalog.Default.Get(target.Name) is { IsInline: true } && target.Parent is { } ancestor)
+        {
+            target = ancestor;
+        }
+
+        node = target;
         if (!_views.TryGetValue(node, out var outer) || outer.Parent is null)
         {
             // Ячейка таблицы своего представления в _views не имеет — перестраивается таблица вокруг, курсор остаётся в ячейке.
@@ -194,9 +224,9 @@ public sealed partial class AuthorView
             return;
         }
 
-        var note = AttributeNotesEnabled ? AttributeNote(node) : null;
+        var note = AttributeNotesEnabled ? AttributeNoteParts(node) : new List<NotePart>();
         var place = PagePlacement.Of(node);
-        if (ReferenceEquals(outer, ViewFor(node)) && note is null && place is null)
+        if (ReferenceEquals(outer, ViewFor(node)) && note.Count == 0 && place is null)
         {
             return;
         }
@@ -220,9 +250,9 @@ public sealed partial class AuthorView
             view = WithPlacementMark(place, view);
         }
 
-        if (note is not null)
+        if (note.Count > 0)
         {
-            view = WithAttributeNote(note, view, NoteStatus(node));
+            view = WithAttributeNote(note, view);
         }
 
         _viewNodes.Remove(outer);
@@ -241,14 +271,28 @@ public sealed partial class AuthorView
         _ => "EditorTag"
     };
 
-    private static Control WithAttributeNote(string text, Control view, string? status = null)
+    /// <summary>
+    /// Пометка у блока: части правок окрашены каждая своим статусом (удалённое красным, вставленное зелёным — как в Word),
+    /// обычные атрибуты — серым.
+    /// </summary>
+    private static Control WithAttributeNote(IReadOnlyList<NotePart> parts, Control view)
     {
-        var note = new TextBlock { Text = text, FontSize = 10.5, Margin = new Thickness(4, 2, 0, 0), Tag = "attribute-note", TextWrapping = TextWrapping.Wrap };
-        Themed(note, TextBlock.ForegroundProperty, NoteBrushKey(status));
-        if (status is "new" or "changed" or "deleted")
+        var note = new TextBlock { FontSize = 10.5, Margin = new Thickness(4, 2, 0, 0), Tag = "attribute-note", TextWrapping = TextWrapping.Wrap };
+        for (var i = 0; i < parts.Count; i++)
         {
-            note.FontWeight = FontWeight.SemiBold;
+            if (i > 0)
+            {
+                var separator = new Run { Text = " · " };
+                Themed(separator, Run.ForegroundProperty, NoteBrushKey(null));
+                note.Inlines!.Add(separator);
+            }
+
+            var changed = parts[i].Status is "new" or "changed" or "deleted";
+            var run = new Run { Text = parts[i].Text, FontWeight = changed ? FontWeight.SemiBold : FontWeight.Normal };
+            Themed(run, Run.ForegroundProperty, NoteBrushKey(parts[i].Status));
+            note.Inlines!.Add(run);
         }
+
         ToolTip.SetTip(note, Loc.T("Author_ElementAttributesInAConditionalBuild") +
                              Loc.T("Author_EditOnTheAttributesPanelTo"));
         return new StackPanel { Tag = ViewWrapperTag, Children = { note, view } };

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -32,8 +33,40 @@ public sealed class RemarksTests
     private static DitaNode First(DitaDocument document, string name, Func<DitaNode, bool>? where = null) =>
         document.Root.DescendantsAndSelf().First(n => n.Name == name && (where?.Invoke(n) ?? true));
 
-    private static List<string> Notes(Window window) =>
-        window.GetVisualDescendants().OfType<TextBlock>().Where(t => Equals(t.Tag, "attribute-note")).Select(t => t.Text ?? string.Empty).ToList();
+    private static List<string> Notes(Window window) => AuthorNotes.In(window);
+
+    /// <summary>Цвет части пометки, в которой есть кусок текста <paramref name="fragment"/>.</summary>
+    private static Avalonia.Media.Color NoteColorOf(TextBlock note, string fragment) =>
+        ((Avalonia.Media.ISolidColorBrush)note.Inlines!.OfType<Run>().First(run => (run.Text ?? string.Empty).Contains(fragment)).Foreground!).Color;
+
+    private static Avalonia.Media.Color ThemeColor(Window window, string key)
+    {
+        Assert.True(window.TryFindResource(key, window.ActualThemeVariant, out var brush), "нет кисти " + key);
+        return ((Avalonia.Media.ISolidColorBrush)brush!).Color;
+    }
+
+    /// <summary>Пометка над блоком со смешанными правками: у каждой части свой цвет — удалённое красное, вставленное зелёное,
+    /// а не цвет первой попавшейся правки.</summary>
+    [AvaloniaFact]
+    public void TrackChanges_MixedInsertedAndDeletedWords_EachNotePartInItsOwnColor()
+    {
+        var (window, author, document) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Слова " +
+            "<ph status=\"new\" tcauthor=\"Иванов\" tcdate=\"2026-11-17 14:05\">вставлены</ph>, " +
+            "<ph status=\"deleted\" tcauthor=\"Петров\" tcdate=\"2026-11-17 14:06\">удалены</ph>.</p></conbody></concept>");
+        var p = First(document, "p");
+        Assert.Null(p.GetAttribute("status"));
+
+        var parts = AuthorView.AttributeNoteParts(p);
+        Assert.Equal(new[] { "new", "deleted" }, parts.Select(part => part.Status).ToArray());
+
+        var note = window.GetVisualDescendants().OfType<TextBlock>().Single(t => Equals(t.Tag, "attribute-note"));
+        Assert.Contains("вставлено", AuthorNotes.Of(note));
+        Assert.Contains("удалено", AuthorNotes.Of(note));
+        Assert.Equal(ThemeColor(window, "Success"), NoteColorOf(note, "вставлены"));
+        Assert.Equal(ThemeColor(window, "Danger"), NoteColorOf(note, "удалены"));
+        window.Close();
+    }
 
     [AvaloniaFact]
     public void TrackChanges_SelectedWordInTableCell_MarkedWithAuthorAndTime_NoteInCell()
@@ -58,10 +91,9 @@ public sealed class RemarksTests
 
         // Пометка — у ячейки, зелёная, со словом.
         var note = window.GetVisualDescendants().OfType<TextBlock>().Single(t => Equals(t.Tag, "attribute-note"));
-        Assert.Contains("‹слово›", note.Text);
-        Assert.Contains("вставлено", note.Text);
-        Assert.True(window.TryFindResource("Success", window.ActualThemeVariant, out var success));
-        Assert.Equal(((Avalonia.Media.ISolidColorBrush)success!).Color, ((Avalonia.Media.ISolidColorBrush)note.Foreground!).Color);
+        Assert.Contains("‹слово›", AuthorNotes.Of(note));
+        Assert.Contains("вставлено", AuthorNotes.Of(note));
+        Assert.Equal(ThemeColor(window, "Success"), NoteColorOf(note, "‹слово›"));
 
         // Подсказка у слов под указателем — кто и когда.
         var cellEditor = author.EditorFor(entry)!;
@@ -91,10 +123,9 @@ public sealed class RemarksTests
 
         Assert.Equal("changed", p.GetAttribute("status"));
         var note = window.GetVisualDescendants().OfType<TextBlock>().Single(t => Equals(t.Tag, "attribute-note"));
-        Assert.StartsWith("Изменено · " + p.GetAttribute("tcauthor") + " · ", note.Text);
-        Assert.Matches(@"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}", note.Text!);
-        Assert.True(window.TryFindResource("Warning", window.ActualThemeVariant, out var warning));
-        Assert.Equal(((Avalonia.Media.ISolidColorBrush)warning!).Color, ((Avalonia.Media.ISolidColorBrush)note.Foreground!).Color);
+        Assert.StartsWith("Изменено · " + p.GetAttribute("tcauthor") + " · ", AuthorNotes.Of(note));
+        Assert.Matches(@"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}", AuthorNotes.Of(note));
+        Assert.Equal(ThemeColor(window, "Warning"), NoteColorOf(note, "Изменено"));
         window.Close();
     }
 

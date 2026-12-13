@@ -267,9 +267,18 @@
                 <Button Classes="tool" Command="{Binding Insert.InsertOlCommand}" ToolTip.Tip="{loc:Tr Menu_NumberedList}">
                     <Path Classes="icon" Data="M1,2.5 H2.5 V6 M1,6 H4 M7,3.5 H15 M1,10 C1,8.6 4,8.6 4,10 C4,11.2 1,12 1,13.5 H4 M7,11.5 H15" />
                 </Button>
-                <Button Classes="tool" Command="{Binding Insert.InsertUlCommand}" ToolTip.Tip="{loc:Tr Menu_BulletedList}">
-                    <Path Classes="icon" Data="M2,3.5 H2.2 M7,3.5 H15 M2,8 H2.2 M7,8 H15 M2,12.5 H2.2 M7,12.5 H15" StrokeThickness="2.4" />
-                </Button>
+                <!-- Маркированный список, как в Word: иконка вставляет список (в пункте — вложенный), стрелка справа — меню маркеров. -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Classes="tool" Name="BulletListButton" Command="{Binding Insert.InsertBulletListCommand}"
+                            ToolTip.Tip="{loc:Tr Menu_BulletedList}" Margin="0,0,1,0">
+                        <Panel>
+                            <Path Classes="icon" Data="M2,3.5 H2.2 M7,3.5 H15 M2,8 H2.2 M7,8 H15 M2,12.5 H2.2 M7,12.5 H15" StrokeThickness="2.4" />
+                        </Panel>
+                    </Button>
+                    <Button Classes="tool" Name="BulletMarkerButton" Padding="3,0" ToolTip.Tip="{loc:Tr Menu_ListMarker}">
+                        <TextBlock Text="⌄" FontSize="9" VerticalAlignment="Center" Opacity="0.7" />
+                    </Button>
+                </StackPanel>
                 <Rectangle Classes="separator" />
                 <ComboBox Name="FontSizeBox" ItemsSource="{Binding Insert.FontSizes}" PlaceholderText="{loc:Tr Ph_FontSize}" Width="92"
                           VerticalAlignment="Center" Margin="2,0" SelectionChanged="OnFontSizeSelected"
@@ -300,7 +309,20 @@
                 <Button Classes="tool" Name="AlignJustifyButton" Command="{Binding Insert.SetAlignmentCommand}" CommandParameter="align-justify" ToolTip.Tip="{loc:Tr Tip_AlignJustify}">
                     <Path Classes="icon" Data="M1,3 H15 M1,6.5 H15 M1,10 H15 M1,13.5 H15" />
                 </Button>
-                <Button Classes="tool" Content="№" Command="{Binding Insert.ToggleNumberedParagraphCommand}" ToolTip.Tip="{loc:Tr Tip_NumberedParagraphToolbar}" />
+                <!-- Параметры абзаца — кнопка-«диалог» в углу группы выравнивания, как в Word. -->
+                <Button Classes="tool" Name="ParagraphSettingsButton" Command="{Binding Insert.ParagraphSettingsCommand}"
+                        ToolTip.Tip="{loc:Tr Tip_ParagraphSettings}">
+                    <Panel>
+                        <Path Classes="icon" Data="M0.5,0.5 H10.5 V7.5 H0.5 Z M2.5,3 H8.5 M2.5,5.5 H6" />
+                        <Path Classes="icon accent" Data="M9,9.5 L14.5,14.5 M14.5,10.5 V14.5 H10.5" />
+                    </Panel>
+                </Button>
+                <Button Classes="tool" Name="NumberedParagraphButton" ToolTip.Tip="{loc:Tr Tip_NumberedParagraphToolbar}">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="№" />
+                        <TextBlock Text="⌄" FontSize="9" VerticalAlignment="Center" Opacity="0.7" />
+                    </StackPanel>
+                </Button>
                 <Rectangle Classes="separator" />
                 <Button Classes="tool" Name="CellBordersButton" ToolTip.Tip="{loc:Tr Tip_CellBordersToolbar}">
                     <Path Classes="icon" Data="M1,2 H15 V14 H1 Z M8,2 V14 M1,8 H15" StrokeDashArray="2,1.5" />
@@ -331,6 +353,28 @@
                 <Button Classes="tool" Command="{Binding Insert.EditTableCommand}" CommandParameter="{x:Static edit:TableOperation.SplitCell}" ToolTip.Tip="{loc:Tr Tip_SplitCell}">
                     <Panel><Path Classes="icon" Data="M1,3 H15 V13 H1 Z M8,3 V13" /><Path Classes="icon accent" Data="M6,8 H3.5 M4.5,6.8 L3.3,8 L4.5,9.2 M10,8 H12.5 M11.5,6.8 L12.7,8 L11.5,9.2" /></Panel>
                 </Button>
+                <!-- Вертикальное выравнивание содержимого ячейки — как «Выравнивание по вертикали» в Word. -->
+                <Button Classes="tool" Name="ValignTopButton" Command="{Binding Insert.SetVerticalAlignmentCommand}" CommandParameter="top"
+                        ToolTip.Tip="{loc:Tr Tip_ValignTopToolbar}">
+                    <Panel>
+                        <Path Classes="icon" Data="M1,1.5 H15 V14.5 H1 Z" />
+                        <Path Classes="icon accent" Data="M3,4 H13 V6 H3 Z" />
+                    </Panel>
+                </Button>
+                <Button Classes="tool" Name="ValignMiddleButton" Command="{Binding Insert.SetVerticalAlignmentCommand}" CommandParameter="middle"
+                        ToolTip.Tip="{loc:Tr Tip_ValignMiddleToolbar}">
+                    <Panel>
+                        <Path Classes="icon" Data="M1,1.5 H15 V14.5 H1 Z" />
+                        <Path Classes="icon accent" Data="M3,7 H13 V9 H3 Z" />
+                    </Panel>
+                </Button>
+                <Button Classes="tool" Name="ValignBottomButton" Command="{Binding Insert.SetVerticalAlignmentCommand}" CommandParameter="bottom"
+                        ToolTip.Tip="{loc:Tr Tip_ValignBottomToolbar}">
+                    <Panel>
+                        <Path Classes="icon" Data="M1,1.5 H15 V14.5 H1 Z" />
+                        <Path Classes="icon accent" Data="M3,10 H13 V12 H3 Z" />
+                    </Panel>
+                </Button>
                 <Rectangle Classes="separator" />
                 <Button Classes="tool" Content="↑" Command="{Binding Insert.MoveUpCommand}" ToolTip.Tip="{loc:Tr Tip_MoveElementUp}" />
                 <Button Classes="tool" Content="↓" Command="{Binding Insert.MoveDownCommand}" ToolTip.Tip="{loc:Tr Tip_MoveElementDown}" />
@@ -344,6 +388,12 @@
         <Border DockPanel.Dock="Bottom" Classes="statusbar">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding ContextText}" />
+                <!-- Погода у пользователя: правый нижний угол окна (щелчок — обновить). -->
+                <Button DockPanel.Dock="Right" Name="WeatherButton" Classes="weather" Margin="8,0"
+                        Command="{Binding Weather.RefreshCommand}" IsVisible="{Binding Weather.IsVisible}"
+                        ToolTip.Tip="{Binding Weather.ToolTip}">
+                    <TextBlock Text="{Binding Weather.Text}" FontSize="11" Foreground="{DynamicResource TextMuted}" />
+                </Button>
                 <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>
@@ -768,14 +818,23 @@
                 </TabItem>
                 <TabItem Header="{loc:Tr Tab_Changes}" Name="ChangesTab">
                     <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" Margin="6,6,6,2">
-                            <Button DockPanel.Dock="Right" Content="{loc:Tr Btn_Refresh}" Padding="8,3" Margin="4,0,0,0"
-                                    Command="{Binding Changes.RefreshCommand}" ToolTip.Tip="{loc:Tr Tip_ChangesRefresh}" />
-                            <ComboBox Name="ChangesFilter" ItemsSource="{Binding Changes.Filters}" SelectedIndex="{Binding Changes.FilterIndex}"
-                                      HorizontalAlignment="Stretch" />
-                        </DockPanel>
+                        <ComboBox DockPanel.Dock="Top" Margin="6,6,6,2" Name="ChangesFilter" ItemsSource="{Binding Changes.Filters}"
+                                  SelectedIndex="{Binding Changes.FilterIndex}" HorizontalAlignment="Stretch" />
                         <TextBlock DockPanel.Dock="Top" Margin="8,2,8,4" Text="{Binding Changes.Summary}" TextWrapping="Wrap"
                                    FontSize="11" Foreground="{DynamicResource TextMuted}" />
+                        <Border DockPanel.Dock="Bottom" IsVisible="{Binding Changes.IsEditingComment}" Margin="6,6,6,6" Padding="8"
+                                Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="4">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="{Binding Changes.CommentTitle}" FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextMuted}" />
+                                <TextBox Name="CommentBox" Text="{Binding Changes.CommentText, Mode=TwoWay}" AcceptsReturn="True"
+                                         TextWrapping="Wrap" Height="72" Padding="4,3" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                                    <Button Content="{loc:Tr Changes_SaveComment}" Padding="10,3" Command="{Binding Changes.SaveCommentCommand}" />
+                                    <Button Content="{loc:Tr Dlg_Cancel}" Padding="10,3" Command="{Binding Changes.CancelCommentCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                         <ListBox Name="ChangesList" ItemsSource="{Binding Changes.Items}" SelectedItem="{Binding Changes.SelectedItem}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.Styles>
@@ -799,6 +858,8 @@
                                             <TextBlock Text="{Binding File}" FontSize="11" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding CommentLine}" IsVisible="{Binding HasComment}" FontSize="11" FontStyle="Italic"
+                                                   Foreground="{DynamicResource Accent}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>

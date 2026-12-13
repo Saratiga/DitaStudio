@@ -199,8 +199,8 @@ public sealed partial class AuthorView
         editor.FontWeight = isHeader ? FontWeight.SemiBold : FontWeight.Normal;
         ApplyBlockFormat(editor, cellNode);
         // Серая (цветная у правок) пометка — и у ячейки: продукт, правка track changes, помеченные слова внутри.
-        var content = AttributeNotesEnabled && AttributeNote(cellNode) is { } note
-            ? WithAttributeNote(note, editor, NoteStatus(cellNode))
+        var content = AttributeNotesEnabled && AttributeNoteParts(cellNode) is { Count: > 0 } note
+            ? WithAttributeNote(note, editor)
             : editor;
         content.VerticalAlignment = ValignOf(cellNode);
         border.Child = content;

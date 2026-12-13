@@ -191,6 +191,15 @@ public sealed class BlockEditor : TextEditor
     /// <summary>В буфере обмена ячейки (текст с табуляциями из Excel/Word или ячейки этого редактора): оболочка вставляет их в таблицу, а если места нет — оставляет вставку текстом.</summary>
     public event EventHandler<TablePasteEventArgs>? TablePasteRequested;
 
+    /// <summary>В буфере обмена HTML (Word, Writer, браузер): оболочка вставляет из него блоки — абзацы, списки, таблицы.</summary>
+    public event EventHandler<HtmlPasteEventArgs>? PasteHtmlRequested;
+
+    /// <summary>В буфере обмена картинка: оболочка сохраняет её в проект и вставляет изображение.</summary>
+    public event EventHandler<ImagePasteEventArgs>? PasteImageRequested;
+
+    /// <summary>«Рисунок с нумерацией» в меню картинки: оболочка выносит изображение в <c>fig</c> с подписью.</summary>
+    public event EventHandler? ImageAsFigureRequested;
+
     /// <summary>Выделение мышью закончено: кнопку отпустили, выделенный текст не пуст.</summary>
     public event EventHandler? MouseSelectionFinished;
 
@@ -692,6 +701,11 @@ public sealed class BlockEditor : TextEditor
                 lines.Add(change);
             }
 
+            if (DitaStudio.Core.Editing.TrackChanges.CommentOf(node) is { } comment)
+            {
+                lines.Add(Loc.T("Track_Comment0", comment));
+            }
+
             foreach (var name in InlineStyles.ConditionAttributes)
             {
                 if (node.GetAttribute(name) is { Length: > 0 } value)
@@ -876,6 +890,39 @@ public sealed class BlockEditor : TextEditor
     {
         // Без системного буфера (окно без него) — последнее, что редактор сам копировал блоками.
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+
+        // Word и Writer кладут в буфер HTML: вставляем структуру (абзацы, списки, таблицы с объединёнными ячейками),
+        // а не строки текста; картинка из буфера сохраняется в проект.
+        if (clipboard is not null)
+        {
+            if (await ClipboardContent.ReadHtmlAsync(clipboard) is { Length: > 0 } html &&
+                DitaStudio.Core.Editing.HtmlToDita.LooksLikeHtml(html))
+            {
+                var htmlRequest = new HtmlPasteEventArgs(html);
+                PasteHtmlRequested?.Invoke(this, htmlRequest);
+                if (htmlRequest.Handled)
+                {
+                    return;
+                }
+            }
+
+            if (await ClipboardContent.ReadImageAsync(clipboard) is { } picture)
+            {
+                var imageRequest = new ImagePasteEventArgs(picture.Bytes, picture.Extension);
+                PasteImageRequested?.Invoke(this, imageRequest);
+                if (imageRequest.Handled)
+                {
+                    return;
+                }
+            }
+
+            // В буфере картинка, но в тексте она выглядит как «OBJ»: текст вставлять нельзя — вместо рисунка попало бы слово.
+            if (await ClipboardContent.HasImageAsync(clipboard))
+            {
+                return;
+            }
+        }
+
         var text = clipboard is null ? DitaStudio.Core.Editing.BlockClipboard.LastCopiedText : await clipboard.TryGetTextAsync();
         if (string.IsNullOrEmpty(text))
         {
@@ -1129,6 +1176,15 @@ public sealed class BlockEditor : TextEditor
             items.Add(new Separator());
         }
 
+        // Картинка под курсором (в том числе вставленная из Word): «Рисунок с нумерацией» — вынести в fig с подписью.
+        if (ImageAt(offset) is not null)
+        {
+            var figure = new MenuItem { Header = Loc.T("Menu_ImageAsFigure"), FontWeight = FontWeight.SemiBold };
+            figure.Click += (_, _) => ImageAsFigureRequested?.Invoke(this, EventArgs.Empty);
+            items.Add(figure);
+            items.Add(new Separator());
+        }
+
         // Ссылка под курсором: окно её настройки (текст, адрес, область) и «Убрать ссылку» — текст остаётся.
         if (LinkAt(offset) is { } link)
         {
@@ -1167,6 +1223,35 @@ public sealed class BlockEditor : TextEditor
         return new ContextMenu { ItemsSource = items };
     }
 
+    /// <summary>Изображение у позиции: плашка картинки или <c>image</c> в цепочке фразовых элементов; null — не картинка.</summary>
+    public DitaNode? ImageAt(int? offset)
+    {
+        if (offset is not { } at || _content.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (var index in new[] { at, at - 1 })
+        {
+            if (index < 0 || index >= _content.Length)
+            {
+                continue;
+            }
+
+            var chain = _content.ChainAt(index);
+            if (chain.Chip is { Name: "image" } chip)
+            {
+                return chip;
+            }
+
+            if (chain.Nodes.LastOrDefault(n => n.Name == "image") is { } node)
+            {
+                return node;
+            }
+        }
+
+        return null;
+    }
     /// <summary>Ссылка (xref, link) у позиции: текст ссылки или её плашка; null — не ссылка.</summary>
     public DitaNode? LinkAt(int? offset)
     {
@@ -1246,7 +1331,7 @@ public sealed class BlockEditor : TextEditor
             var mono = _editor.MonoFont;
             foreach (var span in content.Spans())
             {
-                if (span.Chain.IsChip || span.Chain.Nodes.Count == 0)
+                if (span.Chain.IsChip)
                 {
                     continue;
                 }
@@ -1259,12 +1344,25 @@ public sealed class BlockEditor : TextEditor
                 }
 
                 var nodes = span.Chain.Nodes;
+
+                // Блок помечен правкой целиком (выделение всего текста ставит пометку на блок) — цвет правки на всём тексте.
+                var whole = InlineStyles.WholeBlockMark(nodes, content.Node);
+                if (nodes.Count == 0 && whole is null)
+                {
+                    continue;
+                }
+
                 ChangeLinePart(start, end, element =>
                 {
                     foreach (var node in nodes)
                     {
                         InlineStyles.Apply(element.TextRunProperties, node.Name, _editor.ThemeBrush, mono);
                         InlineStyles.ApplyFormatting(element.TextRunProperties, node, _editor.ThemeBrush);
+                    }
+
+                    if (whole is not null)
+                    {
+                        InlineStyles.ApplyTrackMarks(element.TextRunProperties, whole, _editor.ThemeBrush);
                     }
                 });
             }

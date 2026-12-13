@@ -27,9 +27,9 @@ public sealed partial class AuthorView
             view = WithPlacementMark(place, view);
         }
 
-        if (view is not null && AttributeNotesEnabled && AttributeNote(node) is { } note)
+        if (view is not null && AttributeNotesEnabled && AttributeNoteParts(node) is { Count: > 0 } note)
         {
-            view = WithAttributeNote(note, view, NoteStatus(node));
+            view = WithAttributeNote(note, view);
         }
 
         if (view is not null)
@@ -257,7 +257,8 @@ public sealed partial class AuthorView
                 counter++;
                 var marker = node.Name is "ol" or "steps" or "substeps"
                     ? $"{counter}."
-                    : node.Name == "sl" ? string.Empty : "•";
+                    : node.Name == "sl" ? string.Empty
+                    : DitaStudio.Core.Publishing.ListMarkers.For(node)?.Text ?? "•";
 
                 var row = new Grid { Margin = new Thickness(0, 1, 0, 1), ColumnDefinitions = new ColumnDefinitions("26,*") };
                 var markerBlock = new TextBlock
@@ -432,10 +433,21 @@ public sealed partial class AuthorView
     {
         var node = content.Node;
         var editor = new BlockEditor(content);
-        editor.ContentChanged += (_, _) => Modified();
+        editor.ContentChanged += (_, _) =>
+        {
+            Modified();
+            if (node.Name == "shortdesc" && editor.Content.Length == 0)
+            {
+                DropEmptyShortdesc(node); // стёрли весь текст краткого описания — элемент уходит сразу, а не после ухода фокуса
+            }
+        };
         editor.TextChanging += (sender, change) => TextChanging?.Invoke(sender, change);
         editor.ContextMenuBuilding += (sender, items) => ContextMenuBuilding?.Invoke(sender, items);
-        editor.Written += (_, _) => RefreshFootnotes();
+        editor.Written += (_, _) =>
+        {
+            RefreshFootnotes();
+            DropEmptyShortdesc(node);
+        };
         // Вопрос о переименовании файла — только если текст заголовка на выходе отличается от того, что был при входе.
         string? titleAtFocus = null;
         var isRootTitle = node.Name == "title" && Document is not null && ReferenceEquals(node.Parent, Document.Root);
@@ -480,6 +492,9 @@ public sealed partial class AuthorView
         };
         editor.MouseSelectionFinished += (_, _) => OnMouseSelectionFinished(editor);
         editor.BlocksPasteRequested += (_, _) => _ = PasteBlocksAsync(editor.Node);
+        editor.PasteHtmlRequested += (_, e) => e.Handled = PasteHtml(e.Html);
+        editor.PasteImageRequested += (_, e) => e.Handled = PasteImage(e.Png, e.Extension);
+        editor.ImageAsFigureRequested += (_, _) => Surface.WrapImageAsFigure();
         editor.TablePasteRequested += (_, e) => e.Handled = PasteTabularText(editor.Node, e.Text);
         // Ctrl+B/I/U и т. п. — переключатели, как кнопки панели: у оформленного текста снимают оформление.
         editor.WrapRequested += (_, element) => Surface.ToggleCurrentInline(element);

@@ -61,6 +61,8 @@ public partial class DocumentsViewModel : ObservableObject, IDocumentHost
 
     public event Action<string>? DocumentSettled;
 
+    public event Action<IDocumentView>? DocumentModified;
+
     public event Action<DitaProject?>? ProjectSettled;
 
     public event Action<IDocumentView>? RootTitleCommitted;
@@ -111,6 +113,7 @@ public partial class DocumentsViewModel : ObservableObject, IDocumentHost
         }
 
         pane.DirtyChanged += (_, _) => tab.RefreshTitle();
+        pane.ModelChanged += (_, _) => DocumentModified?.Invoke(pane);
         pane.SelectionChanged += (_, _) => _hooks.RefreshEditorContext?.Invoke();
         pane.RootTitleCommitted += (_, _) => RootTitleCommitted?.Invoke(pane);
         pane.OpenFileRequested += (_, path) => OpenDocument(path);

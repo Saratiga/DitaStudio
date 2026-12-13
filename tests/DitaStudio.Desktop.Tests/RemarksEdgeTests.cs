@@ -89,6 +89,39 @@ public sealed class RemarksEdgeTests
         window.Close();
     }
 
+    /// <summary>Правка, помеченная на блоке целиком (выделение всего текста от первого знака до последнего), красит весь текст блока:
+    /// участок берёт пометку блока, если среди его фразовых элементов правок нет.</summary>
+    [AvaloniaFact]
+    public void TrackChange_WholeBlockMarked_TextIsColoredLikeTheChange()
+    {
+        var (window, author, document) = Show(Bold);
+        var p = First(document, "p");
+        var bold = First(document, "b");
+        Assert.Null(InlineStyles.WholeBlockMark(new[] { bold }, p)); // блок ещё не помечен
+
+        p.SetAttribute("status", "new");
+        Assert.Same(p, InlineStyles.WholeBlockMark(Array.Empty<DitaNode>(), p));
+        Assert.Same(p, InlineStyles.WholeBlockMark(new[] { bold }, p));
+
+        var word = DitaNode.Element("ph");
+        TrackChanges.MarkInserted(word, "Иванов");
+        Assert.Null(InlineStyles.WholeBlockMark(new[] { word }, p)); // у слов своя правка — красятся своим цветом
+        p.RemoveAttribute("status");
+
+        // Цвет текста: пометка блока — на всех знаках строки.
+        p.SetAttribute("status", "deleted");
+        author.Surface.Rebuild();
+        window.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(window.TryFindResource("Danger", window.ActualThemeVariant, out var danger), "нет кисти Danger");
+        var dangerColor = ((Avalonia.Media.ISolidColorBrush)danger!).Color;
+        var line = author.EditorFor(p)!.TextArea.TextView.VisualLines.Single();
+        Assert.Contains(line.Elements, element =>
+            (element.TextRunProperties.ForegroundBrush as Avalonia.Media.ISolidColorBrush)?.Color == dangerColor);
+        AssertValid(document);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void AcceptDeletedWords_RemovesThem_RemarkSameWords_ChangesStatusWithoutNesting()
     {

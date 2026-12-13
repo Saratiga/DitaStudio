@@ -37,6 +37,14 @@ public interface IDocumentView
     /// <summary>Документ записан на диск.</summary>
     event EventHandler? Saved;
 
+    /// <summary>Модель документа изменилась (текст, атрибуты, правки) — панель «Правки» перечитывает список без кнопки «Обновить».
+    /// Оболочки, которым это не нужно, событие не поднимают.</summary>
+    event EventHandler? ModelChanged
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>Сменился текущий элемент (курсор в «Авторе» или исходном коде).</summary>
     event EventHandler? SelectionChanged;
 
@@ -241,6 +249,20 @@ public interface IAuthorSurface
 
     /// <summary>Переключает класс в outputclass текущего элемента; null — элемента нет.</summary>
     bool? ToggleCurrentOutputClass(string className);
+
+    /// <summary>Нумерация абзаца под курсором: «numbered» — по заголовкам, «numbered-N» — на уровне N, null — снять.
+    /// false — курсор не в абзаце.</summary>
+    bool SetNumberedParagraphToken(string? token) => false;
+
+    /// <summary>Маркер маркированного списка, в котором стоит курсор: класс marker-… на ul; null — снять маркер.
+    /// false — курсор не в маркированном списке.</summary>
+    bool SetListMarkerToken(string? token) => false;
+
+    /// <summary>
+    /// Маркированный список у курсора: внутри пункта списка — вложенный (подпункт этого пункта), иначе обычный список после
+    /// текущего блока. false — вставить нельзя.
+    /// </summary>
+    bool InsertBulletList() => InsertElement("ul");
 
     /// <summary>Переключает пометку rev; null — элемента нет.</summary>
     bool? ToggleCurrentRev();

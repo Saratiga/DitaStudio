@@ -509,11 +509,242 @@ public sealed class MainWindowTests : IDisposable
         var pane = (DocumentView)vm.Documents.Current!;
         Assert.Equal(about, pane.FilePath);
         Assert.Equal("new", pane.Author.CurrentNode?.GetAttribute("status"));
-        var note = pane.AuthorEditor.GetLogicalDescendants().OfType<TextBlock>().First(t => Equals(t.Tag, "attribute-note") && t.Text!.Contains("Вставлено"));
+        var note = pane.AuthorEditor.GetLogicalDescendants().OfType<TextBlock>().First(t => Equals(t.Tag, "attribute-note") &&
+            string.Concat(t.Inlines!.OfType<Avalonia.Controls.Documents.Run>().Select(r => r.Text ?? string.Empty)).Contains("Вставлено"));
+        var noteRun = note.Inlines!.OfType<Avalonia.Controls.Documents.Run>().First(r => (r.Text ?? string.Empty).Contains("Вставлено"));
         Assert.True(window.TryFindResource("Success", window.ActualThemeVariant, out var success));
-        Assert.Equal(((Avalonia.Media.ISolidColorBrush)success!).Color, ((Avalonia.Media.ISolidColorBrush)note.Foreground!).Color);
+        Assert.Equal(((Avalonia.Media.ISolidColorBrush)success!).Color, ((Avalonia.Media.ISolidColorBrush)noteRun.Foreground!).Color);
         Assert.Equal("Danger", Authoring.AuthorView.NoteBrushKey("deleted"));
         Assert.Equal("Warning", Authoring.AuthorView.NoteBrushKey("changed"));
+        window.Close();
+    }
+
+    /// <summary>Панель «Правки» обновляется сама по ходу работы: пометил правку — строка появилась, кнопки «Обновить» на вкладке нет.</summary>
+    [AvaloniaFact]
+    public async Task ChangesPanel_UpdatesItself_WhenTrackChangeIsMarked()
+    {
+        var (window, vm) = await OpenAsync();
+        var tabs = window.GetLogicalDescendants().OfType<TabControl>().Single(t => t.Name == "RightTabs");
+        var changesTab = tabs.Items.OfType<TabItem>().Single(t => t.Name == "ChangesTab");
+        tabs.SelectedItem = changesTab;
+        Dispatcher.UIThread.RunJobs();
+
+        // Кнопки «Обновить» больше нет: список собирается сам.
+        var refreshText = DitaStudio.Core.Localization.Loc.T("Btn_Refresh");
+        Assert.DoesNotContain(changesTab.GetLogicalDescendants().OfType<Button>(), b => Equals(b.Content, refreshText));
+
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p" && n.InnerText.Length > 20 &&
+            !n.Descendants().Any(d => d.Kind == Core.Model.NodeKind.Element));
+        pane.AuthorEditor.EditorFor(p)!.FocusEditor(1);
+        Dispatcher.UIThread.RunJobs();
+        Assert.DoesNotContain(vm.Changes.Items, i => i.Status == "changed");
+
+        vm.Insert.MarkTrackedChangedCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("changed", p.GetAttribute("status"));
+        Assert.Contains(vm.Changes.Items, i => i.Status == "changed" && i.File.EndsWith("about.dita"));
+        Assert.Contains("Правок: ", vm.Changes.Summary);
+        window.Close();
+    }
+
+    /// <summary>Комментарий к правке: правая кнопка по строке панели «Правки» → «Добавить комментарий…», текст пишется в поле
+    /// внизу панели и сохраняется в <c>tccomment</c>; строка и пометка над блоком его показывают.</summary>
+    [AvaloniaFact]
+    public async Task ChangesPanel_AddComment_FromRowMenu_WritesTccommentAndShowsIt()
+    {
+        var about = Path.Combine(_project, "concepts", "about.dita");
+        var text = File.ReadAllText(about);
+        var at = text.IndexOf("<p>", StringComparison.Ordinal);
+        File.WriteAllText(about, text[..at] + "<p status=\"new\">Добавленный абзац.</p>" + text[at..]);
+
+        var (window, vm) = await OpenAsync();
+        var tabs = window.GetLogicalDescendants().OfType<TabControl>().Single(t => t.Name == "RightTabs");
+        tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(t => t.Name == "ChangesTab");
+        Dispatcher.UIThread.RunJobs();
+        var item = Assert.Single(vm.Changes.Items);
+
+        // Правая кнопка по строке: «Добавить комментарий…» — внизу панели появляется поле.
+        Assert.False(vm.Changes.IsEditingComment);
+        var add = window.BuildChangesMenu(item).ItemsSource!.OfType<MenuItem>().First(i => Equals(i.Header, "Добавить комментарий…"));
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(vm.Changes.IsEditingComment);
+        Assert.Contains("Добавленный абзац", vm.Changes.CommentTitle);
+
+        vm.Changes.CommentText = "  Уточнить у автора  ";
+        vm.Changes.SaveCommentCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+
+        var pane = (DocumentView)vm.Documents.Current!;
+        var changed = pane.Document.Root.DescendantsAndSelf().Single(n => n.GetAttribute("status") == "new");
+        Assert.Equal("Уточнить у автора", changed.GetAttribute("tccomment"));
+        Assert.True(pane.Document.IsDirty);
+        Assert.False(vm.Changes.IsEditingComment);
+        Assert.Equal("Уточнить у автора", Assert.Single(vm.Changes.Items).Comment);
+
+        // Пометка над блоком в «Авторе» показывает комментарий.
+        var note = pane.AuthorEditor.GetLogicalDescendants().OfType<TextBlock>().First(t => Equals(t.Tag, "attribute-note") &&
+            string.Concat(t.Inlines!.OfType<Avalonia.Controls.Documents.Run>().Select(r => r.Text ?? string.Empty)).Contains("комментарий: Уточнить у автора"));
+        window.Close();
+    }
+
+    /// <summary>Комментарий к правке убирается из того же меню строки: «Удалить комментарий» снимает <c>tccomment</c>.</summary>
+    [AvaloniaFact]
+    public async Task ChangesPanel_RemoveComment_FromRowMenu_ClearsTccomment()
+    {
+        var about = Path.Combine(_project, "concepts", "about.dita");
+        var text = File.ReadAllText(about);
+        var at = text.IndexOf("<p>", StringComparison.Ordinal);
+        File.WriteAllText(about, text[..at] + "<p status=\"deleted\" tccomment=\"Лишнее\">Удалённый абзац.</p>" + text[at..]);
+
+        var (window, vm) = await OpenAsync();
+        var tabs = window.GetLogicalDescendants().OfType<TabControl>().Single(t => t.Name == "RightTabs");
+        tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(t => t.Name == "ChangesTab");
+        Dispatcher.UIThread.RunJobs();
+        var item = Assert.Single(vm.Changes.Items);
+        Assert.Equal("Лишнее", item.Comment);
+
+        var items = window.BuildChangesMenu(item).ItemsSource!.OfType<MenuItem>().ToList();
+        Assert.Contains(items, i => Equals(i.Header, "Изменить комментарий…"));
+        var remove = items.First(i => Equals(i.Header, "Удалить комментарий"));
+        remove.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var pane = (DocumentView)vm.Documents.Current!;
+        var changed = pane.Document.Root.DescendantsAndSelf().Single(n => n.GetAttribute("status") == "deleted");
+        Assert.Null(changed.GetAttribute("tccomment"));
+        Assert.Equal(string.Empty, Assert.Single(vm.Changes.Items).Comment);
+        window.Close();
+    }
+
+    /// <summary>«Параметры абзаца» — кнопка-«диалог» в панели инструментов сразу за группой выравнивания, как в Word:
+    /// открывает тот же диалог, что пункт меню «Оформление».</summary>
+    [AvaloniaFact]
+    public async Task Toolbar_ParagraphSettingsButton_NextToAlignmentOpensDialog()
+    {
+        var (window, vm) = await OpenAsync();
+        var toolbar = window.GetLogicalDescendants().OfType<WrapPanel>().Single(p => p.Name == "MainToolbar");
+        var buttons = toolbar.Children.OfType<Button>().ToList();
+        var index = buttons.FindIndex(b => b.Name == "ParagraphSettingsButton");
+        Assert.True(index > 0, "кнопки «Параметры абзаца» в панели инструментов нет");
+        Assert.Equal("AlignJustifyButton", buttons[index - 1].Name); // группа выравнивания, кнопка-«диалог» — за ней
+        Assert.Same(vm.Insert.ParagraphSettingsCommand, buttons[index].Command);
+        Assert.Contains("Параметры абзаца", ToolTip.GetTip(buttons[index]) as string);
+        window.Close();
+    }
+
+    /// <summary>Маркер маркированного списка — выпадающий список у кнопки списка на панели: выбор ставит класс marker-… на ul,
+    /// «Автор» рисует список этим знаком, «Без маркера» возвращает обычный вид.</summary>
+    [AvaloniaFact]
+    public async Task Toolbar_BulletMarkerMenu_SetsMarkerOnList()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var list = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "ul");
+        var item = list.ElementChildren().First(n => n.Name == "li");
+        pane.AuthorEditor.EditorFor(item.FirstElement("p") ?? item)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+
+        var button = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "BulletMarkerButton");
+        var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
+        var markers = flyout.ItemsSource!.OfType<MenuItem>().ToList();
+        Assert.Equal(13, markers.Count); // 12 маркеров и «Обычный маркер»
+        var check = markers.First(i => (i.Header as string)?.Contains("галочка") == true);
+        check.Command!.Execute(check.CommandParameter);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("marker-check", list.GetAttribute("outputclass"));
+        Assert.Contains(pane.AuthorEditor.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "\u2713");
+
+        var none = markers.First(i => (i.Header as string)?.Contains("без маркера") == true);
+        none.Command!.Execute(none.CommandParameter);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("marker-none", list.GetAttribute("outputclass")); // список без маркеров — тоже выбор маркера
+
+        // Снять свой маркер совсем — вернётся обычный кружок.
+        Assert.True(pane.AuthorEditor.Surface.SetListMarkerToken(null));
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(list.GetAttribute("outputclass"));
+        window.Close();
+    }
+
+    /// <summary>Нумерация абзаца — выпадающий список у кнопки «№»: «по заголовкам» и уровни 1…6, последний пункт
+    /// снимает нумерацию. Выбранный уровень пишется классом numbered-N.</summary>
+    [AvaloniaFact]
+    public async Task Toolbar_NumberedParagraphMenu_SetsLevelAndClears()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var paragraph = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p" && n.InnerText.Length > 20);
+        pane.AuthorEditor.EditorFor(paragraph)!.FocusEditor(1);
+        Dispatcher.UIThread.RunJobs();
+
+        var button = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "NumberedParagraphButton");
+        var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
+        var items = flyout.ItemsSource!.OfType<MenuItem>().ToList();
+        var headers = string.Join(" | ", items.Select(i => i.Header?.ToString()));
+        Assert.True(items.Any(i => Equals(i.Header, "Нумеровать по заголовкам (как сейчас)")), headers);
+        Assert.True(items.Any(i => Equals(i.Header, "1.1.")), headers);
+        Assert.Contains(items, i => Equals(i.Header, "1.1.1.1.1.1."));
+        Assert.Equal("Без нумерации", items[^1].Header);
+
+        void Choose(string header)
+        {
+            var item = items.First(i => Equals(i.Header, header));
+            item.Command!.Execute(item.CommandParameter);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Choose("1.1.");
+        Assert.Equal("numbered-2", paragraph.GetAttribute("outputclass"));
+
+        Choose("1.1.1.");
+        Assert.Equal("numbered-3", paragraph.GetAttribute("outputclass")); // уровень меняется, а не добавляется второй класс
+
+        Choose("Без нумерации");
+        Assert.Null(paragraph.GetAttribute("outputclass"));
+        window.Close();
+    }
+
+    /// <summary>Вертикальное выравнивание ячейки — кнопками панели инструментов (верх / середина / низ), как в Word:
+    /// работают для ячейки под курсором, повторная «верх» снимает атрибут (верх — значение по умолчанию).</summary>
+    [AvaloniaFact]
+    public async Task Toolbar_CellValignButtons_SetAndClearVerticalAlignment()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "reference", "settings.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var entry = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "entry");
+        pane.AuthorEditor.EditorFor(entry)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+
+        var buttons = window.GetLogicalDescendants().OfType<Button>().Where(b => b.Name is not null).ToDictionary(b => b.Name!);
+        foreach (var name in new[] { "ValignTopButton", "ValignMiddleButton", "ValignBottomButton" })
+        {
+            Assert.True(buttons.ContainsKey(name), "нет кнопки " + name);
+        }
+
+        void Press(string name)
+        {
+            var button = buttons[name];
+            Assert.NotNull(button.Command);
+            button.Command!.Execute(button.CommandParameter);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Press("ValignMiddleButton");
+        Assert.Equal("middle", entry.GetAttribute("valign"));
+        Assert.Contains("Вертикальное выравнивание", vm.StatusText);
+
+        Press("ValignBottomButton");
+        Assert.Equal("bottom", entry.GetAttribute("valign"));
+
+        Press("ValignTopButton");
+        Assert.Null(entry.GetAttribute("valign")); // «верх» — значение по умолчанию, атрибут снимается
         window.Close();
     }
 
@@ -1904,7 +2135,10 @@ public sealed class MainWindowTests : IDisposable
     {
         var (window, vm) = await OpenAsync();
         var toolbar = window.GetLogicalDescendants().OfType<WrapPanel>().Single(p => p.Name == "MainToolbar");
-        var tips = toolbar.Children.OfType<Button>().Select(b => ToolTip.GetTip(b) as string).ToList();
+        var tips = toolbar.GetLogicalDescendants().OfType<Control>().Prepend(toolbar)
+            .Select(c => ToolTip.GetTip(c) as string)
+            .Where(t => t is not null)
+            .ToList();
         foreach (var expected in new[] { "Подчёркнутый (Ctrl+U)", "Перекрёстная ссылка…", "Изображение…", "Сноска у курсора",
                      "Нумерованный список", "Маркированный список", "Таблица…", "Вставить строку ниже", "Удалить столбец", "Разделить объединённую ячейку" })
         {
@@ -2079,9 +2313,10 @@ public sealed class MainWindowTests : IDisposable
         pane.AuthorEditor.EditorFor(p)!.FocusEditor(0);
         Dispatcher.UIThread.RunJobs();
 
-        var toolbar = window.GetLogicalDescendants().OfType<WrapPanel>().Single(w => w.Name == "MainToolbar");
-        var button = toolbar.Children.OfType<Button>().Single(b => ToolTip.GetTip(b) as string == "Нумерованный абзац: номер по заголовкам (2.3.1)");
-        button.Command!.Execute(null);
+        // Кнопка «№» на панели — выпадающий список: «по заголовкам» ставит класс numbered.
+        var button = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "NumberedParagraphButton");
+        MenuItem Item(string header) => Assert.IsType<MenuFlyout>(button.Flyout).ItemsSource!.OfType<MenuItem>().First(i => Equals(i.Header, header));
+        Item("Нумеровать по заголовкам (как сейчас)").Command!.Execute(Item("Нумеровать по заголовкам (как сейчас)").CommandParameter);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal("numbered", p.GetAttribute("outputclass"));
         Assert.Contains(pane.AuthorEditor.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "№");
@@ -2092,7 +2327,7 @@ public sealed class MainWindowTests : IDisposable
         var format = editor.BuildContextMenu(0).Items.OfType<MenuItem>().Single(i => i.Header as string == "Оформление");
         Assert.True(format.ItemsSource!.OfType<MenuItem>().Single(i => i.Header as string == "Нумерованный абзац (2.3.1)").IsChecked);
 
-        button.Command!.Execute(null);
+        Item("Без нумерации").Command!.Execute(null);
         Dispatcher.UIThread.RunJobs();
         Assert.Null(p.GetAttribute("outputclass"));
         window.Close();
@@ -2236,8 +2471,7 @@ public sealed class MainWindowTests : IDisposable
         var ph = Assert.Single(p.Descendants().Where(n => n.Name == "ph"));
         Assert.Equal("Бета", ph.GetAttribute("product"));
         Assert.Equal(word, ph.InnerText);
-        Assert.Contains($"‹{word}› product: Бета", pane.AuthorEditor.GetVisualDescendants().OfType<TextBlock>()
-            .Where(t => Equals(t.Tag, "attribute-note")).Select(t => t.Text));
+        Assert.Contains($"‹{word}› product: Бета", AuthorNotes.In(pane.AuthorEditor));
         Assert.True(vm.SidePanels.AttributeContext.StartsWith("<ph> «" + word), vm.SidePanels.AttributeContext); // панель — атрибуты этих слов
         Assert.Equal("Бета", vm.SidePanels.Attributes.Single(a => a.Name == "product").Value);
         window.CaptureRenderedFrame();

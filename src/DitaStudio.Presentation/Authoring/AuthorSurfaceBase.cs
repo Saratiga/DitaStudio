@@ -613,6 +613,98 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     }
 
     /// <summary>
+    /// Маркированный список у курсора: курсор в пункте списка — подпункт (вложенный список) этого пункта, иначе обычный
+    /// список после текущего блока. В подпункте сразу есть пустой пункт — можно печатать.
+    /// </summary>
+    public bool InsertBulletList()
+    {
+        if (Document is null || CurrentNode is not { } node)
+        {
+            return false;
+        }
+
+        if (BlockOperations.ListItemFor(node) is not { } item)
+        {
+            return InsertElement("ul");
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Menu_BulletedList"));
+        var nested = EditCommands.Append(item, item.Parent?.Name is "ol" ? "ol" : "ul");
+        if (nested is null)
+        {
+            return false;
+        }
+
+        // Первый пункт создаёт сам CreateElement (у списка он обязателен) — печатать уже можно.
+        Changed(FirstEditable(item), item.Parent, item);
+        return true;
+    }
+
+    /// <summary>
+    /// Маркер маркированного списка, в котором стоит курсор: <paramref name="token"/> — класс marker-… на <c>ul</c>,
+    /// null — снять свой маркер (вернётся обычный кружок). Прежний маркер снимается, новый ставится — одним шагом отмены.
+    /// false — курсор не в маркированном списке.
+    /// </summary>
+    public bool SetListMarkerToken(string? token)
+    {
+        if (Document is null || CurrentNode is not { } node)
+        {
+            return false;
+        }
+
+        var list = node.Name == "ul" ? node : node.Ancestors().FirstOrDefault(n => n.Name == "ul");
+        if (list?.Parent is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Menu_BulletedList"));
+        var current = ListMarkers.For(list);
+        if (current is not null)
+        {
+            EditCommands.ToggleOutputClassToken(list, current.Token);
+        }
+
+        if (token is not null && token != current?.Token)
+        {
+            EditCommands.ToggleOutputClassToken(list, token);
+        }
+
+        Changed(FirstEditable(node), list.Parent, list);
+        return true;
+    }
+
+    /// <summary>
+    /// Нумерация абзаца под курсором: <paramref name="token"/> — «numbered» (по заголовкам) или «numbered-N» (уровень N),
+    /// null — снять нумерацию. Прежний токен нумерации снимается, новый ставится — одним шагом отмены.
+    /// false — курсор не в абзаце.
+    /// </summary>
+    public bool SetNumberedParagraphToken(string? token)
+    {
+        if (Document is null || CurrentNode is not { Name: "p" } node)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Menu_NumberedParagraph"));
+        if (HeadingNumbering.TokenOf(node) is { } current)
+        {
+            EditCommands.ToggleOutputClassToken(node, current);
+        }
+
+        if (token is not null)
+        {
+            EditCommands.ToggleOutputClassToken(node, token);
+        }
+
+        Changed(FirstEditable(node), node.Parent, node);
+        return true;
+    }
+
+    /// <summary>
     /// Оформление текущего блока (абзац, заголовок, ячейка): ставит класс группы
     /// <paramref name="prefix"/> вместо прежнего или снимает (null). Выравнивание ячейки CALS —
     /// стандартным @align.

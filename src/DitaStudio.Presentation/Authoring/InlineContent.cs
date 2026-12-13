@@ -167,6 +167,13 @@ public sealed class InlineContent
         {
             result.Add((after, null));
         }
+        else if (result.Count == 0 && node.Name is "li" or "step" or "substep" &&
+                 node.Children.FirstOrDefault(IsStructuralChild) is { } first)
+        {
+            // Блок начинается сразу с вложенного блока (пункт списка с подсписком, но без своего текста): перед ним нужно
+            // поле ввода — иначе в такой пункт нечего напечатать.
+            result.Add((null, first));
+        }
 
         return result;
     }

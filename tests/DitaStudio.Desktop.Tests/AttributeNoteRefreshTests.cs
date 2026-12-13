@@ -11,8 +11,7 @@ namespace DitaStudio.Desktop.Tests;
 /// <summary>Серая пометка атрибутов у блока следует за атрибутами: убрали продукт или класс — пометка исчезает, добавили — появляется.</summary>
 public sealed class AttributeNoteRefreshTests
 {
-    private static string[] Notes(AuthorView author) =>
-        author.GetVisualDescendants().OfType<TextBlock>().Where(t => Equals(t.Tag, "attribute-note")).Select(t => t.Text ?? string.Empty).ToArray();
+    private static string[] Notes(AuthorView author) => AuthorNotes.In(author).ToArray();
 
     [AvaloniaFact]
     public void NoteFollowsAttributes_WithoutRebuildingTheBlock()

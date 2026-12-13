@@ -41,6 +41,14 @@ public static class BlockOperations
             }
         }
 
+        if (offset >= segment.Length && segment.Before is not null)
+        {
+            // Enter в самом конце текста, за которым идут вложенные блоки (подсписок пункта): новый пункт — пустой сосед на том же
+            // уровне, а вложенные блоки остаются в прежнем пункте — список продолжается своим уровнем, а не «уезжает» в новый.
+            parent.Insert(parent.IndexOf(block) + 1, created);
+            return created;
+        }
+
         if (!segment.SplitInto(offset, created))
         {
             return null;

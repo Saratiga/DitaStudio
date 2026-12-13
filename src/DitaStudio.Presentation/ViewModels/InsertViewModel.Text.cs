@@ -286,12 +286,74 @@ public partial class InsertViewModel
             return;
         }
 
-        var enabled = _docs.Current!.Author.ToggleCurrentOutputClass(HeadingNumbering.NumberedClass);
+        SetNumberedParagraph(HeadingNumbering.TokenOf(node) is null ? HeadingNumbering.NumberedClass : null);
+    }
+
+    /// <summary>Варианты нумерации абзаца для выпадающего списка: «по заголовкам», уровни 1…6 и «без нумерации».</summary>
+    public IReadOnlyList<NumberedParagraphChoice> NumberedParagraphChoices { get; } = new[]
+    {
+        new NumberedParagraphChoice(Loc.T("Numbered_Auto"), HeadingNumbering.NumberedClass),
+        new NumberedParagraphChoice("1.", HeadingNumbering.Token(1)),
+        new NumberedParagraphChoice("1.1.", HeadingNumbering.Token(2)),
+        new NumberedParagraphChoice("1.1.1.", HeadingNumbering.Token(3)),
+        new NumberedParagraphChoice("1.1.1.1.", HeadingNumbering.Token(4)),
+        new NumberedParagraphChoice("1.1.1.1.1.", HeadingNumbering.Token(5)),
+        new NumberedParagraphChoice("1.1.1.1.1.1.", HeadingNumbering.Token(6)),
+        new NumberedParagraphChoice(Loc.T("Numbered_None"), null)
+    };
+
+    /// <summary>Маркеры маркированного списка для выпадающего списка кнопки «маркированный список» и «Без маркера».</summary>
+    public IReadOnlyList<NumberedParagraphChoice> ListMarkerChoices { get; } =
+        ListMarkers.All.Select(marker => new NumberedParagraphChoice($"{marker.Text}  {marker.Label}".Trim(), marker.Token)).ToList();
+
+    /// <summary>Маркер маркированного списка под курсором (класс marker-… на ul); null — свой маркер снимается.</summary>
+    [RelayCommand]
+    private void SetListMarker(string? token)
+    {
+        var author = _docs.Current?.Author;
+        if (author is null)
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInTheText3");
+            return;
+        }
+
+        if (!author.SetListMarkerToken(token))
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInTheList");
+            return;
+        }
+
         _docs.RefreshAllTabTitles();
         _hooks.RefreshAttributePanel?.Invoke();
-        _shell.StatusText = enabled == true
-            ? Loc.T("Msg_TheParagraphIsNumberedWhenPublished")
-            : Loc.T("Msg_TheParagraphIsNoLongerNumbered");
+        _shell.StatusText = token is null
+            ? Loc.T("Msg_TheListHasTheUsualMarker")
+            : Loc.T("Msg_TheListMarker0", ListMarkers.All.First(m => m.Token == token).Label);
+    }
+
+    /// <summary>Нумерованный абзац с выбранным уровнем (токен класса); null — без нумерации.</summary>
+    [RelayCommand]
+    private void SetNumberedParagraph(string? token)
+    {
+        var node = _docs.Current?.Author.CurrentNode;
+        if (node is null || node.Name != "p")
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInAParagraph4");
+            return;
+        }
+
+        if (!_docs.Current!.Author.SetNumberedParagraphToken(token))
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInAParagraph4");
+            return;
+        }
+
+        _docs.RefreshAllTabTitles();
+        _hooks.RefreshAttributePanel?.Invoke();
+        _shell.StatusText = token is null
+            ? Loc.T("Msg_TheParagraphIsNoLongerNumbered")
+            : token == HeadingNumbering.NumberedClass
+                ? Loc.T("Msg_TheParagraphIsNumberedWhenPublished")
+                : Loc.T("Msg_TheParagraphIsNumberedAtLevel1", token.Replace(HeadingNumbering.NumberedClass + "-", string.Empty));
     }
 
     /// <summary>Заголовок «без номера»: не нумеруется и не попадает в оглавление (outputclass nonumber).</summary>
@@ -412,3 +474,6 @@ public partial class InsertViewModel
         _shell.StatusText = Loc.T("Msg_ChangeRejected");
     }
 }
+
+/// <summary>Пункт выпадающего списка нумерации абзаца: подпись («1.1.») и класс («numbered-2»); null — без нумерации.</summary>
+public sealed record NumberedParagraphChoice(string Label, string? Token);

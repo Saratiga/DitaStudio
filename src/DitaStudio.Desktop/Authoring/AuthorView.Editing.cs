@@ -521,11 +521,18 @@ public sealed partial class AuthorView
             return false; // Backspace в начале текста сноски не сливает её с соседями
         }
 
+        // Backspace в начале пункта вложенного списка — на уровень выше (как Shift+Tab): пункт не «становится первым уровнем»
+        // и не сливается с внешним пунктом, а его подсписок едет с ним.
+        if (BlockOperations.ListItemFor(node) is { } nested && nested.Parent?.Parent is { Name: "li" or "step" or "substep" })
+        {
+            return HandleIndent(node, outdent: true);
+        }
+
         // Backspace перед текстом нумерованного абзаца «стирает» его «№»: абзац становится обычным (слияния с предыдущим не будет).
-        if (node.Name == "p" && HeadingNumbering.IsNumbered(node))
+        if (node.Name == "p" && HeadingNumbering.TokenOf(node) is { } numbered)
         {
             BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_ChangeOutputFormatting"));
-            EditCommands.ToggleOutputClassToken(node, HeadingNumbering.NumberedClass);
+            EditCommands.ToggleOutputClassToken(node, numbered);
             Modified();
             RefreshChildren(node.Parent!, new[] { node }, node);
             StatusRequested?.Invoke(this, Loc.T("Msg_TheParagraphIsNoLongerNumbered"));
@@ -565,6 +572,64 @@ public sealed partial class AuthorView
         var offset = InlineContent.FromNode(node).Length;
         Edited(Loc.T("Author_MergeBlocks"), next.Parent!, new[] { node, next }, () => EditCommands.MergeWithPrevious(next), _ => offset);
         return true;
+    }
+
+    // Идёт удаление пустого краткого описания: повторный вызов из обработчика записи текста не нужен.
+    private bool _droppingEmptyShortdesc;
+
+    /// <summary>Первое место в поддереве, перед которым можно поставить точку вставки (сам узел или его первый блочный потомок).</summary>
+    private static DitaNode? FirstPlaceableDescendant(DitaNode node) =>
+        node.DescendantsAndSelf().FirstOrDefault(n => n.Parent is not null && CanHoldInsertPoint(n, before: true));
+
+    /// <summary>
+    /// Стерли весь текст краткого описания — элемент уходит целиком: пустой <c>shortdesc</c> остаётся блоком под заголовком
+    /// (со своей подписью), и ни курсор туда не поставить, ни абзац вставить. Курсор — в следующий блок или к родителю.
+    /// </summary>
+    private void DropEmptyShortdesc(DitaNode node)
+    {
+        if (_droppingEmptyShortdesc || node.Name != "shortdesc" || node.Parent is not { } parent)
+        {
+            return;
+        }
+
+        _droppingEmptyShortdesc = true;
+        try
+        {
+            var hasEditor = _editors.TryGetValue(node, out var editor);
+            var hadFocus = hasEditor && editor!.TextArea.IsKeyboardFocusWithin;
+            if (editor is not null)
+            {
+                // Текст ещё в редакторе, а не в модели: пустой он там окажется только после записи.
+                if (editor.Content.Length > 0)
+                {
+                    return;
+                }
+
+                editor.Flush();
+            }
+
+            if (node.ElementChildren().Any() || node.InnerText.Trim().Length > 0)
+            {
+                return;
+            }
+
+            var focus = EditCommands.NextElement(node) ?? parent;
+            BeforeStructuralEdit?.Invoke(this, Loc.T("Author_DeleteEmptyBlock"));
+            EditCommands.Delete(node);
+            Modified();
+            RebuildAround(parent, focus);
+            if (hadFocus && FirstPlaceableDescendant(focus) is { } anchor)
+            {
+                // Курсор был в стёртом описании — под заголовком остаётся курсор-черта: печатание создаёт там абзац.
+                PlaceInsertPointBefore(anchor);
+            }
+
+            StatusRequested?.Invoke(this, Loc.T("Author_DeleteEmptyBlock"));
+        }
+        finally
+        {
+            _droppingEmptyShortdesc = false;
+        }
     }
 
     private bool HandleIndent(DitaNode node, bool outdent)

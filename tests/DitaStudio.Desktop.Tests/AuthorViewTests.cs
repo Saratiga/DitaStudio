@@ -2186,7 +2186,7 @@ public sealed class AuthorViewTests
             "<p product=\"Альфа Бета\">Для продуктов.</p>" +
             "<note outputclass=\"warning-box size-18 align-center\" audience=\"admin\"><p>Внутри заметки.</p></note>" +
             "<p outputclass=\"size-14\">Без пометки.</p><p>Обычный.</p></conbody></concept>");
-        List<string?> Notes() => window.GetVisualDescendants().OfType<TextBlock>().Where(t => Equals(t.Tag, "attribute-note")).Select(t => t.Text).ToList();
+        List<string?> Notes() => AuthorNotes.In(window).Cast<string?>().ToList();
 
         Assert.Equal(new List<string?> { "product: Альфа, Бета", "audience: admin · class: warning-box" }, Notes());
 
@@ -2239,7 +2239,7 @@ public sealed class AuthorViewTests
             Assert.Null(AuthorView.AttributeNote(node));
         }
 
-        var notes = window.GetVisualDescendants().OfType<TextBlock>().Where(t => Equals(t.Tag, "attribute-note")).Select(t => t.Text).ToList();
+        var notes = AuthorNotes.In(window);
         Assert.Equal(3, notes.Count);
         Assert.StartsWith("Вставлено · id: x1 · product: A", notes[0]);
         window.Close();
@@ -2641,6 +2641,50 @@ public sealed class AuthorViewTests
         window.Close();
     }
 
+    /// <summary>Ctrl+Shift+Пробел ставит неразрывный пробел (U+00A0) — и он остаётся в модели, а не становится обычным.</summary>
+    [AvaloniaFact]
+    public void CtrlShiftSpace_InsertsNonBreakingSpace_KeptInModel()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>установить программу</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = Focus(window, author, p, "установить".Length);
+        editor.Select("установить".Length, 1); // пробел между словами заменяем неразрывным
+        window.KeyPress(Key.Space, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.Space, null);
+        Dispatcher.UIThread.RunJobs();
+        author.FlushPendingEdits();
+
+        Assert.Equal("установить\u00A0программу", p.InnerText);
+        window.Close();
+    }
+
+    /// <summary>Иконка маркированного списка: в пункте списка создаёт вложенный список (подпункт с пустым пунктом),
+    /// вне списка — обычный список после блока.</summary>
+    [AvaloniaFact]
+    public void BulletListIcon_InListItem_InsertsNestedList_Outside_InsertsPlainList()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><ul><li>Раз</li><li>Два</li></ul><p>После.</p></conbody></concept>");
+        var list = document.Root.Descendants().First(n => n.Name == "ul");
+        var item = list.ElementChildren().First();
+        Focus(window, author, item, 1);
+
+        Assert.True(author.Surface.InsertBulletList());
+        Dispatcher.UIThread.RunJobs();
+        var nested = item.ElementChildren().FirstOrDefault(n => n.Name == "ul");
+        Assert.NotNull(nested); // внутри пункта — подпункт
+        Assert.Equal("li", nested!.ElementChildren().Single().Name);
+
+        // Вне списка — обычный список после текущего блока.
+        var paragraph = Paragraphs(document)[0];
+        Focus(window, author, paragraph, 1);
+        var before = document.Root.Descendants().Count(n => n.Name == "ul");
+        Assert.True(author.Surface.InsertBulletList());
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before + 1, document.Root.Descendants().Count(n => n.Name == "ul"));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void CellWithLoneImage_HasEditorsAboveAndBelow()
     {
@@ -2669,6 +2713,34 @@ public sealed class AuthorViewTests
         var entry = document.Root.Descendants().First(n => n.Name == "entry");
 
         Assert.Equal(2, author.Editors.Count(e => ReferenceEquals(e.Node, entry)));
+        window.Close();
+    }
+
+    /// <summary>Стёрли весь текст краткого описания — элемент уходит целиком (пустой <c>shortdesc</c> оставаться не должен):
+    /// он занимал место под заголовком, и туда нельзя было ни поставить курсор, ни вставить абзац.</summary>
+    [AvaloniaFact]
+    public void Shortdesc_TextErased_ElementRemoved_ParagraphTypedUnderTitle()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><shortdesc>Кратко.</shortdesc><conbody><p>Тело.</p></conbody></concept>");
+        var shortdesc = document.Root.FirstElement("shortdesc")!;
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.FirstElement("p")!;
+
+        var editor = Focus(window, author, shortdesc, 0);
+        editor.Document.Remove(0, editor.Document.TextLength);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(document.Root.FirstElement("shortdesc"));
+        Assert.Contains("Удаление пустого блока", undo);
+        Assert.Equal(new[] { "title", "conbody" }, document.Root.ElementChildren().Select(n => n.Name).ToArray());
+
+        // Курсор был в стёртом описании — под заголовком стоит мигающая черта: печатание создаёт абзац первым в теле.
+        Assert.True(author.CurrentInsertPoint is { Before: true } point && ReferenceEquals(point.Anchor, first));
+        Assert.True(author.TypeAtInsertPoint("Вступление"));
+        Dispatcher.UIThread.RunJobs();
+        author.FlushPendingEdits();
+        Assert.Equal("Вступление", body.FirstElement("p")!.InnerText);
         window.Close();
     }
 }

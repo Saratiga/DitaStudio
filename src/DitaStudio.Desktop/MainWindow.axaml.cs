@@ -62,14 +62,17 @@ public partial class MainWindow : Window
 
         DataContext = ViewModel;
         InitializeComponent();
-        // Вкладка «Правки» собирает список при открытии: правки могли появиться в любом документе.
+        // Вкладка «Правки» собирает список при открытии и дальше обновляется сама по ходу правок.
+        ViewModel.Changes.IsVisible = false;
         RightTabs.SelectionChanged += (_, e) =>
         {
-            if (ReferenceEquals(e.Source, RightTabs) && ReferenceEquals(RightTabs.SelectedItem, ChangesTab))
+            if (ReferenceEquals(e.Source, RightTabs))
             {
-                ViewModel.Changes.Refresh();
+                ViewModel.Changes.IsVisible = ReferenceEquals(RightTabs.SelectedItem, ChangesTab);
             }
         };
+        // Правая кнопка по строке правки — её меню (комментарий к правке); левая по-прежнему открывает топик.
+        ChangesList.AddHandler(PointerPressedEvent, OnChangesListPointerPressed, RoutingStrategies.Tunnel);
 
         ThemeMenuItem.IsChecked = Application.Current?.RequestedThemeVariant == ThemeVariant.Dark;
         RefreshRecentProjectsMenu();
@@ -95,6 +98,8 @@ public partial class MainWindow : Window
         BuildMarkerPalette();
         BuildCellBordersMenus();
         BuildEquationMenu();
+        BuildNumberedParagraphMenu();
+        BuildListMarkerMenu();
         BuildSymbolPanel();
     }
 

@@ -182,6 +182,8 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
 
     public event EventHandler? DirtyChanged;
 
+    public event EventHandler? ModelChanged;
+
     public event EventHandler? Saved;
 
     public event EventHandler? SelectionChanged;
@@ -204,6 +206,7 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
     internal void RaiseDirty()
     {
         DirtyChanged?.Invoke(this, EventArgs.Empty);
+        ModelChanged?.Invoke(this, EventArgs.Empty); // панель «Правки» обновляется по ходу правок, без кнопки «Обновить»
         _live?.NotifyChanged();
     }
 

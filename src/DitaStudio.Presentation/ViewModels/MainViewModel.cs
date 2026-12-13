@@ -84,6 +84,9 @@ public partial class MainViewModel : ObservableObject, IShellState
     /// <summary>Панель «Правки»: блоки со статусом new / changed / deleted по проекту.</summary>
     public ChangesViewModel Changes { get; }
 
+    /// <summary>Погода у пользователя для правого нижнего угла окна.</summary>
+    public WeatherViewModel Weather { get; }
+
     // Защита от потери данных: копии несохранённых правок и слежение за изменениями файлов другими программами.
     public AutoRecovery Recovery { get; }
     public ExternalChangeWatcher ExternalChanges { get; }
@@ -112,6 +115,7 @@ public partial class MainViewModel : ObservableObject, IShellState
         Insert = new InsertViewModel(context, Documents);
         SidePanels = new SidePanelsViewModel(context, Documents, Insert);
         Changes = new ChangesViewModel(context, Documents);
+        Weather = new WeatherViewModel(context.Ui.Platform);
 
         // Смена активного проекта: заголовок окна, затем всё, что показывает его данные.
         Workspace.ActiveProjectChanged += (_, _) =>

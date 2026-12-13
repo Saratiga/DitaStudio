@@ -288,6 +288,59 @@ public partial class MainWindow
         return result.ToString();
     }
 
+    /// <summary>
+    /// Меню кнопки «№» на панели: нумерация «по заголовкам» (как раньше) и явные уровни 1…6 — как выбор уровня
+    /// многоуровневого списка в Word; последний пункт снимает нумерацию.
+    /// </summary>
+    private void BuildNumberedParagraphMenu()
+    {
+        var items = new List<Control>();
+        for (var i = 0; i < ViewModel.Insert.NumberedParagraphChoices.Count; i++)
+        {
+            var choice = ViewModel.Insert.NumberedParagraphChoices[i];
+            if (i == 1 || i == ViewModel.Insert.NumberedParagraphChoices.Count - 1)
+            {
+                items.Add(new Separator());
+            }
+
+            items.Add(new MenuItem
+            {
+                Header = choice.Label,
+                Command = ViewModel.Insert.SetNumberedParagraphCommand,
+                CommandParameter = choice.Token
+            });
+        }
+
+        NumberedParagraphButton.Flyout = new MenuFlyout { ItemsSource = items };
+    }
+
+    /// <summary>
+    /// Меню стрелки у кнопки маркированного списка: выбор маркера для списка под курсором (класс marker-… на ul) — от кружка
+    /// до «без маркера»; сама иконка кнопки вставляет список (в пункте списка — вложенный).
+    /// </summary>
+    private void BuildListMarkerMenu()
+    {
+        var items = new List<Control>();
+        foreach (var choice in ViewModel.Insert.ListMarkerChoices)
+        {
+            items.Add(new MenuItem
+            {
+                Header = choice.Label,
+                Command = ViewModel.Insert.SetListMarkerCommand,
+                CommandParameter = choice.Token
+            });
+        }
+
+        items.Add(new Separator());
+        items.Add(new MenuItem
+        {
+            Header = Loc.T("Menu_ListMarkerUsual"),
+            Command = ViewModel.Insert.SetListMarkerCommand,
+            CommandParameter = null
+        });
+        BulletMarkerButton.Flyout = new MenuFlyout { ItemsSource = items };
+    }
+
     /// <summary>Панель кнопки «Символ» (как в Word): сетка частых и недавних знаков и «Другие символы…».</summary>
     private void BuildSymbolPanel()
     {

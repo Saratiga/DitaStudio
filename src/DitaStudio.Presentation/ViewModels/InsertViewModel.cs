@@ -105,6 +105,28 @@ public partial class InsertViewModel : ObservableObject
     [RelayCommand]
     private void InsertUl() => InsertElement("ul");
 
+    /// <summary>Кнопка маркированного списка: в пункте списка — вложенный список (подпункт), иначе обычный после блока.</summary>
+    [RelayCommand]
+    private void InsertBulletList()
+    {
+        var pane = _docs.Current;
+        if (pane is null)
+        {
+            return;
+        }
+
+        pane.Mode = EditorMode.Author;
+        if (!pane.Author.InsertBulletList())
+        {
+            _shell.StatusText = Loc.T("Msg_TheElement0IsNotAllowed", "ul");
+            return;
+        }
+
+        _docs.RefreshAllTabTitles();
+        _hooks.RefreshOutline?.Invoke();
+        _shell.StatusText = Loc.T("Msg_Inserted0", Loc.T("Menu_BulletedList"));
+    }
+
     [RelayCommand]
     private void InsertOl() => InsertElement("ol");
 

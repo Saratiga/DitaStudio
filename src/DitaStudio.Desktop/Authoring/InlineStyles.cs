@@ -139,51 +139,64 @@ public static class InlineStyles
         ConditionAttributes.Any(a => !string.IsNullOrWhiteSpace(node.GetAttribute(a)));
 
     /// <summary>
+    /// Пометка правки для участка текста: у блока, помеченного целиком, цвет правки идёт по всему его тексту — но только там,
+    /// где у фразовых элементов нет своей правки (выделение от первого знака до последнего ставит пометку на блок, а не на слова).
+    /// null — участок ничем не помечен.
+    /// </summary>
+    public static DitaNode? WholeBlockMark(IReadOnlyList<DitaNode> chain, DitaNode block) =>
+        DitaStudio.Core.Editing.TrackChanges.IsTracked(block) && !chain.Any(DitaStudio.Core.Editing.TrackChanges.IsTracked) ? block : null;
+
+    /// <summary>
     /// Пометки слов внутри блока: правки track changes (вставлено — зелёным с подчёркиванием, удалено — красным зачёркнутым, изменено —
     /// оранжевым с пунктиром, как правки в Word) и условные атрибуты (серый пунктир под словами).
     /// </summary>
     private static void ApplyMarks(VisualLineElementTextRunProperties run, DitaNode node, Func<string, IBrush?> brush)
     {
-        void Decorate(TextDecorationLocation location, IBrush? stroke, bool dashed, double thickness = 1)
+        ApplyTrackMarks(run, node, brush);
+        if (HasConditions(node))
         {
-            var decorations = new TextDecorationCollection();
-            if (run.TextDecorations is { } existing)
-            {
-                decorations.AddRange(existing);
-            }
-
-            decorations.Add(new TextDecoration
-            {
-                Location = location,
-                Stroke = stroke,
-                StrokeThickness = thickness,
-                StrokeThicknessUnit = TextDecorationUnit.Pixel,
-                StrokeDashArray = dashed ? new Avalonia.Collections.AvaloniaList<double> { 2, 2 } : null,
-                StrokeOffset = location == TextDecorationLocation.Underline ? 1 : 0,
-                StrokeOffsetUnit = TextDecorationUnit.Pixel
-            });
-            run.SetTextDecorations(decorations);
+            Decorate(run, TextDecorationLocation.Underline, brush("EditorTag"), dashed: true);
         }
+    }
 
+    /// <summary>Только цвет и подчёркивание правки track changes — без условных атрибутов (пометка всего блока правкой).</summary>
+    public static void ApplyTrackMarks(VisualLineElementTextRunProperties run, DitaNode node, Func<string, IBrush?> brush)
+    {
         switch (node.GetAttribute("status"))
         {
             case "new":
                 run.SetForegroundBrush(brush("Success"));
-                Decorate(TextDecorationLocation.Underline, brush("Success"), dashed: false);
+                Decorate(run, TextDecorationLocation.Underline, brush("Success"), dashed: false);
                 break;
             case "deleted":
                 run.SetForegroundBrush(brush("Danger"));
-                Decorate(TextDecorationLocation.Strikethrough, brush("Danger"), dashed: false);
+                Decorate(run, TextDecorationLocation.Strikethrough, brush("Danger"), dashed: false);
                 break;
             case "changed":
                 run.SetForegroundBrush(brush("Warning"));
-                Decorate(TextDecorationLocation.Underline, brush("Warning"), dashed: true, 1.5);
+                Decorate(run, TextDecorationLocation.Underline, brush("Warning"), dashed: true, 1.5);
                 break;
         }
+    }
 
-        if (HasConditions(node))
+    private static void Decorate(VisualLineElementTextRunProperties run, TextDecorationLocation location, IBrush? stroke, bool dashed, double thickness = 1)
+    {
+        var decorations = new TextDecorationCollection();
+        if (run.TextDecorations is { } existing)
         {
-            Decorate(TextDecorationLocation.Underline, brush("EditorTag"), dashed: true);
+            decorations.AddRange(existing);
         }
+
+        decorations.Add(new TextDecoration
+        {
+            Location = location,
+            Stroke = stroke,
+            StrokeThickness = thickness,
+            StrokeThicknessUnit = TextDecorationUnit.Pixel,
+            StrokeDashArray = dashed ? new Avalonia.Collections.AvaloniaList<double> { 2, 2 } : null,
+            StrokeOffset = location == TextDecorationLocation.Underline ? 1 : 0,
+            StrokeOffsetUnit = TextDecorationUnit.Pixel
+        });
+        run.SetTextDecorations(decorations);
     }
 }
