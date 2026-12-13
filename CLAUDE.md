@@ -48,7 +48,10 @@ CefGlue); логика окна — общие ViewModel'и `src/DitaStudio.Pres
 
 Контекстные меню «Автора» открываются только через `AuthorMenus.Open` (одно меню, закрытие щелчком в «Авторе» и уходом из окна).
 Кнопки оформления — переключатели: `IAuthorSurface.ToggleCurrentInline`/`FormattingAtCursor` (`CaretFormatting`, `InlineContent.FormattingIn`/`Unwrap`),
-обновление по `AuthorView.CaretFormattingChanged` → `MainWindow.RefreshFormatButtons`. Панель «Правки» — `ChangesViewModel` + `Core/Project/ProjectChanges`.
+обновление по `AuthorView.CaretFormattingChanged` → `MainWindow.RefreshFormatButtons`. Панель «Правки» — `ChangesViewModel` + `Core/Project/ProjectChanges`:
+она обновляется сама событием `IDocumentView.ModelChanged` → `IDocumentHost.DocumentModified` (пока вкладка видна), кнопки «Обновить» нет;
+комментарий рецензента к правке — атрибут `tccomment` рядом с `status`/`tcauthor`/`tcdate` (`TrackChanges.SetComment`), вход — правая
+кнопка по строке панели (`MainWindow.BuildChangesMenu`), поле — внизу вкладки.
 
 «Автор» в Avalonia (`Desktop/Authoring`) — без RichTextBox: блок = `BlockEditor`
 (AvaloniaEdit, одна строка), фразовые элементы — `Presentation/Authoring/InlineContent`

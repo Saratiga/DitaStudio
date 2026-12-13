@@ -2,6 +2,8 @@ bin/
 obj/
 out/
 publish/
+publish-new/
+.build/
 .vs/
 *.user
 *.suo
