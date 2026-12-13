@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 
 namespace DitaStudio.Docx.Styling;
 
@@ -21,9 +22,15 @@ public sealed partial class DocxStyleSheet
     public string? OrderedColor { get; private set; }
 
     /// <summary>Маркер списка с данными классами (outputclass или имя элемента: «.dash» или
-    /// «ul.dash» с list-style-type); null — правил для этих классов нет.</summary>
+    /// «ul.dash» с list-style-type); null — правил для этих классов нет. Встроенные классы marker-…
+    /// (ListMarkers) важнее CSS проекта: их набор одинаков для HTML/PDF и Word.</summary>
     public DocxListMarker? MarkerForClasses(IReadOnlyCollection<string> classes)
     {
+        if (ListMarkers.ForClasses(classes) is { } builtIn)
+        {
+            return ToDocxMarker(builtIn);
+        }
+
         DocxListMarker? result = null;
         foreach (var rule in _classRules.Where(r => r.Classes.All(classes.Contains))
                      .OrderBy(r => r.Specificity).ThenBy(r => r.Order))
@@ -40,6 +47,16 @@ public sealed partial class DocxStyleSheet
 
         return result;
     }
+
+    /// <summary>Встроенный маркер списка в терминах Word: стандартные — готовыми маркерами, свои знаки — шрифтом символов.</summary>
+    private static DocxListMarker ToDocxMarker(ListMarkers.Marker marker) => marker.Token switch
+    {
+        "marker-disc" => DocxListMarker.Disc,
+        "marker-circle" => DocxListMarker.Circle,
+        "marker-square" => DocxListMarker.Square,
+        "marker-none" => DocxListMarker.Nothing,
+        _ => new DocxListMarker(marker.Text, "Segoe UI Symbol")
+    };
 
     /// <summary>Правило для списков: Kind — ul, ol или any (просто li); Depth — сколько ul в
     /// цепочке селектора (правило действует с этого уровня вглубь); Marker — псевдоэлемент ::marker.</summary>

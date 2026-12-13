@@ -235,8 +235,9 @@ public sealed partial class DocxRenderer
             case "p" when HeadingNumbering.IsNumbered(node):
             {
                 var paragraph = Para(DocxStyleCatalog.BodyText, RenderInlineRuns(node));
-                NumberParagraph(paragraph);
-                RecordTarget(paragraph, node, XrefTargetKind.NumberedItem, null, NumberMirror.Paragraph(), node.InnerText);
+                var numberLevel = HeadingNumbering.LevelOf(node);
+                NumberParagraph(paragraph, numberLevel);
+                RecordTarget(paragraph, node, XrefTargetKind.NumberedItem, null, NumberMirror.Paragraph(numberLevel), node.InnerText);
                 yield return WithOutputClass(paragraph, node);
                 yield break;
             }

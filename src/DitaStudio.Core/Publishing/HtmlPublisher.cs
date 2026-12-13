@@ -414,16 +414,18 @@ public sealed class HtmlPublisher
     /// <summary>
     /// Текст топика и стили для постраничного предпросмотра (<see cref="PagedPreview"/>): тело без оболочки страницы и
     /// CSS (стили публикации + CSS проекта). Вызывается при каждой правке, поэтому ничего не пишет на диск.
+    /// Правки track changes здесь уже применены — удалённое не выводится, вставленное идёт обычным текстом без
+    /// пометок: страницы должны совпадать с печатью, а не с правкой.
     /// </summary>
     public (string Body, string Css) RenderPagedParts(DitaDocument document, PublishOptions? options = null)
     {
         options ??= new PublishOptions();
         var labels = Labels.For(options.Language ?? DocumentLanguage.ForPublication(document));
-        var body = PreviewBody(document, options, labels);
+        var body = PreviewBody(document, options, labels, showTrackedChanges: false);
         return (body, Assets.StyleSheet + "\n" + LoadCustomCss(out _));
     }
 
-    private string PreviewBody(DitaDocument document, PublishOptions options, Labels labels)
+    private string PreviewBody(DitaDocument document, PublishOptions options, Labels labels, bool showTrackedChanges = true)
     {
         var renderOptions = new RenderOptions
         {
@@ -434,9 +436,10 @@ public sealed class HtmlPublisher
             MarkMissingImages = true,
             ImageSource = absolute => new Uri(absolute).AbsoluteUri,
             TopicLink = (path, id) => id is null ? new Uri(path).AbsoluteUri : new Uri(path).AbsoluteUri + "#" + id,
-            // В отличие от Publish() — предпросмотр показывает помеченное на удаление содержимое
-            // (зачёркнутым, см. .tc-deleted), чтобы правку можно было принять/отклонить осознанно.
-            Filter = node => PublishFilter.IsIncluded(node, options, showTrackedDeletions: true),
+            // В отличие от Publish() — предпросмотр HTML показывает помеченное на удаление содержимое (зачёркнутым), чтобы правку
+            // можно было принять или отклонить осознанно; для «Страниц (живой)» правки уже применены (showTrackedChanges: false).
+            Filter = node => PublishFilter.IsIncluded(node, options, showTrackedDeletions: showTrackedChanges),
+            ShowTrackedMarks = showTrackedChanges,
             FlagRules = options.FlagConditions,
             PassthroughRules = options.PassthroughConditions,
             NumberFiguresAndTables = _project.DocxLayout.NumberFiguresAndTables,

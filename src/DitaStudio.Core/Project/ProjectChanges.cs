@@ -2,8 +2,9 @@ using DitaStudio.Core.Model;
 
 namespace DitaStudio.Core.Project;
 
-/// <summary>Блок с пометкой правки (<c>status</c>): файл, путь к элементу (индексы среди элементов от корня), элемент, статус и начало текста.</summary>
-public sealed record ProjectChange(ProjectFile File, IReadOnlyList<int> Path, string Element, string Status, string Text);
+/// <summary>Блок с пометкой правки (<c>status</c>): файл, путь к элементу (индексы среди элементов от корня), элемент, статус,
+/// начало текста и комментарий рецензента (<c>tccomment</c>, пустая строка — комментария нет).</summary>
+public sealed record ProjectChange(ProjectFile File, IReadOnlyList<int> Path, string Element, string Status, string Text, string Comment = "");
 
 /// <summary>Правки по проекту: элементы с атрибутом <c>status</c> (<c>new</c>, <c>changed</c>, <c>deleted</c>) во всех топиках и картах.</summary>
 public static class ProjectChanges
@@ -45,7 +46,8 @@ public static class ProjectChanges
         if (node.GetAttribute("status") is { } status && Statuses.Contains(status))
         {
             var text = string.Join(' ', node.InnerText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            result.Add(new ProjectChange(file, path.ToArray(), node.Name, status, text.Length > TextLimit ? text[..(TextLimit - 1)] + "…" : text));
+            result.Add(new ProjectChange(file, path.ToArray(), node.Name, status, text.Length > TextLimit ? text[..(TextLimit - 1)] + "…" : text,
+                Editing.TrackChanges.CommentOf(node) ?? string.Empty));
         }
 
         var index = 0;

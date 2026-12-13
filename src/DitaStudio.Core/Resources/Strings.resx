@@ -103,6 +103,9 @@
   <data name="Attr_tcauthor" xml:space="preserve">
     <value>Track changes: who made the change (used together with status="new"/"deleted")</value>
   </data>
+  <data name="Attr_tccomment" xml:space="preserve">
+    <value>Track changes: reviewer comment on the change (next to status/tcauthor/tcdate)</value>
+  </data>
   <data name="Attr_tcdate" xml:space="preserve">
     <value>Track changes: when the change was made (ISO date)</value>
   </data>
@@ -3109,7 +3112,7 @@ Content: {2}</value>
     <value>Horizontal lines only</value>
   </data>
   <data name="Menu_ImageAsFigure" xml:space="preserve">
-    <value>Make image a figure</value>
+    <value>Figure with numbering</value>
   </data>
   <data name="Menu_ImportMapXliff" xml:space="preserve">
     <value>Import translations of the map from XLIFF…</value>
@@ -4522,6 +4525,93 @@ What to do with the row «</value>
   <data name="Tip_AlignCenter" xml:space="preserve">
     <value>Center</value>
   </data>
+  <data name="Tip_ValignTopToolbar" xml:space="preserve">
+    <value>Vertical cell alignment: top</value>
+  </data>
+  <data name="Tip_ValignMiddleToolbar" xml:space="preserve">
+    <value>Vertical cell alignment: middle</value>
+  </data>
+  <data name="Tip_ValignBottomToolbar" xml:space="preserve">
+    <value>Vertical cell alignment: bottom</value>
+  </data>
+  <data name="Numbered_Auto" xml:space="preserve">
+    <value>Number by headings (as now)</value>
+  </data>
+  <data name="Numbered_None" xml:space="preserve">
+    <value>No numbering</value>
+  </data>
+  <data name="Msg_TheParagraphIsNumberedAtLevel1" xml:space="preserve">
+    <value>The paragraph is numbered at level {0}.</value>
+  </data>
+  <data name="ListMarker_triangle" xml:space="preserve">
+    <value>triangle</value>
+  </data>
+  <data name="ListMarker_dash" xml:space="preserve">
+    <value>dash</value>
+  </data>
+  <data name="ListMarker_check" xml:space="preserve">
+    <value>check mark</value>
+  </data>
+  <data name="ListMarker_disc" xml:space="preserve">
+    <value>dot</value>
+  </data>
+  <data name="ListMarker_circle" xml:space="preserve">
+    <value>ring</value>
+  </data>
+  <data name="ListMarker_plus" xml:space="preserve">
+    <value>plus</value>
+  </data>
+  <data name="ListMarker_star" xml:space="preserve">
+    <value>star</value>
+  </data>
+  <data name="ListMarker_none" xml:space="preserve">
+    <value>no marker</value>
+  </data>
+  <data name="ListMarker_arrow" xml:space="preserve">
+    <value>arrow</value>
+  </data>
+  <data name="ListMarker_square" xml:space="preserve">
+    <value>square</value>
+  </data>
+  <data name="ListMarker_cross" xml:space="preserve">
+    <value>cross</value>
+  </data>
+  <data name="ListMarker_diamond" xml:space="preserve">
+    <value>diamond</value>
+  </data>
+  <data name="Menu_ListMarker" xml:space="preserve">
+    <value>List marker</value>
+  </data>
+  <data name="Msg_PutTheCursorInTheList" xml:space="preserve">
+    <value>Put the cursor inside a bulleted list.</value>
+  </data>
+  <data name="Msg_TheListHasTheUsualMarker" xml:space="preserve">
+    <value>The list has the usual marker again.</value>
+  </data>
+  <data name="Msg_TheListMarker0" xml:space="preserve">
+    <value>List marker: {0}.</value>
+  </data>
+  <data name="Author_ImagePasted0" xml:space="preserve">
+    <value>Image pasted: {0}.</value>
+  </data>
+  <data name="Author_ImageFolderIsNotAvailable" xml:space="preserve">
+    <value>The image folder is not available to save the picture.</value>
+  </data>
+  <data name="Menu_ListMarkerUsual" xml:space="preserve">
+    <value>Usual marker</value>
+  </data>
+  <data name="Weather_StaleShort" xml:space="preserve">
+    <value> · stale</value>
+  </data>
+  <data name="Weather_Stale" xml:space="preserve">
+    <value>Data is stale: no network.</value>
+  </data>
+  <data name="Weather_ToolTip012" xml:space="preserve">
+    <value>Weather in {0}: {1}, data from {2}.</value>
+  </data>
+  <data name="Tip_ParagraphSettings" xml:space="preserve">
+    <value>Paragraph settings: alignment, indents, spacing, line spacing</value>
+  </data>
   <data name="Tip_AlignJustify" xml:space="preserve">
     <value>Justify</value>
   </data>
@@ -4967,8 +5057,32 @@ No — plain image at the cursor, without a title or number.</value>
   <data name="Changes_ListIsOutdated" xml:space="preserve">
     <value>The document has changed since the list was built; the list is rebuilt.</value>
   </data>
-  <data name="Tip_ChangesRefresh" xml:space="preserve">
-    <value>Rebuild the list of changes</value>
+  <data name="Changes_AddComment" xml:space="preserve">
+    <value>Add comment…</value>
+  </data>
+  <data name="Changes_EditComment" xml:space="preserve">
+    <value>Edit comment…</value>
+  </data>
+  <data name="Changes_RemoveComment" xml:space="preserve">
+    <value>Delete comment</value>
+  </data>
+  <data name="Changes_Comment" xml:space="preserve">
+    <value>Comment: {0}</value>
+  </data>
+  <data name="Changes_CommentFor" xml:space="preserve">
+    <value>Comment on the change &lt;{0}&gt; · {1}</value>
+  </data>
+  <data name="Changes_SaveComment" xml:space="preserve">
+    <value>Save comment</value>
+  </data>
+  <data name="Changes_CommentSaved" xml:space="preserve">
+    <value>Comment on the change saved.</value>
+  </data>
+  <data name="Changes_CommentRemoved" xml:space="preserve">
+    <value>Comment on the change removed.</value>
+  </data>
+  <data name="Changes_CommentMutation" xml:space="preserve">
+    <value>Comment on the change</value>
   </data>
   <data name="Author_RemoveFormatting0" xml:space="preserve">
     <value>Remove formatting &lt;{0}&gt;</value>
@@ -5177,6 +5291,9 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   </data>
   <data name="Track_Deleted" xml:space="preserve">
     <value>Deleted</value>
+  </data>
+  <data name="Track_Comment0" xml:space="preserve">
+    <value>comment: {0}</value>
   </data>
   <data name="Menu_TrackChanged" xml:space="preserve">
     <value>Track changes: mark as changed</value>

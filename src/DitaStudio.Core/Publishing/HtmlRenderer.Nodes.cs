@@ -84,7 +84,7 @@ public sealed partial class HtmlRenderer
             // ------------------------------------------------------- блоки
             case "p" when _options.Numbering is { } numbering && HeadingNumbering.IsNumbered(node):
             {
-                var number = numbering.Paragraph();
+                var number = numbering.Paragraph(HeadingNumbering.LevelOf(node));
                 _xrefs.Record(_document.FilePath, node.GetAttribute("id"), XrefTargetKind.NumberedItem, null, number, node.InnerText);
                 return $"<p{Attrs(node)}><span class=\"para-number\">{number}</span> {RenderInlineChildren(node)}</p>\n";
             }

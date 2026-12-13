@@ -152,6 +152,12 @@ internal static partial class CoreChecks
             Check(Regex.IsMatch(previewHtml, "<p[^>]*class=\"tc-deleted\"[^>]*>Абзац на удаление\\."),
                 "класс tc-deleted стоит на удалённом абзаце в предпросмотре");
 
+            // «Страницы (живой)» — как печать: правки применены, пометок нет вовсе.
+            var pages = publisher.RenderPagedParts(doc);
+            Check(!pages.Body.Contains("Абзац на удаление."), "«Страницы (живой)»: удалённое не показывается");
+            Check(pages.Body.Contains("Новый абзац.") && !pages.Body.Contains("tc-inserted"),
+                "«Страницы (живой)»: вставленное идёт обычным текстом, без класса правки");
+
             var docxOut = Path.Combine(root, "out.docx");
             new DocxPublisher(project).Publish(Path.Combine(root, "map.ditamap"), new PublishOptions(), docxOut);
             CheckValidDocx(docxOut, "Пометка изменений (rev)");

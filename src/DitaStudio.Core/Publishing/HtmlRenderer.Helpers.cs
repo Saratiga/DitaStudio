@@ -65,15 +65,15 @@ public sealed partial class HtmlRenderer
             classes.Add("rev-changed");
         }
 
-        if (node is not null && TrackChanges.IsInserted(node))
+        if (_options.ShowTrackedMarks && node is not null && TrackChanges.IsInserted(node))
         {
             classes.Add("tc-inserted");
         }
-        else if (node is not null && TrackChanges.IsDeleted(node))
+        else if (_options.ShowTrackedMarks && node is not null && TrackChanges.IsDeleted(node))
         {
             classes.Add("tc-deleted");
         }
-        else if (node is not null && TrackChanges.IsChanged(node))
+        else if (_options.ShowTrackedMarks && node is not null && TrackChanges.IsChanged(node))
         {
             classes.Add("tc-changed");
         }

@@ -83,6 +83,19 @@ public static class TrackChanges
     public static IEnumerable<DitaNode> CollectTracked(DitaNode root) =>
         root.DescendantsAndSelf().Where(n => n.Kind == NodeKind.Element && IsTracked(n));
 
+    /// <summary>Атрибут комментария рецензента к правке.</summary>
+    public const string CommentAttribute = "tccomment";
+
+    /// <summary>Комментарий рецензента к правке; null — комментария нет (атрибут пуст или отсутствует).</summary>
+    public static string? CommentOf(DitaNode node) =>
+        node.GetAttribute(CommentAttribute) is { } comment && comment.Trim().Length > 0 ? comment.Trim() : null;
+
+    /// <summary>Ставит комментарий к правке; пустая строка (и null) снимает комментарий.</summary>
+    public static void SetComment(DitaNode node, string? comment)
+    {
+        node.SetAttribute(CommentAttribute, string.IsNullOrWhiteSpace(comment) ? null : comment.Trim());
+    }
+
     /// <summary>Дата правки для показа: «17.11.2026 14:05»; нераспознанное значение — как есть; null — даты нет.</summary>
     public static string? DisplayDate(DitaNode node)
     {
@@ -137,6 +150,7 @@ public static class TrackChanges
         node.RemoveAttribute("status");
         node.RemoveAttribute("tcauthor");
         node.RemoveAttribute("tcdate");
+        node.RemoveAttribute(CommentAttribute); // комментарий принадлежит правке: нет правки — нет и его
 
         // Пометка слов внутри блока — обёртка ph без своих атрибутов: после снятия пометки она не нужна, текст остаётся на месте.
         if (node.Name == "ph" && node.Attributes.Count == 0 && node.Parent is { } parent)

@@ -231,11 +231,17 @@ public sealed partial class DocxRenderer
         return Track(paragraph);
     }
 
-    /// <summary>Пробелы и переносы строк из исходного XML схлопываются в один пробел — как в HTML.</summary>
+    /// <summary>
+    /// Пробелы и переносы строк из исходного XML схлопываются в один пробел — как в HTML. Неразрывный пробел (U+00A0) не трогаем:
+    /// он для того и ставится, чтобы слова не разрывались при переносе (Ctrl+Shift+Пробел в «Авторе», &amp;nbsp; в Word).
+    /// </summary>
     private static string CollapseSpaces(string text) => WhitespaceRun.Replace(text, " ");
 
     private static readonly System.Text.RegularExpressions.Regex WhitespaceRun =
-        new(@"\s+", System.Text.RegularExpressions.RegexOptions.Compiled);
+        new(@"[^\S\u00A0]+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // Пробелы по краям абзаца (отступы исходного XML): только переносимые — неразрывный пробел остаётся значимым.
+    private static readonly char[] EdgeWhitespace = { ' ', '\t', '\r', '\n', '\f', '\v' };
 
     /// <summary>Пробел в начале и в конце абзаца (отступы исходного XML вокруг текста) не нужен.</summary>
     private static void TrimEdges(W.Paragraph paragraph)
@@ -244,13 +250,13 @@ public sealed partial class DocxRenderer
         var first = texts.FirstOrDefault(t => t.Text.Length > 0);
         if (first is not null)
         {
-            first.Text = first.Text.TrimStart();
+            first.Text = first.Text.TrimStart(EdgeWhitespace);
         }
 
         var last = texts.LastOrDefault(t => t.Text.Length > 0);
         if (last is not null)
         {
-            last.Text = last.Text.TrimEnd();
+            last.Text = last.Text.TrimEnd(EdgeWhitespace);
         }
     }
 

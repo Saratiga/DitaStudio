@@ -53,12 +53,13 @@ public sealed partial class DocxRenderer
     /// <summary>
     /// Нумерованный абзац: в списке заголовков — на уровень ниже последнего заголовка (номер
     /// «2.3.1» Word считает сам), без нумерации заголовков — простой список «1, 2, 3» в разделе.
+    /// Явный уровень (numbered-N) ставит абзац на ступень N-1 — как выбор уровня в многоуровневом списке Word.
     /// </summary>
-    private void NumberParagraph(W.Paragraph paragraph)
+    private void NumberParagraph(W.Paragraph paragraph, int? explicitLevel = null)
     {
         var (numId, level) = _options.HeadingNumId is { } headings
-            ? (headings, Math.Min(_lastHeadingLevel, 8))
-            : (_paragraphNumId ??= AllocateNumbering(ordered: true), 0);
+            ? (headings, explicitLevel is { } requested ? Math.Clamp(requested - 1, 0, 8) : Math.Min(_lastHeadingLevel, 8))
+            : (_paragraphNumId ??= AllocateNumbering(ordered: true), explicitLevel is { } requested2 ? Math.Clamp(requested2 - 1, 0, 8) : 0);
         var numbering = new W.NumberingProperties(new W.NumberingLevelReference { Val = level }, new W.NumberingId { Val = numId });
 
         // numPr — после pStyle, keepNext, keepLines, pageBreakBefore, framePr, widowControl.

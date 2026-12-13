@@ -93,19 +93,20 @@ public static class DocxNumbering
         return abstractNum;
     }
 
-    /// <summary>Нумерованный список «1.», «1.1.», «1.1.1.».</summary>
+    /// <summary>Нумерованный список «1.», «1.1.», «1.1.1.» … «1.1.1.1.1.1.1.1.1.» — формат каждого уровня включает все до него.</summary>
     public static W.AbstractNum Decimal(int abstractId, string? color)
     {
         var abstractNum = new W.AbstractNum { AbstractNumberId = abstractId };
-        string[] formats = { "%1.", "%1.%2.", "%1.%2.%3." };
         for (var i = 0; i < 9; i++)
         {
+            // Формат собирается по уровню: шестой пункт нумерации — это 1.1.1.1.1.1., а не «три уровня, как у третьего».
+            var text = string.Join(".", Enumerable.Range(1, i + 1).Select(n => "%" + n)) + ".";
             var level = new W.Level
             {
                 LevelIndex = i,
                 StartNumberingValue = new W.StartNumberingValue { Val = 1 },
                 NumberingFormat = new W.NumberingFormat { Val = W.NumberFormatValues.Decimal },
-                LevelText = new W.LevelText { Val = formats[Math.Min(i, formats.Length - 1)] },
+                LevelText = new W.LevelText { Val = text },
                 LevelJustification = new W.LevelJustification { Val = W.LevelJustificationValues.Left },
                 PreviousParagraphProperties = new W.PreviousParagraphProperties(
                     new W.Indentation { Left = ((i + 1) * 360).ToString(), Hanging = "360" })

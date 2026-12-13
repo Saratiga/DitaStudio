@@ -790,13 +790,33 @@ internal static partial class CoreChecks
         Check(simple.Paragraph() == "1" && simple.Paragraph() == "2" && simple.Heading(1, false) is null && simple.Paragraph() == "1",
             "без нумерации заголовков: 1, 2 — и заново после заголовка");
 
+        // Явный уровень (numbered-N) — как многоуровневый список Word: номер на выбранной ступени.
+        var leveled = new HeadingNumbering(numberHeadings: true, depth: 3);
+        leveled.Heading(1, false);
+        leveled.Heading(2, false);
+        Check(leveled.Paragraph(2) == "1.2" && leveled.Paragraph(2) == "1.3" && leveled.Paragraph(3) == "1.3.1",
+            $"numbered-2 и numbered-3 нумеруются на своих уровнях: {leveled.Paragraph(2)}");
+        var levelless = new HeadingNumbering(numberHeadings: false, depth: 3);
+        Check(levelless.Paragraph(2) == "1.1" && levelless.Paragraph(2) == "1.2" && levelless.Paragraph(1) == "2",
+            "без нумерации заголовков явный уровень начинает счёт с 1.1");
+
+        // Класс абзаца: «numbered» — по заголовкам, «numbered-N» — явный уровень.
+        var numbered = DitaDocument.Parse("<concept id=\"c\"><title>Т</title><conbody><p outputclass=\"numbered\">А</p>" +
+            "<p outputclass=\"rev x numbered-3\">Б</p><p outputclass=\"numbered-10\">В</p></conbody></concept>");
+        var numberedParagraphs = numbered.Root.Descendants().Where(n => n.Name == "p").ToList();
+        Check(HeadingNumbering.IsNumbered(numberedParagraphs[0]) && HeadingNumbering.LevelOf(numberedParagraphs[0]) is null,
+            "«numbered» — номер по заголовкам (уровень не задан)");
+        Check(HeadingNumbering.IsNumbered(numberedParagraphs[1]) && HeadingNumbering.LevelOf(numberedParagraphs[1]) == 3 &&
+              HeadingNumbering.TokenOf(numberedParagraphs[1]) == "numbered-3", "«numbered-3» — явный уровень 3 рядом с другими классами");
+        Check(!HeadingNumbering.IsNumbered(numberedParagraphs[2]), "«numbered-10» — не наш класс (уровней всего 9)");
+
         var files = new Dictionary<string, string>
         {
             ["a.dita"] = "<concept id=\"a\"><title>Глава 1</title><conbody><p>Текст</p></conbody></concept>",
             ["b.dita"] = "<concept id=\"b\"><title>Глава 2</title><conbody><p>Текст</p></conbody></concept>",
             ["b1.dita"] = "<concept id=\"b1\"><title>Раздел 2.1</title><conbody><p>x</p></conbody></concept>",
             ["b2.dita"] = "<concept id=\"b2\"><title>Раздел 2.2</title><conbody><p>x</p></conbody></concept>",
-            ["b3.dita"] = "<concept id=\"b3\"><title>Раздел 2.3</title><conbody><p outputclass=\"numbered\">Первый пункт</p><p outputclass=\"numbered\">Второй пункт</p></conbody></concept>",
+            ["b3.dita"] = "<concept id=\"b3\"><title>Раздел 2.3</title><conbody><p outputclass=\"numbered\">Первый пункт</p><p outputclass=\"numbered\">Второй пункт</p><p outputclass=\"numbered-3\">Пункт на уровне 3</p><p outputclass=\"numbered-6\">Пункт на уровне 6</p></conbody></concept>",
             ["guide.ditamap"] = """
 <map><title>Книга</title>
   <topicref href="a.dita"/>
@@ -813,6 +833,8 @@ internal static partial class CoreChecks
             var html = File.ReadAllText(single.EntryFile);
             Check(html.Contains("<span class=\"para-number\">2.3.1</span> Первый пункт") && html.Contains("<span class=\"para-number\">2.3.2</span> Второй пункт"),
                 "HTML/PDF: абзацы 2.3.1 и 2.3.2");
+            Check(html.Contains("<span class=\"para-number\">2.3.3</span> Пункт на уровне 3"),
+                "HTML/PDF: «numbered-3» — номер на своём уровне (2.3.3)");
             Check(html.Contains("<span class=\"heading-number\">2.3</span> Раздел 2.3"), "HTML/PDF: заголовки тоже с номерами");
 
             var site = new HtmlPublisher(project).Publish(Path.Combine(root, "guide.ditamap"),
@@ -843,6 +865,17 @@ internal static partial class CoreChecks
             var numPr = package.MainDocumentPart!.Document.Body!.Descendants<W.Paragraph>().First(p => p.InnerText == "Второй пункт").ParagraphProperties?.NumberingProperties;
             Check(numPr?.NumberingId?.Val?.Value is { } id && id != 9000 && numPr.NumberingLevelReference?.Val?.Value == 0,
                 "DOCX без нумерации заголовков: свой простой список 1, 2");
+
+            // Уровень 6 — шестая ступень списка и шесть компонентов номера: 1.1.1.1.1.1.
+            var deep = package.MainDocumentPart.Document.Body.Descendants<W.Paragraph>()
+                .First(p => p.InnerText == "Пункт на уровне 6").ParagraphProperties?.NumberingProperties;
+            Check(deep?.NumberingLevelReference?.Val?.Value == 5,
+                $"DOCX: numbered-6 — шестой уровень списка: ilvl {deep?.NumberingLevelReference?.Val?.Value}");
+            var decimalAbstract = package.MainDocumentPart.NumberingDefinitionsPart!.Numbering!
+                .Elements<W.AbstractNum>().Single(a => a.AbstractNumberId?.Value == 1001);
+            var levelSix = decimalAbstract.Elements<W.Level>().Single(l => l.LevelIndex?.Value == 5);
+            Check(levelSix.LevelText?.Val?.Value == "%1.%2.%3.%4.%5.%6.",
+                "DOCX: формат шестого уровня — шесть компонентов номера: " + levelSix.LevelText?.Val?.Value);
         });
     }
 

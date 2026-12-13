@@ -135,6 +135,10 @@ public sealed class CoreTests
     [Fact] public void TextColorTests() => Run(CoreChecks.TextColorTests);
     [Fact] public void TableResizeTests() => Run(CoreChecks.TableResizeTests);
     [Fact] public void NumberedParagraphTests() => Run(CoreChecks.NumberedParagraphTests);
+    [Fact] public void ListMarkerTests() => Run(CoreChecks.ListMarkerTests);
+    [Fact] public void NonBreakingSpaceTests() => Run(CoreChecks.NonBreakingSpaceTests);
+    [Fact] public void HtmlPasteTests() => Run(CoreChecks.HtmlPasteTests);
+    [Fact] public void WeatherTests() => Run(CoreChecks.WeatherTests);
     [Fact] public void PagePlacementTests() => Run(CoreChecks.PagePlacementTests);
     [Fact] public void RemarksTests() => Run(CoreChecks.RemarksTests);
     [Fact] public void ParagraphFormattingTests() => Run(CoreChecks.ParagraphFormattingTests);

@@ -3,7 +3,10 @@ namespace DitaStudio.Core.Publishing;
 /// <summary>Стили публикации. Встроены в приложение, чтобы сборка не зависела от внешних файлов.</summary>
 public static class Assets
 {
-    public const string StyleSheet = """
+    // Стиль публикации: база плюс правила маркеров списка (ListMarkers.Css) — их набор общий для HTML/PDF и DOCX.
+    public static readonly string StyleSheet = BaseStyleSheet + "\n" + ListMarkers.Css;
+
+    private const string BaseStyleSheet = """
 :root {
   --text: #1a1c1f;
   --muted: #5b6472;

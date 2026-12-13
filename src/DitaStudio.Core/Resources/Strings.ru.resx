@@ -103,6 +103,9 @@
   <data name="Attr_tcauthor" xml:space="preserve">
     <value>Track changes: кто внёс правку (используется вместе со status="new"/"deleted")</value>
   </data>
+  <data name="Attr_tccomment" xml:space="preserve">
+    <value>Track changes: комментарий рецензента к правке (рядом со status/tcauthor/tcdate)</value>
+  </data>
   <data name="Attr_tcdate" xml:space="preserve">
     <value>Track changes: когда внесена правка (ISO-дата)</value>
   </data>
@@ -3109,7 +3112,7 @@
     <value>Только горизонтальные линии</value>
   </data>
   <data name="Menu_ImageAsFigure" xml:space="preserve">
-    <value>Оформить изображение как рисунок</value>
+    <value>Рисунок с нумерацией</value>
   </data>
   <data name="Menu_ImportMapXliff" xml:space="preserve">
     <value>Импорт переводов карты из XLIFF…</value>
@@ -4522,6 +4525,93 @@
   <data name="Tip_AlignCenter" xml:space="preserve">
     <value>По центру</value>
   </data>
+  <data name="Tip_ValignTopToolbar" xml:space="preserve">
+    <value>Вертикальное выравнивание ячейки: по верху</value>
+  </data>
+  <data name="Tip_ValignMiddleToolbar" xml:space="preserve">
+    <value>Вертикальное выравнивание ячейки: по середине</value>
+  </data>
+  <data name="Tip_ValignBottomToolbar" xml:space="preserve">
+    <value>Вертикальное выравнивание ячейки: по низу</value>
+  </data>
+  <data name="Numbered_Auto" xml:space="preserve">
+    <value>Нумеровать по заголовкам (как сейчас)</value>
+  </data>
+  <data name="Numbered_None" xml:space="preserve">
+    <value>Без нумерации</value>
+  </data>
+  <data name="Msg_TheParagraphIsNumberedAtLevel1" xml:space="preserve">
+    <value>Абзац нумеруется на уровне {0}.</value>
+  </data>
+  <data name="ListMarker_triangle" xml:space="preserve">
+    <value>треугольник</value>
+  </data>
+  <data name="ListMarker_dash" xml:space="preserve">
+    <value>тире</value>
+  </data>
+  <data name="ListMarker_check" xml:space="preserve">
+    <value>галочка</value>
+  </data>
+  <data name="ListMarker_disc" xml:space="preserve">
+    <value>кружок</value>
+  </data>
+  <data name="ListMarker_circle" xml:space="preserve">
+    <value>кольцо</value>
+  </data>
+  <data name="ListMarker_plus" xml:space="preserve">
+    <value>плюс</value>
+  </data>
+  <data name="ListMarker_star" xml:space="preserve">
+    <value>звезда</value>
+  </data>
+  <data name="ListMarker_none" xml:space="preserve">
+    <value>без маркера</value>
+  </data>
+  <data name="ListMarker_arrow" xml:space="preserve">
+    <value>стрелка</value>
+  </data>
+  <data name="ListMarker_square" xml:space="preserve">
+    <value>квадрат</value>
+  </data>
+  <data name="ListMarker_cross" xml:space="preserve">
+    <value>крестик</value>
+  </data>
+  <data name="ListMarker_diamond" xml:space="preserve">
+    <value>ромб</value>
+  </data>
+  <data name="Menu_ListMarker" xml:space="preserve">
+    <value>Маркер списка</value>
+  </data>
+  <data name="Msg_PutTheCursorInTheList" xml:space="preserve">
+    <value>Поставьте курсор в маркированный список.</value>
+  </data>
+  <data name="Msg_TheListHasTheUsualMarker" xml:space="preserve">
+    <value>У списка снова обычный маркер.</value>
+  </data>
+  <data name="Msg_TheListMarker0" xml:space="preserve">
+    <value>Маркер списка: {0}.</value>
+  </data>
+  <data name="Author_ImagePasted0" xml:space="preserve">
+    <value>Картинка вставлена: {0}.</value>
+  </data>
+  <data name="Author_ImageFolderIsNotAvailable" xml:space="preserve">
+    <value>Папка «Рисунки» недоступна: картинку некуда сохранить.</value>
+  </data>
+  <data name="Menu_ListMarkerUsual" xml:space="preserve">
+    <value>Обычный маркер</value>
+  </data>
+  <data name="Weather_StaleShort" xml:space="preserve">
+    <value> · устарело</value>
+  </data>
+  <data name="Weather_Stale" xml:space="preserve">
+    <value>Данные устарели: сеть недоступна.</value>
+  </data>
+  <data name="Weather_ToolTip012" xml:space="preserve">
+    <value>Погода в {0}: {1}, данные от {2}.</value>
+  </data>
+  <data name="Tip_ParagraphSettings" xml:space="preserve">
+    <value>Параметры абзаца: выравнивание, отступы, интервалы, межстрочный интервал</value>
+  </data>
   <data name="Tip_AlignJustify" xml:space="preserve">
     <value>По ширине</value>
   </data>
@@ -4967,8 +5057,32 @@
   <data name="Changes_ListIsOutdated" xml:space="preserve">
     <value>Документ изменился после сбора списка — список собран заново.</value>
   </data>
-  <data name="Tip_ChangesRefresh" xml:space="preserve">
-    <value>Собрать список правок заново</value>
+  <data name="Changes_AddComment" xml:space="preserve">
+    <value>Добавить комментарий…</value>
+  </data>
+  <data name="Changes_EditComment" xml:space="preserve">
+    <value>Изменить комментарий…</value>
+  </data>
+  <data name="Changes_RemoveComment" xml:space="preserve">
+    <value>Удалить комментарий</value>
+  </data>
+  <data name="Changes_Comment" xml:space="preserve">
+    <value>Комментарий: {0}</value>
+  </data>
+  <data name="Changes_CommentFor" xml:space="preserve">
+    <value>Комментарий к правке &lt;{0}&gt; · {1}</value>
+  </data>
+  <data name="Changes_SaveComment" xml:space="preserve">
+    <value>Сохранить комментарий</value>
+  </data>
+  <data name="Changes_CommentSaved" xml:space="preserve">
+    <value>Комментарий к правке сохранён.</value>
+  </data>
+  <data name="Changes_CommentRemoved" xml:space="preserve">
+    <value>Комментарий к правке убран.</value>
+  </data>
+  <data name="Changes_CommentMutation" xml:space="preserve">
+    <value>Комментарий к правке</value>
   </data>
   <data name="Author_RemoveFormatting0" xml:space="preserve">
     <value>Снятие оформления &lt;{0}&gt;</value>
@@ -5177,6 +5291,9 @@
   </data>
   <data name="Track_Deleted" xml:space="preserve">
     <value>Удалено</value>
+  </data>
+  <data name="Track_Comment0" xml:space="preserve">
+    <value>комментарий: {0}</value>
   </data>
   <data name="Menu_TrackChanged" xml:space="preserve">
     <value>Track changes: пометить как изменённое</value>

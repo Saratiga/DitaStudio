@@ -13,6 +13,13 @@ public sealed class RenderOptions
 
     public bool ShowDraftComments { get; set; }
 
+    /// <summary>
+    /// Показывать правки track changes пометками (цвет, зачёркивание). В публикации и в «Страницах (живой)» — false:
+    /// правки там уже применены к тексту (удалённое не попало, вставленное идёт обычным текстом), а в предпросмотре
+    /// HTML пометки остаются, чтобы правку можно было осознанно принять или отклонить.
+    /// </summary>
+    public bool ShowTrackedMarks { get; set; } = true;
+
     /// <summary>Ссылка на топик по абсолютному пути и идентификатору — возвращает href в выходном формате.</summary>
     public Func<string, string?, string>? TopicLink { get; set; }
 

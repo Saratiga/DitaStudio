@@ -30,6 +30,38 @@ internal static partial class CoreChecks
         var old = DitaDocument.Parse("<p status=\"new\" tcdate=\"2025-01-02\">x</p>").Root;
         Check(TrackChanges.DisplayDate(old) == "02.01.2025", "старая дата без времени читается");
 
+        // --- Комментарий рецензента к правке: свой атрибут tccomment рядом с tcauthor/tcdate
+        Check(DitaCatalog.Default.Get("p")?.Attributes.ContainsKey("tccomment") == true,
+            "tccomment описан в каталоге, как tcauthor и tcdate");
+        var commented = DitaDocument.Parse("<topic id=\"t\"><title>T</title><body><p>Один <ph>два</ph> три</p></body></topic>");
+        var commentedBlock = commented.Root.Descendants().First(n => n.Name == "p");
+        TrackChanges.Mark(commentedBlock, TrackChanges.StatusNew, "Иванов", new DateTime(2026, 11, 17, 14, 5, 0));
+        Check(TrackChanges.CommentOf(commentedBlock) is null, "у новой правки комментария ещё нет");
+        TrackChanges.SetComment(commentedBlock, "  Перенести в раздел про установку  ");
+        Check(TrackChanges.CommentOf(commentedBlock) == "Перенести в раздел про установку", "комментарий к правке сохранён, лишние пробелы убраны");
+        Check(commentedBlock.GetAttribute("tccomment") == "Перенести в раздел про установку", "комментарий лежит в tccomment");
+        TrackChanges.SetComment(commentedBlock, "   ");
+        Check(TrackChanges.CommentOf(commentedBlock) is null && commentedBlock.GetAttribute("tccomment") is null,
+            "пустой комментарий снимает атрибут");
+        TrackChanges.SetComment(commentedBlock, "Уточнить у автора");
+        TrackChanges.Accept(commentedBlock);
+        Check(TrackChanges.CommentOf(commentedBlock) is null, "принять правку — комментарий снят вместе с пометкой");
+        var commentedWord = commented.Root.Descendants().First(n => n.Name == "ph");
+        TrackChanges.MarkDeleted(commentedWord, "Петров");
+        TrackChanges.SetComment(commentedWord, "Лишнее слово");
+        TrackChanges.Reject(commentedWord);
+        Check(TrackChanges.CommentOf(commentedWord) is null && commentedWord.GetAttribute("tccomment") is null,
+            "отклонить правку слов — комментарий снят вместе с пометкой");
+        Check(commentedBlock.InnerText == "Один два три", "отклонённое удаление вернуло слова в текст");
+
+        var withComments = DitaDocument.Parse("<topic id=\"t\"><title>T</title><body>" +
+            "<p status=\"new\" tcauthor=\"Иванов\" tcdate=\"2026-11-17 14:05\" tccomment=\"Проверить\">Текст</p>" +
+            "<p>Слова <ph status=\"deleted\" tccomment=\"Лишнее\">слово</ph> тут</p></body></topic>");
+        var commentIssues = new DitaValidator { CheckStyleRules = false }.Validate(withComments)
+            .Where(i => i.Severity == IssueSeverity.Error).ToList();
+        Check(commentIssues.Count == 0, "tccomment не ломает валидацию блока и слов: " +
+            string.Join("; ", commentIssues.Select(i => i.Message)));
+
         // Слова внутри блока: ph с пометкой; после «Принять» обёртка без атрибутов разворачивается, текст остаётся.
         var ph = doc.Root.Descendants().First(n => n.Name == "ph");
         TrackChanges.MarkInserted(ph, "Петров");
