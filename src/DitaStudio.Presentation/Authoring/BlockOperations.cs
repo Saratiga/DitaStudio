@@ -13,8 +13,9 @@ public static class BlockOperations
 {
     /// <summary>
     /// Делит блок в позиции <paramref name="offset"/> редактора блока (<see cref="InlineContent"/>,
-    /// плашка — один символ). Хвост уходит в новый соседний элемент того же имени (атрибуты
-    /// копируются, кроме id). Null — второй такой элемент здесь не допускается контент-моделью.
+    /// плашка — один символ). Хвост уходит в новый соседний элемент того же имени — чистый блок:
+    /// атрибуты предыдущего (id, оформление, условия) не копируются. Null — второй такой элемент здесь
+    /// не допускается контент-моделью.
     /// </summary>
     public static DitaNode? SplitBlock(DitaNode block, int offset) => SplitBlock(InlineContent.FromNode(block), offset);
 
@@ -33,13 +34,6 @@ public static class BlockOperations
         }
 
         var created = DitaNode.Element(block.Name);
-        foreach (var attr in block.Attributes)
-        {
-            if (attr.Name != "id")
-            {
-                created.SetAttribute(attr.Name, attr.Value);
-            }
-        }
 
         if (offset >= segment.Length && segment.Before is not null)
         {

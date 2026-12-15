@@ -677,6 +677,41 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     }
 
     /// <summary>
+    /// Вид нумерации нумерованного списка, в котором стоит курсор: <paramref name="token"/> — класс number-… на <c>ol</c>,
+    /// null — снять свой вид (вернётся обычная нумерация). Прежний вид снимается, новый ставится — одним шагом отмены.
+    /// false — курсор не в нумерованном списке.
+    /// </summary>
+    public bool SetListNumberingToken(string? token)
+    {
+        if (Document is null || CurrentNode is not { } node)
+        {
+            return false;
+        }
+
+        var list = node.Name == "ol" ? node : node.Ancestors().FirstOrDefault(n => n.Name == "ol");
+        if (list?.Parent is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Menu_NumberedList"));
+        var current = ListNumberings.For(list);
+        if (current is not null)
+        {
+            EditCommands.ToggleOutputClassToken(list, current.Token);
+        }
+
+        if (token is not null && token != current?.Token)
+        {
+            EditCommands.ToggleOutputClassToken(list, token);
+        }
+
+        Changed(FirstEditable(node), list.Parent, list);
+        return true;
+    }
+
+    /// <summary>
     /// Нумерация абзаца под курсором: <paramref name="token"/> — «numbered» (по заголовкам) или «numbered-N» (уровень N),
     /// null — снять нумерацию. Прежний токен нумерации снимается, новый ставится — одним шагом отмены.
     /// false — курсор не в абзаце.

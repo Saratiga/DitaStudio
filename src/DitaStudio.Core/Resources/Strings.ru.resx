@@ -4555,6 +4555,57 @@
   <data name="ListMarker_disc" xml:space="preserve">
     <value>кружок</value>
   </data>
+  <data name="Numbering_none" xml:space="preserve">
+    <value>нет</value>
+  </data>
+  <data name="Numbering_decimal" xml:space="preserve">
+    <value>1., 2., 3.</value>
+  </data>
+  <data name="Numbering_decimalParen" xml:space="preserve">
+    <value>1), 2), 3)</value>
+  </data>
+  <data name="Numbering_upperRoman" xml:space="preserve">
+    <value>I., II., III.</value>
+  </data>
+  <data name="Numbering_upperAlpha" xml:space="preserve">
+    <value>A., B., C.</value>
+  </data>
+  <data name="Numbering_lowerAlphaParen" xml:space="preserve">
+    <value>a), b), c)</value>
+  </data>
+  <data name="Numbering_lowerAlpha" xml:space="preserve">
+    <value>a., b., c.</value>
+  </data>
+  <data name="Numbering_lowerRoman" xml:space="preserve">
+    <value>i., ii., iii.</value>
+  </data>
+  <data name="Menu_ListNumberingUsual" xml:space="preserve">
+    <value>Обычная нумерация</value>
+  </data>
+  <data name="Menu_NumberingLibrary" xml:space="preserve">
+    <value>Библиотека нумерации</value>
+  </data>
+  <data name="Msg_TheListHasUsualNumbering" xml:space="preserve">
+    <value>У списка обычная нумерация</value>
+  </data>
+  <data name="Msg_TheListNumbering0" xml:space="preserve">
+    <value>Нумерация списка: {0}</value>
+  </data>
+  <data name="Msg_PutTheCursorInTheNumberedList" xml:space="preserve">
+    <value>Поставьте курсор в нумерованный список</value>
+  </data>
+  <data name="Dlg_EditProduct" xml:space="preserve">
+    <value>Редактировать</value>
+  </data>
+  <data name="Dlg_EditProductTitle" xml:space="preserve">
+    <value>Редактировать продукт</value>
+  </data>
+  <data name="Dlg_ProductDescription" xml:space="preserve">
+    <value>Описание</value>
+  </data>
+  <data name="Dlg_ProductEdited0" xml:space="preserve">
+    <value>Продукт изменён: {0}</value>
+  </data>
   <data name="ListMarker_circle" xml:space="preserve">
     <value>кольцо</value>
   </data>

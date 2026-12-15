@@ -44,7 +44,14 @@ public sealed class ExtractToConrefResult
     public string ElementId { get; set; } = string.Empty;
 }
 
-public sealed record ConditionsResult(Dictionary<string, HashSet<string>> Exclude, bool ShowDraftComments);
+public sealed record ConditionsResult(Dictionary<string, HashSet<string>> Exclude, bool ShowDraftComments,
+    IReadOnlyList<ProductRename>? ProductRenames = null);
+
+/// <summary>Переименование продукта (старое имя → новое): вызывающий применяет его к файлам и условиям проекта.</summary>
+public sealed record ProductRename(string OldName, string NewName);
+
+/// <summary>Результат окна «Список продуктов»: новый список и переименования продуктов, которые нужно применить к проекту.</summary>
+public sealed record ProductsEditResult(IReadOnlyList<ProductInfo> Products, IReadOnlyList<ProductRename> Renames);
 
 public sealed record PdfHeaderFooterResult(bool Show, string HeaderText, string FooterText);
 

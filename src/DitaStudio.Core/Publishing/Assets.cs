@@ -3,8 +3,8 @@ namespace DitaStudio.Core.Publishing;
 /// <summary>Стили публикации. Встроены в приложение, чтобы сборка не зависела от внешних файлов.</summary>
 public static class Assets
 {
-    // Стиль публикации: база плюс правила маркеров списка (ListMarkers.Css) — их набор общий для HTML/PDF и DOCX.
-    public static readonly string StyleSheet = BaseStyleSheet + "\n" + ListMarkers.Css;
+    // Стиль публикации: база плюс правила маркеров и нумерации списков — их набор общий для HTML/PDF и DOCX.
+    public static readonly string StyleSheet = BaseStyleSheet + "\n" + ListMarkers.Css + "\n" + ListNumberings.Css;
 
     private const string BaseStyleSheet = """
 :root {
@@ -117,6 +117,16 @@ li { margin: .3em 0; }
 .breadcrumbs a { color: var(--muted); }
 .pager { display: flex; justify-content: space-between; margin-top: 3em; border-top: 1px solid var(--line); padding-top: 1em; font-size: .95em; }
 .chapter-heading { margin-top: 3em; padding-top: 1.5em; border-top: 3px solid var(--line); }
+.title-image { margin-bottom: 1em; }
+.book-title { margin: 0 0 .6em; }
+.book-subtitle { font-size: 1.25em; font-weight: 600; margin: .2em 0; }
+.title-author { margin: .2em 0; }
+nav.toc.toc-inline ul { list-style: none; margin: 0; padding: 0; }
+nav.toc.toc-inline li { display: flex; align-items: baseline; gap: .35em; margin: 2pt 0; }
+nav.toc.toc-inline li > .num { flex: 0 0 auto; }
+nav.toc.toc-inline li > a.text { flex: 0 1 auto; color: inherit; text-decoration: none; }
+nav.toc.toc-inline li > .leader { flex: 1 1 auto; min-width: 1em; border-bottom: 1px dotted #7a7a7a; margin: 0 .3em; transform: translateY(-.25em); }
+nav.toc.toc-inline li > .page { flex: 0 0 auto; min-width: 2em; text-align: right; }
 .image-missing { display: inline-block; padding: 14px 18px; border: 2px dashed #c0392b; color: #c0392b; background: #fdecea; font-size: .9em; border-radius: 4px; }
 .topic-chunk.page-break-before { break-before: page; page-break-before: always; }
 .topic-chunk.page-break-none { break-before: auto; page-break-before: auto; }

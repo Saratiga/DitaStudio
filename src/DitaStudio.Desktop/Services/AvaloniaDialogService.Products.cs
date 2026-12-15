@@ -16,9 +16,10 @@ public sealed partial class AvaloniaDialogService
     /// Окно «Список продуктов»: добавить и удалить продукты проекта, импортировать список из файла другого проекта (объединить или
     /// заменить) и экспортировать свой. Возвращает новый список или null (отмена).
     /// </summary>
-    public async Task<IReadOnlyList<ProductInfo>?> EditProductsAsync(DitaProject project)
+    public async Task<ProductsEditResult?> EditProductsAsync(DitaProject project)
     {
         var products = project.Products.ToList();
+        var renames = new List<ProductRename>();
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(Wrapped(Loc.T("Dlg_ProjectProductsAreTheValuesOf") +
                                    Loc.T("Dlg_AndTickedInBuildConditionsA")));
@@ -38,11 +39,35 @@ public sealed partial class AvaloniaDialogService
 
         var list = new ListBox { Height = 200, Margin = new Thickness(0, 8, 0, 0) };
         AutomationProperties.SetName(list, Loc.T("Hdr_ProjectProducts"));
+        var status = Muted(new TextBlock { Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(list);
 
         void Refresh()
         {
-            list.ItemsSource = products.Select(p => p.Description.Length > 0 ? $"{p.Name} — {p.Description}" : p.Name).ToList();
+            var rows = new List<Control>();
+            for (var i = 0; i < products.Count; i++)
+            {
+                var product = products[i];
+                var index = i;
+                var row = new StackPanel { Margin = new Thickness(2, 3, 2, 3) };
+                row.Children.Add(new TextBlock { Text = product.Name, TextWrapping = TextWrapping.Wrap });
+                if (product.Description.Length > 0)
+                {
+                    row.Children.Add(Muted(new TextBlock
+                    {
+                        Text = product.Description,
+                        FontSize = 11,
+                        TextWrapping = TextWrapping.Wrap
+                    }));
+                }
+
+                var editItem = new MenuItem { Header = Loc.T("Dlg_EditProduct") };
+                editItem.Click += async (_, _) => await EditProductAsync(index);
+                row.ContextMenu = new ContextMenu { Items = { editItem } };
+                rows.Add(row);
+            }
+
+            list.ItemsSource = rows;
         }
 
         Refresh();
@@ -55,7 +80,44 @@ public sealed partial class AvaloniaDialogService
         AutomationProperties.SetName(descriptionBox, Loc.T("Dlg_NewProductDescription"));
         var add = new Button { Content = Loc.T("Dlg_Add"), Padding = new Thickness(12, 3), Margin = new Thickness(0, 6, 0, 0) };
         var remove = new Button { Content = Loc.T("Dlg_DeleteSelected"), Padding = new Thickness(12, 3), Margin = new Thickness(8, 6, 0, 0) };
-        var status = Muted(new TextBlock { Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
+        var edit = new Button { Content = Loc.T("Dlg_EditProduct"), Padding = new Thickness(12, 3), Margin = new Thickness(8, 6, 0, 0) };
+
+        // Редактирование продукта: название и описание; переименование запоминается, чтобы применить его к проекту по «ОК».
+        async Task EditProductAsync(int index)
+        {
+            if (index < 0 || index >= products.Count)
+            {
+                return;
+            }
+
+            var current = products[index];
+            if (await AskProductAsync(current) is not { } edited)
+            {
+                return;
+            }
+
+            var newName = ProductList.NormalizeName(edited.Name);
+            if (newName.Length == 0)
+            {
+                return;
+            }
+
+            if (products.Where((_, i) => i != index).Any(p => string.Equals(p.Name, newName, StringComparison.OrdinalIgnoreCase)))
+            {
+                status.Text = Loc.T("Dlg_Product0IsAlreadyInThe", newName);
+                return;
+            }
+
+            if (!string.Equals(current.Name, newName, StringComparison.Ordinal))
+            {
+                renames.Add(new ProductRename(current.Name, newName));
+            }
+
+            products[index] = new ProductInfo(newName, (edited.Description ?? string.Empty).Trim());
+            Refresh();
+            list.SelectedIndex = index;
+            status.Text = Loc.T("Dlg_ProductEdited0", newName);
+        }
 
         void AddCurrent()
         {
@@ -93,6 +155,7 @@ public sealed partial class AvaloniaDialogService
                 if (File.Exists(file))
                 {
                     products = ProductList.Read(file);
+                    renames.Clear();
                     status.Text = Loc.T("Dlg_ProductListLoadedFromFolder", products.Count);
                     Refresh();
                 }
@@ -125,6 +188,7 @@ public sealed partial class AvaloniaDialogService
         };
 
         add.Click += (_, _) => AddCurrent();
+        edit.Click += async (_, _) => await EditProductAsync(list.SelectedIndex);
         nameBox.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Enter)
@@ -183,6 +247,10 @@ public sealed partial class AvaloniaDialogService
 
             var before = products.Count;
             products = answer == AskResult.Yes ? ProductList.Merge(products, imported) : imported;
+            if (answer != AskResult.Yes)
+            {
+                renames.Clear();
+            }
             status.Text = answer == AskResult.Yes ? Loc.T("Dlg_ProductsAdded0", products.Count - before) : Loc.T("Dlg_ListReplaced0Products", products.Count);
             Refresh();
         };
@@ -208,15 +276,15 @@ public sealed partial class AvaloniaDialogService
         panel.Children.Add(Label(Loc.T("Dlg_NewProduct")));
         panel.Children.Add(nameBox);
         panel.Children.Add(descriptionBox);
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { add, remove } });
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { add, remove, edit } });
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { import, export } });
         panel.Children.Add(status);
 
-        IReadOnlyList<ProductInfo>? result = null;
+        ProductsEditResult? result = null;
         var window = Shell(Loc.T("Dlg_ProductList"), new ScrollViewer { Content = panel }, 520, 640);
         panel.Children.Add(Buttons(window, () =>
         {
-            result = ProductList.Clean(products);
+            result = new ProductsEditResult(ProductList.Clean(products), renames.ToList());
             var folder = (folderBox.Text ?? string.Empty).Trim();
             try
             {
@@ -231,6 +299,29 @@ public sealed partial class AvaloniaDialogService
             {
                 project.Settings.Report(Loc.T("Dlg_CouldNotSave") + ex.Message);
             }
+        }));
+        return await ShowAsync(window) ? result : null;
+    }
+
+    /// <summary>Окно «Редактировать продукт»: название и описание; null — отмена.</summary>
+    private async Task<ProductInfo?> AskProductAsync(ProductInfo product)
+    {
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(Label(Loc.T("Dlg_ProductName")));
+        var nameBox = Input(product.Name);
+        AutomationProperties.SetName(nameBox, Loc.T("Dlg_NewProductName"));
+        panel.Children.Add(nameBox);
+        panel.Children.Add(Label(Loc.T("Dlg_ProductDescription")));
+        var descriptionBox = Input(product.Description);
+        descriptionBox.Watermark = Loc.T("Dlg_DescriptionOptional");
+        AutomationProperties.SetName(descriptionBox, Loc.T("Dlg_NewProductDescription"));
+        panel.Children.Add(descriptionBox);
+
+        ProductInfo? result = null;
+        var window = Shell(Loc.T("Dlg_EditProductTitle"), panel, 420, 220);
+        panel.Children.Add(Buttons(window, () =>
+        {
+            result = new ProductInfo(ProductList.NormalizeName(nameBox.Text), (descriptionBox.Text ?? string.Empty).Trim());
         }));
         return await ShowAsync(window) ? result : null;
     }
@@ -255,6 +346,7 @@ public sealed partial class AvaloniaDialogService
         }));
         var productPanel = new StackPanel();
         var productChecks = new List<(string Name, CheckBox Box)>();
+        var renamed = new List<ProductRename>();
         var included = new HashSet<string>(StringComparer.Ordinal);
         var excludedNow = current is not null && current.Exclude.TryGetValue("product", out var ex) ? ex : new HashSet<string>();
 
@@ -292,7 +384,8 @@ public sealed partial class AvaloniaDialogService
                 return;
             }
 
-            project.SetProducts(edited);
+            project.SetProducts(edited.Products);
+            renamed.AddRange(edited.Renames);
             var states = productChecks.ToDictionary(c => c.Name, c => c.Box.IsChecked == true, StringComparer.Ordinal);
             BuildProductChecks(ProductNames(), name => !states.TryGetValue(name, out var was) || was); // новые продукты — отмечены
         };
@@ -323,7 +416,7 @@ public sealed partial class AvaloniaDialogService
                 exclude["product"] = notIncluded;
             }
 
-            result = new ConditionsResult(exclude, drafts.IsChecked == true);
+            result = new ConditionsResult(exclude, drafts.IsChecked == true, renamed.ToList());
         }));
         return await ShowAsync(window) ? result : null;
     }

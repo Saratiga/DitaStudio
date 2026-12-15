@@ -172,11 +172,27 @@ public partial class PublishViewModel : ObservableObject
             return;
         }
 
-        if (await _ui.Dialogs.EditProductsAsync(project) is { } products)
+        if (await _ui.Dialogs.EditProductsAsync(project) is { } edit)
         {
-            project.SetProducts(products);
+            project.SetProducts(edit.Products);
+            ApplyProductRenames(project, edit.Renames);
             _hooks.RefreshAttributePanel?.Invoke();
             _shell.StatusText = Loc.T("Msg_ProductList0", project.Products.Count);
+        }
+    }
+
+    /// <summary>Переименование продуктов из окна списка: значения в product, условия сборки и .ditaval проекта
+    /// меняются со старого имени на новое; открытые вкладки перерисовываются, закрытые сохраняются.</summary>
+    private void ApplyProductRenames(DitaProject project, IReadOnlyList<ProductRename>? renames)
+    {
+        if (renames is not { Count: > 0 })
+        {
+            return;
+        }
+
+        foreach (var rename in renames)
+        {
+            _docs.ApplyRefactorResult(RefactorService.RenameProduct(project, rename.OldName, rename.NewName));
         }
     }
 
@@ -194,6 +210,7 @@ public partial class PublishViewModel : ObservableObject
         {
             _workspace.Conditions = result;
             project.SetConditions(result.Exclude, result.ShowDraftComments);
+            ApplyProductRenames(project, result.ProductRenames);
             _shell.StatusText = Loc.T("Msg_BuildConditionsUpdatedValuesExcluded0", _workspace.Conditions.Exclude.Sum(x => x.Value.Count));
         }
     }

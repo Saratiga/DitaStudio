@@ -74,8 +74,8 @@ public interface IDialogService
 
     Task<ConditionsResult?> PublishConditionsAsync(DitaProject project, ConditionsResult? current);
 
-    /// <summary>Окно списка продуктов проекта (добавить, удалить, импорт, экспорт); null — отмена. Оболочки без него возвращают null.</summary>
-    Task<IReadOnlyList<ProductInfo>?> EditProductsAsync(DitaProject project) => Task.FromResult<IReadOnlyList<ProductInfo>?>(null);
+    /// <summary>Окно списка продуктов проекта (добавить, удалить, редактировать, импорт, экспорт); null — отмена.</summary>
+    Task<ProductsEditResult?> EditProductsAsync(DitaProject project) => Task.FromResult<ProductsEditResult?>(null);
 
     Task<bool> EditDitavalAsync(DitaProject project);
 

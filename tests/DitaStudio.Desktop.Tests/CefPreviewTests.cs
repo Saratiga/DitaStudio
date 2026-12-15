@@ -83,6 +83,7 @@ public sealed class CefPreviewTests
         await File.WriteAllTextAsync(Path.Combine(root, "guide.ditamap"), "<map><title>Книга</title><topicref href=\"a.dita\"/></map>");
         var project = new DitaProject(root);
         project.Scan();
+        project.SetDocxLayout(new Core.Publishing.DocxLayout { TitlePage = false, TableOfContents = false });
         var single = new Core.Publishing.HtmlPublisher(project).Publish(Path.Combine(root, "guide.ditamap"),
             new Core.Publishing.PublishOptions { OutputDirectory = Path.Combine(root, "out"), SingleFile = true });
         var pdf = Path.Combine(root, "book.pdf");
@@ -221,6 +222,152 @@ public sealed class CefPreviewTests
         var elapsed = await pane.EvaluateAsync("(function(){var t=performance.now();ditaSetContent(" + Core.Publishing.PagedPreview.JsString(big) + ");return Math.round(performance.now()-t);})()");
         Assert.True(int.Parse(elapsed!) < 1500, $"раскладка 500 абзацев заняла {elapsed} мс");
         Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "screenshots"));
+        pane.DisposeBrowser();
+        window.Close();
+    }
+
+    /// <summary>«Страницы (живой)» карты: всё издание — оба топика и раздел-заголовок — на листах, текст каждого топика ровно один раз.</summary>
+    [AvaloniaFact]
+    public async Task MapPagesPreview_LaysWholePublicationOnSheets()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string Topic(string name, string title, string marker) =>
+            $"<topic id=\"{name}\"><title>{title}</title><body>" +
+            string.Concat(Enumerable.Range(1, 30).Select(i => $"<p>{marker}{i:000} " + string.Concat(Enumerable.Repeat("слово ", 50)) + "</p>")) +
+            "</body></topic>";
+        await File.WriteAllTextAsync(Path.Combine(root, "a.dita"), Topic("a", "Тема А", "ПЕРВАЯ"));
+        await File.WriteAllTextAsync(Path.Combine(root, "b.dita"), Topic("b", "Тема Б", "ВТОРАЯ"));
+        var map = Path.Combine(root, "book.ditamap");
+        await File.WriteAllTextAsync(map,
+            "<map><title>Книга карты</title><topichead navtitle=\"РАЗДЕЛ_КАРТЫ\">" +
+            "<topicref href=\"a.dita\"/><topicref href=\"b.dita\"/></topichead></map>");
+        var project = new DitaProject(root);
+        project.Scan();
+        project.DocxLayout.PaperSize = "A5";
+        project.DocxLayout.FooterText = "{page} из {pages}";
+        var document = DitaDocument.Load(map);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        var file = await pane.RefreshAsync();
+        Assert.EndsWith("-pages.html", file);
+
+        async Task<int> WaitPagesAsync(Func<int, bool> ready)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (int.TryParse(await pane.EvaluateAsync("document.documentElement.getAttribute('data-pages') || '0'"), out var pages) && ready(pages))
+                {
+                    return pages;
+                }
+            }
+
+            return 0;
+        }
+
+        var pages = await WaitPagesAsync(n => n > 2);
+        Assert.True(pages > 2, "издание должно лечь на несколько листов; " + pane.CurrentFile + "; " + pane.StatusText);
+
+        // Всё на месте ровно один раз и в порядке карты: текст обоих топиков, заголовок раздела и оглавление.
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').innerText.split('ПЕРВАЯ001').length - 1"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').innerText.split('ВТОРАЯ030').length - 1"));
+        Assert.Contains("РАЗДЕЛ_КАРТЫ", await pane.EvaluateAsync("document.getElementById('pages').innerText"));
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('.sheet nav.toc').length") ?? "0") >= 1, "оглавление издания на листах");
+        Assert.Equal("0", await pane.EvaluateAsync("Array.from(document.querySelectorAll('.sheet .content')).filter(c => c.scrollHeight > c.clientHeight + 1).length"));
+        Assert.Equal("true", await pane.EvaluateAsync("document.getElementById('pages').innerText.indexOf('ПЕРВАЯ001') < document.getElementById('pages').innerText.indexOf('ВТОРАЯ001')"));
+        Assert.Equal($"2 из {pages}", await pane.EvaluateAsync("document.querySelectorAll('.sheet .foot')[1].textContent"));
+        pane.DisposeBrowser();
+        window.Close();
+    }
+
+    /// <summary>«Страницы (живой)» карты учитывают «Оформление DOCX»: каждый топик верхнего уровня — с новой страницы,
+    /// в оглавлении справа номер страницы, колонтитулы со своими первой и чётными страницами.</summary>
+    [AvaloniaFact]
+    public async Task MapPagesPreview_HonorsDocxLayout_PageBreaksAndTocPageNumbers()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string Topic(string name, string title, string marker) =>
+            $"<topic id=\"{name}\"><title>{title}</title><body>" +
+            string.Concat(Enumerable.Range(1, 20).Select(i => $"<p>{marker}{i:000} " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>")) +
+            "</body></topic>";
+        await File.WriteAllTextAsync(Path.Combine(root, "a.dita"), Topic("a", "Тема А", "ПЕРВАЯ"));
+        await File.WriteAllTextAsync(Path.Combine(root, "b.dita"), Topic("b", "Тема Б", "ВТОРАЯ"));
+        var map = Path.Combine(root, "book.ditamap");
+        await File.WriteAllTextAsync(map, "<map><title>Книга</title><topicref href=\"a.dita\"/><topicref href=\"b.dita\"/></map>");
+        var project = new DitaProject(root);
+        project.Scan();
+        project.DocxLayout.PaperSize = "A5";
+        project.DocxLayout.TitlePage = false;
+        project.DocxLayout.TableOfContents = true;
+        project.DocxLayout.TocDepth = 1;
+        project.DocxLayout.PageBreakBeforeTopLevel = true;
+        project.DocxLayout.HeaderText = "ШАПКА {page}";
+        project.DocxLayout.FooterText = "{page} из {pages}";
+        project.DocxLayout.DifferentOddEven = true;
+        project.DocxLayout.EvenHeaderText = "ЧЁТ {page}";
+        project.DocxLayout.NoHeaderOnFirstPage = true;
+        var document = DitaDocument.Load(map);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        await pane.RefreshAsync();
+
+        async Task<int> WaitPagesAsync()
+        {
+            for (var i = 0; i < 150; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (int.TryParse(await pane.EvaluateAsync("document.documentElement.getAttribute('data-pages') || '0'"), out var pages) && pages > 2)
+                {
+                    return pages;
+                }
+            }
+
+            return 0;
+        }
+
+        var pages = await WaitPagesAsync();
+        Assert.True(pages > 2, "издание должно лечь на несколько листов; " + pane.CurrentFile + "; " + pane.StatusText);
+
+        // Номер страницы в оглавлении совпадает с листом, где начинается глава.
+        var toc = await pane.EvaluateAsync("(function(){" +
+            "var sheets=Array.from(document.querySelectorAll('.sheet'));" +
+            "function sheetOf(m){for(var i=0;i<sheets.length;i++){if(sheets[i].innerText.indexOf(m)>=0)return i+1;}return 0;}" +
+            "var entries=Array.from(document.querySelectorAll('#pages .toc li'));" +
+            "function tocPage(title){for(var i=0;i<entries.length;i++){var a=entries[i].querySelector('a.text');" +
+            "if(a&&a.textContent.trim()===title)return entries[i].querySelector('.page').textContent;}return 'нет';}" +
+            "return [sheetOf('ПЕРВАЯ001'),tocPage('Тема А'),sheetOf('ВТОРАЯ001'),tocPage('Тема Б')].join('|');})()");
+        var parts = (toc ?? string.Empty).Split('|');
+        Assert.Equal(4, parts.Length);
+        Assert.True(int.Parse(parts[0]) > 0, "глава А найдена на листах: " + toc);
+        Assert.Equal(parts[0], parts[1]); // номер страницы «Тема А» в оглавлении = лист начала главы
+        Assert.Equal(parts[2], parts[3]); // то же для «Тема Б»
+        Assert.True(int.Parse(parts[0]) != int.Parse(parts[2]), "каждый топик верхнего уровня начинается с нового листа: " + toc);
+
+        // Колонтитулы: первая страница без колонтитула, чётная — свой текст, нечётная — основной.
+        Assert.Equal("", await pane.EvaluateAsync("document.querySelectorAll('.sheet .head')[0].textContent"));
+        Assert.Equal("ЧЁТ 2", await pane.EvaluateAsync("document.querySelectorAll('.sheet .head')[1].textContent"));
+        Assert.Equal("", await pane.EvaluateAsync("document.querySelectorAll('.sheet .foot')[1].textContent")); // чётная — своего нижнего колонтитула нет
+        Assert.Equal($"3 из {pages}", await pane.EvaluateAsync("document.querySelectorAll('.sheet .foot')[2].textContent"));
+        Assert.Equal("ШАПКА 3", await pane.EvaluateAsync("document.querySelectorAll('.sheet .head')[2].textContent"));
+
         pane.DisposeBrowser();
         window.Close();
     }

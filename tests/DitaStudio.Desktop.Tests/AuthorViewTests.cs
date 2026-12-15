@@ -114,6 +114,29 @@ public sealed class AuthorViewTests
         window.Close();
     }
 
+    /// <summary>Один Enter в любом блоке: в подсказке всегда есть «Абзац» — в пункте списка он встанет после списка.</summary>
+    [AvaloniaFact]
+    public void EnterSuggestions_AlwaysOfferParagraph_InListItem()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Заголовок</title><conbody>" +
+            "<ul><li>один</li><li>два</li></ul></conbody></concept>");
+        var conbody = document.Root.FirstElement("conbody")!;
+        var first = conbody.FirstElement("ul")!.ElementChildren().First();
+        Focus(window, author, first, first.InnerText.Length);
+
+        Press(window, Key.Enter, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        var suggestions = Assert.IsType<ElementSuggestions>(author.Suggestions);
+        var paragraph = suggestions.Visible.FirstOrDefault(s => s.Element == "p");
+        Assert.NotNull(paragraph);
+        suggestions.Select(paragraph!);
+        suggestions.Apply();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(new[] { "ul", "p" }, conbody.ElementChildren().Select(n => n.Name));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void Backspace_AtStartOfNumberedParagraph_RemovesNumbering_ThenMerges()
     {

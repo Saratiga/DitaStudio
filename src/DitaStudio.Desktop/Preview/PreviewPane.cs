@@ -26,7 +26,7 @@ public enum PreviewFormat
     DocxApprox,
 
     /// <summary>«Живой» постраничный вид: листы размера из «Параметров страницы», текст разбивается на листы
-    /// прямо в браузере (<see cref="PagedPreview"/>) и пересчитывается при каждой правке. Для карты — обычный HTML.</summary>
+    /// прямо в браузере (<see cref="PagedPreview"/>) и пересчитывается при каждой правке. У карты — всё издание.</summary>
     Pages
 }
 
@@ -129,7 +129,7 @@ public sealed class PreviewPane : UserControl
         var format = Format;
         _commitPendingEdits();
 
-        if (format == PreviewFormat.Pages && !IsMap)
+        if (format == PreviewFormat.Pages)
         {
             return await ShowPagesAsync();
         }
@@ -229,11 +229,36 @@ public sealed class PreviewPane : UserControl
     {
         try
         {
-            var (body, css) = new HtmlPublisher(_project).RenderPagedParts(_document);
+            var publisher = new HtmlPublisher(_project);
+            var (body, css) = IsMap
+                ? publisher.RenderMapPagedParts(_document.FilePath!)
+                : publisher.RenderPagedParts(_document);
             var layout = _project.DocxLayout;
-            var header = _project.PdfShowHeaderFooter ? _project.PdfHeaderText : layout.HeaderText;
-            var footer = _project.PdfShowHeaderFooter ? _project.PdfFooterText : layout.FooterText;
-            var html = PagedPreview.Build(PageGeometry.For(layout), css, _document.Title, header ?? string.Empty, footer ?? string.Empty, body);
+            var page = PageGeometry.For(layout);
+            var header = _project.PdfShowHeaderFooter ? _project.PdfHeaderText ?? string.Empty : layout.HeaderText;
+            var footer = _project.PdfShowHeaderFooter ? _project.PdfFooterText ?? string.Empty : layout.FooterText;
+            string? ImageUri(string relative) =>
+                DocxLayout.ResolveImage(_project.RootPath, relative) is { } full ? DocxLayout.ImageDataUri(full) : null;
+            var options = new PagedPreviewOptions
+            {
+                Header = new PagedHeaderFooter(header ?? string.Empty, layout.HeaderAlignment,
+                    ImageUri(layout.HeaderImage), layout.HeaderImageAlignment,
+                    layout.FitHeaderFooterImages ? PdfMarginTemplates.AreaHeightMm(page.TopMm) : layout.HeaderImageHeightMm),
+                Footer = new PagedHeaderFooter(footer ?? string.Empty, layout.FooterAlignment,
+                    ImageUri(layout.FooterImage), layout.FooterImageAlignment,
+                    layout.FitHeaderFooterImages ? PdfMarginTemplates.AreaHeightMm(page.BottomMm) : layout.FooterImageHeightMm),
+                NoHeaderOnFirstPage = layout.NoHeaderOnFirstPage,
+                FirstPageHeaderText = layout.FirstPageHeaderText,
+                FirstPageFooterText = layout.FirstPageFooterText,
+                DifferentOddEven = layout.DifferentOddEven,
+                EvenHeaderText = layout.EvenHeaderText,
+                EvenFooterText = layout.EvenFooterText,
+                MirrorMargins = layout.MirrorMargins,
+                GutterMm = layout.GutterMm,
+                AutoHyphenation = layout.AutoHyphenation,
+                Language = string.IsNullOrWhiteSpace(layout.Language) ? "ru-RU" : layout.Language
+            };
+            var html = PagedPreview.Build(page, css, _document.Title, header ?? string.Empty, footer ?? string.Empty, body, options);
 
             var dir = Path.Combine(Path.GetTempPath(), "DitaStudioPreview");
             Directory.CreateDirectory(dir);
@@ -287,7 +312,10 @@ public sealed class PreviewPane : UserControl
         try
         {
             LiveCommit?.Invoke();
-            var (body, _) = new HtmlPublisher(_project).RenderPagedParts(LiveDocument?.Invoke() ?? _document);
+            var publisher = new HtmlPublisher(_project);
+            var (body, _) = IsMap
+                ? publisher.RenderMapPagedParts(_document.FilePath!)
+                : publisher.RenderPagedParts(LiveDocument?.Invoke() ?? _document);
             return _browser.RunScript(PagedPreview.SetContentCall(body));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

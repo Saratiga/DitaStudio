@@ -85,6 +85,7 @@ public sealed partial class DocxRenderer
     internal const int DecimalAbstractNumId = 1001;
     private int _nextCustomAbstractId = 2000;
     private readonly Dictionary<DocxListMarker, int> _customBulletAbstracts = new();
+    private readonly Dictionary<string, int> _customNumberAbstracts = new();
 
     public DocxRenderer(DitaProject project, MainDocumentPart mainPart, NumberingDefinitionsPart numberingPart,
         DocxRenderOptions? options = null)
@@ -102,4 +103,37 @@ public sealed partial class DocxRenderer
     private double TextWidthPt => Math.Max(72, Sheet.Page.WidthPt - Sheet.Page.LeftPt - Sheet.Page.RightPt);
 
     private bool Include(DitaNode node) => _options.Filter?.Invoke(node) ?? true;
+
+    /// <summary>
+    /// Есть ли в элементе что показать после условной фильтрации: непробельный текст или включённый элемент
+    /// (картинка, пустой фразовый элемент). Для абзаца, пункта списка или примечания, у которого весь текст
+    /// отфильтрован по продукту, — false: такой блок в DOCX не выводится, иначе на его месте остаётся пустая строка.
+    /// </summary>
+    private bool HasVisibleContent(DitaNode node)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.Kind == NodeKind.Text)
+            {
+                if (!string.IsNullOrWhiteSpace(child.Value))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (child.Kind != NodeKind.Element || !Include(child))
+            {
+                continue;
+            }
+
+            if (child.Children.Count == 0 || _catalog.Get(child.Name)?.Display == DisplayKind.Empty || HasVisibleContent(child))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

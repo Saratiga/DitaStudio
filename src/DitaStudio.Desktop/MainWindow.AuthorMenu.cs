@@ -341,6 +341,33 @@ public partial class MainWindow
         BulletMarkerButton.Flyout = new MenuFlyout { ItemsSource = items };
     }
 
+    /// <summary>
+    /// Меню стрелки у кнопки нумерованного списка: библиотека нумерации, как в Word (нет, 1., 1), I., A., a), a., i.),
+    /// и «Обычная нумерация» — снимает класс number-… с ol под курсором.
+    /// </summary>
+    private void BuildNumberedListMenu()
+    {
+        var items = new List<Control>();
+        foreach (var choice in ViewModel.Insert.ListNumberingChoices)
+        {
+            items.Add(new MenuItem
+            {
+                Header = choice.Label,
+                Command = ViewModel.Insert.SetListNumberingCommand,
+                CommandParameter = choice.Token
+            });
+        }
+
+        items.Add(new Separator());
+        items.Add(new MenuItem
+        {
+            Header = Loc.T("Menu_ListNumberingUsual"),
+            Command = ViewModel.Insert.SetListNumberingCommand,
+            CommandParameter = null
+        });
+        NumberedListMenuButton.Flyout = new MenuFlyout { ItemsSource = items };
+    }
+
     /// <summary>Панель кнопки «Символ» (как в Word): сетка частых и недавних знаков и «Другие символы…».</summary>
     private void BuildSymbolPanel()
     {

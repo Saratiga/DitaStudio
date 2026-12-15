@@ -16,12 +16,17 @@ public sealed partial class DocxRenderer
 {
     private IEnumerable<OpenXmlCompositeElement> RenderList(DitaNode node, int level, int? numId, int ilvl, bool ordered)
     {
-        var effectiveNumId = numId ?? AllocateNumbering(ordered, ordered ? null : MarkerFor(node));
+        var effectiveNumId = numId ?? AllocateNumbering(ordered, ordered ? null : MarkerFor(node), ordered ? ListNumberings.For(node) : null);
         foreach (var item in node.ElementChildren())
         {
             if (!Include(item))
             {
                 continue;
+            }
+
+            if (item.Children.Count > 0 && !HasVisibleContent(item))
+            {
+                continue; // весь текст пункта отфильтрован (product и т. п.) — пустой пункт списка не выводим
             }
 
             if (item.Name is "li" or "sli" or "choice" or "stepsection" or "step" or "substep")
@@ -117,14 +122,15 @@ public sealed partial class DocxRenderer
             {
                 directRuns.AddRange(RenderInlineRunsForNode(child));
             }
-            else
-            {
-                // блочный ребёнок внутри li (редко) — переносим в отдельный абзац после
-                directRuns.Add(new W.Run());
-            }
         }
 
-        yield return NumberedParagraph(directRuns, numId, ilvl);
+        // Пустой абзац пункта нужен, только когда в нём нет блоков: если в пункте один отфильтрованный блок,
+        // пустая строка с номером не остаётся.
+        var hasBlocks = item.ElementChildren().Any(c => !IsInlineElement(c));
+        if (!hasBlocks || HasVisibleRuns(directRuns))
+        {
+            yield return NumberedParagraph(directRuns, numId, ilvl);
+        }
 
         foreach (var child in item.Children)
         {
@@ -157,6 +163,30 @@ public sealed partial class DocxRenderer
         }
     }
 
+    /// <summary>Есть ли в прогонах видимое содержимое (непробельный текст, картинка, сноска) — пустой абзац не нужен.</summary>
+    private static bool HasVisibleRuns(IEnumerable<OpenXmlElement> runs)
+    {
+        foreach (var run in runs)
+        {
+            if (run is W.Text text)
+            {
+                if (!string.IsNullOrWhiteSpace(text.Text))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (run.Descendants().Any(e => e is W.Text t && !string.IsNullOrWhiteSpace(t.Text) || e is W.Drawing or W.FootnoteReference))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static OpenXmlCompositeElement Indent(OpenXmlCompositeElement block, int ilvl)
     {
         if (block is W.Paragraph p)
@@ -177,9 +207,10 @@ public sealed partial class DocxRenderer
         return Sheet.MarkerForClasses(classes);
     }
 
-    private int AllocateNumbering(bool ordered, DocxListMarker? customMarker = null)
+    private int AllocateNumbering(bool ordered, DocxListMarker? customMarker = null, ListNumberings.Style? numberStyle = null)
     {
-        var abstractId = ordered ? DecimalAbstractNumId
+        var abstractId = ordered
+            ? numberStyle is null ? DecimalAbstractNumId : CustomOrderedAbstract(numberStyle)
             : customMarker is null ? BulletAbstractNumId
             : CustomBulletAbstract(customMarker);
 
@@ -210,7 +241,28 @@ public sealed partial class DocxRenderer
         }
 
         var id = _nextCustomAbstractId++;
-        var abstractNum = DocxNumbering.Bullet(id, _ => marker, Sheet.BulletColor);
+        InsertAbstract(DocxNumbering.Bullet(id, _ => marker, Sheet.BulletColor));
+        _customBulletAbstracts[marker] = id;
+        return id;
+    }
+
+    /// <summary>abstractNum вида нумерации (класс number-… на ol) — один на каждый вид.</summary>
+    private int CustomOrderedAbstract(ListNumberings.Style style)
+    {
+        if (_customNumberAbstracts.TryGetValue(style.Token, out var existing))
+        {
+            return existing;
+        }
+
+        var id = _nextCustomAbstractId++;
+        InsertAbstract(DocxNumbering.Ordered(id, style, Sheet.OrderedColor));
+        _customNumberAbstracts[style.Token] = id;
+        return id;
+    }
+
+    // По схеме все abstractNum идут раньше любого num — вставляем перед первым экземпляром нумерации.
+    private void InsertAbstract(W.AbstractNum abstractNum)
+    {
         var numbering = _numberingPart.Numbering!;
         var firstInstance = numbering.Elements<W.NumberingInstance>().FirstOrDefault();
         if (firstInstance is null)
@@ -221,9 +273,6 @@ public sealed partial class DocxRenderer
         {
             numbering.InsertBefore(abstractNum, firstInstance);
         }
-
-        _customBulletAbstracts[marker] = id;
-        return id;
     }
 
     private W.Paragraph NumberedParagraph(List<OpenXmlElement> runs, int numId, int ilvl,

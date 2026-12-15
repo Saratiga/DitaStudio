@@ -53,5 +53,83 @@ internal static partial class CoreChecks
             var page = PageGeometry.For(project.DocxLayout);
             Check(page.WidthMm == 297 && page.HeightMm == 420, "параметры страницы проекта попадают в предпросмотр");
         });
+
+        WithProject(new Dictionary<string, string>
+        {
+            ["m.ditamap"] = "<map><title>Издание</title><topichead navtitle=\"Раздел\">" +
+                            "<topicref href=\"a.dita\"/><topicref href=\"b.dita\"/></topichead></map>",
+            ["a.dita"] = "<topic id=\"a\"><title>Тема А</title><body><p>ТЕКСТ_А</p></body></topic>",
+            ["b.dita"] = "<topic id=\"b\"><title>Тема Б</title><body><p>ТЕКСТ_Б</p></body></topic>"
+        }, (root, project) =>
+        {
+            var (body, css) = new HtmlPublisher(project).RenderMapPagedParts(Path.Combine(root, "m.ditamap"));
+            Check(body.Contains("ТЕКСТ_А") && body.Contains("ТЕКСТ_Б") && body.Contains("Издание") && body.Contains("Раздел"),
+                "тело карты — все топики издания и раздел-заголовок в одном HTML");
+            Check(!body.Contains("<html"), "тело карты — без оболочки страницы");
+            Check(body.Contains("toc"), "оглавление в теле карты");
+            Check(css.Contains("body") && css.Contains(".toc"), "стили публикации переданы");
+        });
+
+        // Оформление «Оформление DOCX» в «Страницах (живой)»: титул, оглавление, разрывы перед главами, номера страниц в оглавлении.
+        WithProject(new Dictionary<string, string>
+        {
+            ["a.dita"] = "<topic id=\"a\"><title>Первая</title><body><p>ТЕКСТ_А</p></body></topic>",
+            ["b.dita"] = "<topic id=\"b\"><title>Вторая</title><body><p>ТЕКСТ_Б</p></body></topic>",
+            ["c.dita"] = "<topic id=\"c\"><title>Вложенная</title><body><p>ТЕКСТ_В</p></body></topic>",
+            ["m.ditamap"] = "<map><title>Книга</title><topicref href=\"a.dita\"/><topicref href=\"b.dita\"><topicref href=\"c.dita\"/></topicref></map>"
+        }, (root, project) =>
+        {
+            project.SetDocxLayout(new DocxLayout
+            {
+                TitlePage = true, TitlePageMapTitle = true, Subtitle = "ПОДЗАГОЛОВОК", Author = "АВТОР", TitlePageDate = true,
+                TableOfContents = true, TocDepth = 1, TocTitle = "ОГЛАВЛЕНИЕ_СВОЁ", PageBreakBeforeTopLevel = true
+            });
+            var (body, _) = new HtmlPublisher(project).RenderMapPagedParts(Path.Combine(root, "m.ditamap"));
+            Check(body.Contains("ПОДЗАГОЛОВОК") && body.Contains("АВТОР") && body.Contains("book-title"), "титул: название, подзаголовок и автор");
+            Check(body.Contains(DateTime.Now.Year.ToString()), "дата на титуле");
+            Check(body.Contains("ОГЛАВЛЕНИЕ_СВОЁ") && !body.Contains("lvl2"), "оглавление: своё название, глубина 1 — вложенной темы нет");
+            var chunks = System.Text.RegularExpressions.Regex.Matches(body, "class=\"topic-chunk[^\"]*\"").Select(m => m.Value).ToList();
+            Check(chunks.Count == 3 && chunks[0].Contains("page-break-before") && chunks[1].Contains("page-break-before") && !chunks[2].Contains("page-break-before"),
+                "«каждый топик верхнего уровня — с новой страницы»: разрыв у двух глав, у вложенной нет");
+            project.SetDocxLayout(new DocxLayout
+            {
+                TitlePage = true, TitlePageMapTitle = true, TableOfContents = true, TocDepth = 1, PageBreakBeforeTopLevel = false
+            });
+            var (broken, _) = new HtmlPublisher(project).RenderMapPagedParts(Path.Combine(root, "m.ditamap"));
+            Check(broken.Contains("<div class=\"page-break-before\"></div>"), "разрыв после титула и оглавления перед текстом");
+            Check(body.Contains("class=\"page\""), "в оглавлении «Страниц (живой)» есть номер страницы");
+
+            var single = File.ReadAllText(new HtmlPublisher(project).Publish(Path.Combine(root, "m.ditamap"),
+                new PublishOptions { OutputDirectory = Path.Combine(root, "out"), SingleFile = true }).EntryFile);
+            Check(!single.Contains("class=\"page\""), "в едином HTML у оглавления нет номеров страниц");
+
+            project.SetDocxLayout(new DocxLayout { TitlePage = false, TableOfContents = false, PageBreakBeforeTopLevel = false });
+            var (plain, _) = new HtmlPublisher(project).RenderMapPagedParts(Path.Combine(root, "m.ditamap"));
+            Check(!plain.Contains("toc-title") && !plain.Contains("ПОДЗАГОЛОВОК") && !plain.Contains("page-break-before"),
+                "без титула и оглавления — ни подзаголовка, ни оглавления, ни лишних разрывов");
+        });
+
+        var options = new PagedPreviewOptions
+        {
+            Language = "en-US",
+            AutoHyphenation = true,
+            Header = new PagedHeaderFooter("Шапка {page}", DocxHeaderAlignment.Right, "data:image/png;base64,AAAA", DocxHeaderAlignment.Left, 8),
+            Footer = new PagedHeaderFooter("Подвал", DocxHeaderAlignment.Center),
+            NoHeaderOnFirstPage = true,
+            FirstPageFooterText = "Первая",
+            DifferentOddEven = true,
+            EvenHeaderText = "Чёт {page}",
+            MirrorMargins = true,
+            GutterMm = 5
+        };
+        var pageOptions = new PageGeometry(210, 297, 20, 15, 20, 25);
+        var pageHtml = PagedPreview.Build(pageOptions, "", "Книга", "", "", "<p>Текст</p>", options);
+        Check(pageHtml.Contains("lang=\"en-US\"") && pageHtml.Contains("hyphens: auto"), "язык листа и переносы по настройкам");
+        Check(pageHtml.Contains("left:30mm") && pageHtml.Contains("width:165mm"), "поля: переплёт добавлен к левому полю, ширина текста уменьшена");
+        Check(pageHtml.Contains(".sheet.even .content{left:20mm"), "зеркальные поля: чётный лист меняет левое и правое местами");
+        Check(pageHtml.Contains("data:image/png;base64,AAAA") && pageHtml.Contains("\"imageHeight\":8"), "картинка колонтитула и её высота переданы листам");
+        Check(pageHtml.Contains("\"firstNo\":true") && pageHtml.Contains("\"oddEven\":true") && pageHtml.Contains("\"evenHeader\":\"Чёт {page}\""),
+            "особые первая и чётные страницы переданы скрипту");
+        Check(pageHtml.Contains("fillTocPages") && pageHtml.Contains("anchorPages"), "номера страниц в оглавлении считает скрипт раскладки");
     }
 }

@@ -72,6 +72,147 @@ public static class RefactorService
         return new RefactorResult(updated, changed);
     }
 
+    /// <summary>
+    /// Переименовывает продукт: значения в атрибуте <c>product</c> во всех файлах проекта (абзацы, строки карты и т. д.),
+    /// в сохранённых условиях сборки и в подключённом .ditaval меняются со старого имени на новое — продукт не задваивается.
+    /// Документы меняются в памяти (открытые вкладки — через <see cref="RefactorResult.ChangedDocuments"/>); условия и .ditaval
+    /// записываются сразу. Ничего не делает, если старого имени нет в проекте.
+    /// </summary>
+    public static RefactorResult RenameProduct(DitaProject project, string oldName, string newName)
+    {
+        var oldToken = (oldName ?? string.Empty).Trim();
+        var newToken = ProductList.NormalizeName(newName);
+        if (oldToken.Length == 0 || newToken.Length == 0 || string.Equals(oldToken, newToken, StringComparison.Ordinal))
+        {
+            return new RefactorResult(0, Array.Empty<DitaDocument>());
+        }
+
+        bool Same(string value) => string.Equals(value, oldToken, StringComparison.OrdinalIgnoreCase);
+        var changed = new List<DitaDocument>();
+        var updated = 0;
+
+        foreach (var file in project.Files.ToList())
+        {
+            if (file.FullPath.EndsWith(".ditaval", StringComparison.OrdinalIgnoreCase))
+            {
+                continue; // .ditaval читается и пишется отдельно
+            }
+
+            var doc = project.TryGetDocument(file.FullPath);
+            if (doc is null)
+            {
+                continue;
+            }
+
+            foreach (var node in doc.Root.DescendantsAndSelf())
+            {
+                if (node.Kind != NodeKind.Element || node.GetAttribute("product") is not { } value || string.IsNullOrWhiteSpace(value))
+                {
+                    continue;
+                }
+
+                var tokens = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var replaced = false;
+                for (var i = 0; i < tokens.Length; i++)
+                {
+                    if (Same(tokens[i]))
+                    {
+                        tokens[i] = newToken;
+                        replaced = true;
+                    }
+                }
+
+                if (!replaced)
+                {
+                    continue;
+                }
+
+                node.SetAttribute("product", string.Join(' ', tokens.Distinct(StringComparer.Ordinal)));
+                updated++;
+                if (!changed.Contains(doc))
+                {
+                    changed.Add(doc);
+                }
+            }
+        }
+
+        // Сохранённые условия сборки: исключённые значения product.
+        if (project.ExcludedConditionValues.TryGetValue("product", out var excluded) && excluded.Any(Same))
+        {
+            var copy = project.ExcludedConditionValues.ToDictionary(
+                kv => kv.Key,
+                kv => new HashSet<string>(kv.Value, StringComparer.Ordinal),
+                StringComparer.Ordinal);
+            copy["product"] = excluded.Where(v => !Same(v)).Append(newToken).ToHashSet(StringComparer.Ordinal);
+            project.SetConditions(copy, project.ShowDraftComments);
+        }
+
+        // Связанный .ditaval: правила exclude/include/flag/passthrough для product.
+        if (project.DitavalPath is { Length: > 0 } relative)
+        {
+            var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(project.RootPath, relative));
+            try
+            {
+                if (File.Exists(full))
+                {
+                    var rules = DitavalReader.Read(full);
+                    if (RenameDitavalProduct(rules, Same, newToken) is { } changedRules)
+                    {
+                        DitavalWriter.Write(full, changedRules);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+            {
+                // повреждённый .ditaval не трогаем — о нём и так скажет проверка при сборке
+            }
+        }
+
+        return new RefactorResult(updated, changed);
+    }
+
+    /// <summary>Правила .ditaval с переименованным продуктом; null — продукта в правилах нет.</summary>
+    private static DitavalRules? RenameDitavalProduct(DitavalRules rules, Func<string, bool> same, string newToken)
+    {
+        Dictionary<string, HashSet<string>> Rename(Dictionary<string, HashSet<string>> source)
+        {
+            var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (var (attribute, values) in source)
+            {
+                var copy = new HashSet<string>(values.Where(v => attribute != "product" || !same(v)), StringComparer.Ordinal);
+                if (attribute == "product" && values.Any(same))
+                {
+                    copy.Add(newToken);
+                }
+
+                result[attribute] = copy;
+            }
+
+            return result;
+        }
+
+        var inExclude = rules.Exclude.TryGetValue("product", out var excluded) && excluded.Any(same);
+        var inInclude = rules.Include is not null && rules.Include.TryGetValue("product", out var included) && included.Any(same);
+        var inPassthrough = rules.Passthrough?.Any(p => p.Attribute == "product" && p.Value is not null && same(p.Value)) == true;
+        var inFlags = rules.Flags.Any(f => f.Attribute == "product" && f.Value is not null && same(f.Value));
+        if (!inExclude && !inInclude && !inPassthrough && !inFlags)
+        {
+            return null;
+        }
+
+        return rules with
+        {
+            Exclude = Rename(rules.Exclude),
+            Include = rules.Include is null ? null : Rename(rules.Include),
+            Passthrough = rules.Passthrough?.Select(p => p.Attribute == "product" && p.Value is not null && same(p.Value)
+                ? p with { Value = newToken }
+                : p).ToList(),
+            Flags = rules.Flags.Select(f => f.Attribute == "product" && f.Value is not null && same(f.Value)
+                ? f with { Value = newToken }
+                : f).ToList()
+        };
+    }
+
     /// <summary>Физически переносит/переименовывает файл (создаёт папку назначения при
     /// необходимости) и обновляет: (а) исходящие href/conref самого файла — они относительные,
     /// после переноса пересчитываются от нового расположения; (б) входящие ссылки из всех

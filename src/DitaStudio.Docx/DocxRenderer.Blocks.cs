@@ -234,6 +234,11 @@ public sealed partial class DocxRenderer
         {
             case "p" when HeadingNumbering.IsNumbered(node):
             {
+                if (node.Children.Count > 0 && !HasVisibleContent(node))
+                {
+                    yield break; // весь текст абзаца отфильтрован (например, product) — пустую строку не оставляем
+                }
+
                 var paragraph = Para(DocxStyleCatalog.BodyText, RenderInlineRuns(node));
                 var numberLevel = HeadingNumbering.LevelOf(node);
                 NumberParagraph(paragraph, numberLevel);
@@ -243,6 +248,11 @@ public sealed partial class DocxRenderer
             }
 
             case "p":
+                if (node.Children.Count > 0 && !HasVisibleContent(node))
+                {
+                    yield break; // весь текст абзаца отфильтрован (например, product) — пустую строку не оставляем
+                }
+
                 yield return WithOutputClass(Para(DocxStyleCatalog.BodyText, RenderInlineRuns(node)), node);
                 yield break;
 
@@ -271,10 +281,20 @@ public sealed partial class DocxRenderer
                 yield break;
 
             case "note":
+                if (node.Children.Count > 0 && !HasVisibleContent(node))
+                {
+                    yield break; // примечание целиком отфильтровано (например, product) — не оставляем пустую строку с меткой
+                }
+
                 yield return RenderNote(node);
                 yield break;
 
             case "lq":
+                if (node.Children.Count > 0 && !HasVisibleContent(node))
+                {
+                    yield break;
+                }
+
                 yield return Para(DocxStyleCatalog.Quote, RenderInlineRuns(node));
                 yield break;
 
@@ -287,7 +307,7 @@ public sealed partial class DocxRenderer
                 yield break;
 
             case "draft-comment":
-                if (_options.ShowDraftComments)
+                if (_options.ShowDraftComments && (node.Children.Count == 0 || HasVisibleContent(node)))
                 {
                     yield return Para(DocxStyleCatalog.DraftComment, RenderInlineRuns(node));
                 }

@@ -1,6 +1,9 @@
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
+using DitaStudio.Docx;
+using DocumentFormat.OpenXml.Packaging;
+using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace DitaStudio.Tests;
 
@@ -142,6 +145,76 @@ internal static partial class CoreChecks
                 "выбран только «Альфа»: общий, «Альфа» и элемент с несколькими продуктами (есть Альфа) входят, «Бета» и «Гамма» нет");
             var none = Html("Альфа", "Бета", "Гамма");
             Check(none.Contains("ОБЩИЙ") && !none.Contains("ОБА") && !none.Contains("ТОЛЬКО_АЛЬФА"), "ничего не выбрано: входят только элементы без product");
+        });
+
+        // DOCX: после фильтрации по продукту пустых абзацев, пунктов списка и примечаний не остаётся.
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] = """
+                <topic id="t"><title>T</title><body>
+                <p>ОБЩИЙ</p>
+                <p product="Бета">АБЗАЦ_БЕТА</p>
+                <p><ph product="Бета">ТОЛЬКО_PH_БЕТА</ph></p>
+                <ul><li><ph product="Бета">ПУНКТ_PH_БЕТА</ph></li><li><p product="Бета">ПУНКТ_P_БЕТА</p></li><li>ПУНКТ_ОБЩИЙ</li></ul>
+                <note><p product="Бета">ПРИМЕЧАНИЕ_БЕТА</p></note>
+                <p>НАЧАЛО <ph product="Бета">ВНУТРИ</ph> КОНЕЦ</p>
+                </body></topic>
+                """,
+            ["m.ditamap"] = "<map><title>M</title><topicref href=\"t.dita\"/></map>"
+        }, (root, project) =>
+        {
+            project.SetDocxLayout(new DocxLayout { TitlePage = false, TableOfContents = false });
+            var options = new PublishOptions { Language = "ru" };
+            options.ExcludeConditions["product"] = new HashSet<string> { "Бета" };
+            var docx = Path.Combine(root, "filtered.docx");
+            new DocxPublisher(project).Publish(Path.Combine(root, "m.ditamap"), options, docx);
+            CheckValidDocx(docx, "DOCX с фильтрацией по продукту");
+            using var package = WordprocessingDocument.Open(docx, false);
+            var body = package.MainDocumentPart!.Document.Body!;
+            var paragraphs = body.Descendants<W.Paragraph>().ToList();
+            var texts = paragraphs.Select(p => p.InnerText).ToList();
+            Check(texts.Contains("ОБЩИЙ") && texts.Contains("ПУНКТ_ОБЩИЙ") && texts.Any(t => t.Contains("НАЧАЛО") && t.Contains("КОНЕЦ")),
+                "DOCX: включённые по продукту абзацы и пункты на месте");
+            Check(!texts.Any(t => t.Contains("БЕТА") || t.Contains("ВНУТРИ")), "DOCX: исключённые по продукту строки не попадают в файл");
+            Check(!paragraphs.Any(p => p.ParagraphProperties?.ParagraphStyleId?.Val == "BodyText" && p.InnerText.Length == 0),
+                "DOCX: нет пустого абзаца BodyText — продукт на словах всего абзаца не оставляет строки");
+            Check(!paragraphs.Any(p => p.ParagraphProperties?.ParagraphStyleId?.Val == "ListItem" && p.InnerText.Length == 0),
+                "DOCX: нет пустого пункта списка после фильтрации по продукту");
+            Check(!texts.Any(t => t.StartsWith("Примечание", StringComparison.Ordinal)),
+                "DOCX: примечание, целиком исключённое по продукту, не остаётся пустой строкой");
+        });
+
+        // Переименование продукта обновляет все места, где он использован: атрибуты product, условия сборки и связанный .ditaval.
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] = "<topic id=\"t\"><title>T</title><body>" +
+                         "<p product=\"Старый\">СТАРЫЙ_ПРОДУКТ</p><p product=\"Старый Другой\">ОБА</p><p product=\"Другой\">ДРУГОЙ</p></body></topic>",
+            ["m.ditamap"] = "<map><title>M</title><topicref href=\"t.dita\" product=\"Старый\"/></map>",
+            ["cond.ditaval"] = "<val><prop action=\"exclude\" att=\"product\" val=\"Старый\"/><prop action=\"exclude\" att=\"product\" val=\"Другой\"/></val>"
+        }, (root, project) =>
+        {
+            project.SetProducts(new[] { new ProductInfo("Старый", "описание"), new ProductInfo("Другой") });
+            project.SetConditions(new Dictionary<string, HashSet<string>> { ["product"] = new HashSet<string> { "Старый", "Другой" } }, false);
+            project.SetDitavalPath("cond.ditaval");
+
+            var result = RefactorService.RenameProduct(project, "Старый", "Новый");
+            Check(result.UpdatedReferences == 3, "переименование продукта: обновлены три атрибута product (" + result.UpdatedReferences + ")");
+            var topic = project.GetDocument(Path.Combine(root, "t.dita"));
+            var nodes = topic.Root.DescendantsAndSelf().Where(n => n.GetAttribute("product") is not null).ToList();
+            Check(nodes[0].GetAttribute("product") == "Новый", "атрибут product на абзаце переименован");
+            Check(nodes[1].GetAttribute("product") == "Новый Другой", "в списке из нескольких продуктов заменён только старый");
+            Check(nodes[2].GetAttribute("product") == "Другой" && nodes.Count == 3, "чужой продукт не тронут");
+            var mapDoc = project.GetDocument(Path.Combine(root, "m.ditamap"));
+            Check(mapDoc.Root.DescendantsAndSelf().First(n => n.Name == "topicref").GetAttribute("product") == "Новый",
+                "строка карты с product тоже переименована");
+            Check(project.ExcludedConditionValues["product"].Contains("Новый") && !project.ExcludedConditionValues["product"].Contains("Старый"),
+                "условия сборки: исключённый продукт переименован");
+            var ditaval = DitavalReader.Read(Path.Combine(root, "cond.ditaval"));
+            Check(ditaval.Exclude.TryGetValue("product", out var ditavalProducts) && ditavalProducts.Contains("Новый") && !ditavalProducts.Contains("Старый"),
+                "связанный .ditaval: значение product переименовано");
+
+            var again = RefactorService.RenameProduct(project, "НетТакого", "Новое");
+            Check(again.UpdatedReferences == 0 && again.ChangedDocuments.Count == 0, "переименование отсутствующего продукта ничего не меняет");
         });
     }
 }

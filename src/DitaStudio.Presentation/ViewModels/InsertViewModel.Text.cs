@@ -330,6 +330,34 @@ public partial class InsertViewModel
             : Loc.T("Msg_TheListMarker0", ListMarkers.All.First(m => m.Token == token).Label);
     }
 
+    /// <summary>Виды нумерации нумерованного списка для выпадающего списка рядом с кнопкой «Нумерованный список».</summary>
+    public IReadOnlyList<NumberedParagraphChoice> ListNumberingChoices { get; } =
+        ListNumberings.All.Select(style => new NumberedParagraphChoice(style.Label, style.Token)).ToList();
+
+    /// <summary>Вид нумерации нумерованного списка под курсором (класс number-… на ol); null — обычная нумерация.</summary>
+    [RelayCommand]
+    private void SetListNumbering(string? token)
+    {
+        var author = _docs.Current?.Author;
+        if (author is null)
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInTheText3");
+            return;
+        }
+
+        if (!author.SetListNumberingToken(token))
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInTheNumberedList");
+            return;
+        }
+
+        _docs.RefreshAllTabTitles();
+        _hooks.RefreshAttributePanel?.Invoke();
+        _shell.StatusText = token is null
+            ? Loc.T("Msg_TheListHasUsualNumbering")
+            : Loc.T("Msg_TheListNumbering0", ListNumberings.All.First(s => s.Token == token).Label);
+    }
+
     /// <summary>Нумерованный абзац с выбранным уровнем (токен класса); null — без нумерации.</summary>
     [RelayCommand]
     private void SetNumberedParagraph(string? token)

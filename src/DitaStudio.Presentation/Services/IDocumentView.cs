@@ -258,6 +258,10 @@ public interface IAuthorSurface
     /// false — курсор не в маркированном списке.</summary>
     bool SetListMarkerToken(string? token) => false;
 
+    /// <summary>Вид нумерации нумерованного списка, в котором стоит курсор: класс number-… на ol; null — снять,
+    /// вернётся обычная нумерация. false — курсор не в нумерованном списке.</summary>
+    bool SetListNumberingToken(string? token) => false;
+
     /// <summary>
     /// Маркированный список у курсора: внутри пункта списка — вложенный (подпункт этого пункта), иначе обычный список после
     /// текущего блока. false — вставить нельзя.

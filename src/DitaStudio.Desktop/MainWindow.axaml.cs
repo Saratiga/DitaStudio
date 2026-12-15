@@ -100,6 +100,7 @@ public partial class MainWindow : Window
         BuildEquationMenu();
         BuildNumberedParagraphMenu();
         BuildListMarkerMenu();
+        BuildNumberedListMenu();
         BuildSymbolPanel();
     }
 
@@ -393,6 +394,33 @@ public partial class MainWindow : Window
         {
             row.Value = selected;
             row.ApplyCommand.Execute(null);
+        }
+    }
+
+    /// <summary>Список продуктов в панели «Атрибуты» растягивается до нижнего края окна — все продукты видны разом,
+    /// прокрутка остаётся только если до низа не влезает.</summary>
+    private void OnProductPopupOpened(object? sender, EventArgs e)
+    {
+        if (sender is not Popup popup || popup.Child is not Control child)
+        {
+            return;
+        }
+
+        var available = Bounds.Height - 120;
+        if (popup.PlacementTarget is Control anchor && anchor.TranslatePoint(new Point(0, anchor.Bounds.Height), this) is { } bottom)
+        {
+            available = Bounds.Height - bottom.Y - 12;
+        }
+
+        available = Math.Max(120, available);
+        if (child.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is { } scroll)
+        {
+            scroll.MaxHeight = available;
+        }
+
+        if (child is Border border)
+        {
+            border.MaxHeight = available + 16;
         }
     }
 

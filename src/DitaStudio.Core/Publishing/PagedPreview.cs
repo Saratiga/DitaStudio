@@ -25,6 +25,48 @@ public sealed record PageGeometry(double WidthMm, double HeightMm, double TopMm,
     public double ContentHeightMm => Math.Max(20, HeightMm - TopMm - BottomMm);
 }
 
+/// <summary>Колонтитул листа «Страниц (живой)»: текст и картинка со своими выравниваниями; поля {page}, {pages}, {title},
+/// {date} подставляет скрипт раскладки.</summary>
+public sealed record PagedHeaderFooter(string Text = "", DocxHeaderAlignment Alignment = DocxHeaderAlignment.Center,
+    string? ImageUri = null, DocxHeaderAlignment ImageAlignment = DocxHeaderAlignment.Left, double ImageHeightMm = 10);
+
+/// <summary>
+/// Оформление «Страниц (живой)» из настроек «Оформление DOCX»: колонтитулы (выравнивание, картинки, своя первая страница и
+/// чётные страницы), зеркальные поля и переплёт, язык документа и автоматические переносы.
+/// </summary>
+public sealed class PagedPreviewOptions
+{
+    public PagedHeaderFooter Header { get; init; } = new();
+
+    public PagedHeaderFooter Footer { get; init; } = new();
+
+    /// <summary>На первой странице не показывать обычные колонтитулы — у неё свои тексты (<see cref="FirstPageHeaderText"/>).</summary>
+    public bool NoHeaderOnFirstPage { get; init; }
+
+    public string FirstPageHeaderText { get; init; } = string.Empty;
+
+    public string FirstPageFooterText { get; init; } = string.Empty;
+
+    /// <summary>Разные колонтитулы чётных и нечётных страниц: чётные — <see cref="EvenHeaderText"/> с зеркальным выравниванием.</summary>
+    public bool DifferentOddEven { get; init; }
+
+    public string EvenHeaderText { get; init; } = string.Empty;
+
+    public string EvenFooterText { get; init; } = string.Empty;
+
+    /// <summary>Зеркальные поля для двусторонней печати: чётные листы меняют левое и правое поля местами.</summary>
+    public bool MirrorMargins { get; init; }
+
+    /// <summary>Поле переплёта, мм — добавляется к внутреннему полю.</summary>
+    public double GutterMm { get; init; }
+
+    /// <summary>Автоматические переносы слов (CSS hyphens).</summary>
+    public bool AutoHyphenation { get; init; }
+
+    /// <summary>Язык текста листов, например ru-RU.</summary>
+    public string Language { get; init; } = "ru-RU";
+}
+
 /// <summary>
 /// «Живой» постраничный предпросмотр: страница с листами заданного размера (бумага, ориентация, поля из «Параметров страницы»),
 /// на которые текст раскладывается в самом браузере скриптом — без печати в PDF, поэтому пересчёт занимает доли секунды и
@@ -40,11 +82,27 @@ public static class PagedPreview
 {
     private static string Mm(double value) => value.ToString("0.###", CultureInfo.InvariantCulture) + "mm";
 
-    /// <summary>Страница предпросмотра: стили публикации, листы и скрипт раскладки; <paramref name="initialBodyHtml"/> — первый текст.</summary>
-    public static string Build(PageGeometry page, string css, string title, string headerText, string footerText, string initialBodyHtml)
+    /// <summary>Страница предпросмотра: стили публикации, листы и скрипт раскладки; <paramref name="initialBodyHtml"/> — первый текст.
+    /// <paramref name="options"/> — колонтитулы, поля и прочее из «Оформление DOCX»; без него — простые текстовые колонтитулы
+    /// из <paramref name="headerText"/>/<paramref name="footerText"/>.</summary>
+    public static string Build(PageGeometry page, string css, string title, string headerText, string footerText, string initialBodyHtml,
+        PagedPreviewOptions? options = null)
     {
+        options ??= new PagedPreviewOptions
+        {
+            Header = new PagedHeaderFooter(headerText ?? string.Empty, DocxHeaderAlignment.Left),
+            Footer = new PagedHeaderFooter(footerText ?? string.Empty, DocxHeaderAlignment.Center)
+        };
+        var gutter = Math.Max(0, options.GutterMm);
+        var oddLeft = page.LeftMm + gutter;
+        var oddRight = page.RightMm;
+        var evenLeft = options.MirrorMargins ? page.RightMm + gutter : oddLeft;
+        var evenRight = options.MirrorMargins ? page.LeftMm : oddRight;
+        var contentWidth = Math.Max(20, page.WidthMm - oddLeft - oddRight);
+        var language = string.IsNullOrWhiteSpace(options.Language) ? "ru-RU" : options.Language.Trim();
+
         var sb = new StringBuilder();
-        sb.Append("<!DOCTYPE html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\" />\n<title>")
+        sb.Append("<!DOCTYPE html>\n<html lang=\"").Append(System.Net.WebUtility.HtmlEncode(language)).Append("\">\n<head>\n<meta charset=\"utf-8\" />\n<title>")
           .Append(System.Net.WebUtility.HtmlEncode(title)).Append("</title>\n");
         sb.Append("<style>\n").Append(css).Append("\n</style>\n");
         // Вид страницы Word: шрифт, интервалы и заголовки документа Word поверх стилей публикации.
@@ -57,9 +115,15 @@ public static class PagedPreview
           .Append("#pages{display:flex;flex-direction:column;align-items:center;gap:18px;padding:18px 0 40px;}\n")
           .Append(".sheet{position:relative;background:#fff;color:#1b1f23;box-sizing:border-box;flex:none;overflow:hidden;")
           .Append("width:").Append(Mm(page.WidthMm)).Append(";height:").Append(Mm(page.HeightMm)).Append(";box-shadow:0 2px 10px rgba(0,0,0,.45);}\n")
-          .Append(".sheet .content{position:absolute;overflow:hidden;display:flex;flex-direction:column;left:").Append(Mm(page.LeftMm)).Append(";top:").Append(Mm(page.TopMm))
-          .Append(";width:").Append(Mm(page.ContentWidthMm)).Append(";height:").Append(Mm(page.ContentHeightMm)).Append(";}\n")
-          .Append(".sheet .content>main{display:block;flex:none;max-width:none;margin:0;padding:0;}\n")
+          .Append(".sheet .content{position:absolute;overflow:hidden;display:flex;flex-direction:column;left:").Append(Mm(oddLeft)).Append(";top:").Append(Mm(page.TopMm))
+          .Append(";width:").Append(Mm(contentWidth)).Append(";height:").Append(Mm(page.ContentHeightMm)).Append(";}\n")
+          .Append(".sheet.even .content{left:").Append(Mm(evenLeft)).Append(";}\n");
+        if (options.AutoHyphenation)
+        {
+            sb.Append(".sheet main{hyphens: auto; -webkit-hyphens: auto;}\n");
+        }
+
+        sb.Append(".sheet .content>main{display:block;flex:none;max-width:none;margin:0;padding:0;}\n")
           // Сноски листа — внизу области текста, как в Word: черта в треть ширины, мелкий шрифт, номер надстрочным знаком.
           .Append(".sheet .fnarea{margin-top:auto;flex:none;padding-top:6pt;font:9pt/1.2 Calibri,'Segoe UI',Arial,sans-serif;color:#000;}\n")
           .Append(".sheet .fnarea hr{width:33%;margin:0 0 3pt 0;border:0;border-top:.75pt solid #000;}\n")
@@ -69,22 +133,48 @@ public static class PagedPreview
           .Append(".sheet .cont{margin-top:0 !important;text-indent:0;}\n.sheet li.cont{list-style:none;}\n")
           .Append(".sheet a.fn-ref{vertical-align:super;font-size:.7em;line-height:0;color:inherit;text-decoration:none;}\n")
           .Append(".sheet .content>main>:first-child,.sheet .content>main>:first-child>:first-child{margin-top:0;}\n")
-          .Append(".sheet .head,.sheet .foot{position:absolute;left:").Append(Mm(page.LeftMm)).Append(";right:").Append(Mm(page.RightMm))
-          .Append(";font:9px 'Segoe UI',Arial,sans-serif;color:#666;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}\n")
+          // Колонтитул: три места — слева, по центру, справа; текст и картинка — каждый на своём месте (как в Word).
+          .Append(".sheet .head,.sheet .foot{position:absolute;left:").Append(Mm(oddLeft)).Append(";right:").Append(Mm(oddRight))
+          .Append(";font:9px 'Segoe UI',Arial,sans-serif;color:#666;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;column-gap:4px;}\n")
+          .Append(".sheet.even .head,.sheet.even .foot{left:").Append(Mm(evenLeft)).Append(";right:").Append(Mm(evenRight)).Append(";}\n")
+          .Append(".sheet .head .slot,.sheet .foot .slot{display:flex;align-items:center;gap:2px;white-space:nowrap;overflow:hidden;}\n")
+          .Append(".sheet .slot.left{grid-column:1;justify-self:start;}\n.sheet .slot.center{grid-column:2;justify-self:center;}\n.sheet .slot.right{grid-column:3;justify-self:end;}\n")
+          .Append(".sheet .head img,.sheet .foot img{width:auto;max-width:100%;}\n")
           .Append(".sheet .head{top:").Append(Mm(Math.Max(3, page.TopMm / 3))).Append(";}\n")
-          .Append(".sheet .foot{bottom:").Append(Mm(Math.Max(3, page.BottomMm / 3))).Append(";text-align:center;}\n")
-          .Append("#src{position:absolute;left:-100000px;top:0;visibility:hidden;width:").Append(Mm(page.ContentWidthMm)).Append(";}\n")
+          .Append(".sheet .foot{bottom:").Append(Mm(Math.Max(3, page.BottomMm / 3))).Append(";}\n")
+          .Append("#src{position:absolute;left:-100000px;top:0;visibility:hidden;width:").Append(Mm(contentWidth)).Append(";}\n")
           .Append("#src>main,.sheet main{max-width:none;}\n")
           .Append("</style>\n</head>\n<body>\n");
         sb.Append("<div id=\"src\"><main></main></div>\n<div id=\"pages\"></div>\n");
-        sb.Append("<script>\nvar CONFIG = ").Append(Config(title, headerText, footerText)).Append(";\nvar INITIAL = ")
+        sb.Append("<script>\nvar CONFIG = ").Append(Config(title, options)).Append(";\nvar INITIAL = ")
           .Append(JsString(initialBodyHtml)).Append(";\n").Append(Script).Append("\n</script>\n</body>\n</html>\n");
         return sb.ToString();
     }
 
-    private static string Config(string title, string header, string footer) =>
-        "{title:" + JsString(title) + ",header:" + JsString(header) + ",footer:" + JsString(footer) +
-        ",date:" + JsString(DateTime.Now.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)) + "}";
+    private static string Align(DocxHeaderAlignment alignment) => alignment switch
+    {
+        DocxHeaderAlignment.Left => "left",
+        DocxHeaderAlignment.Right => "right",
+        _ => "center"
+    };
+
+    private static string Config(string title, PagedPreviewOptions options)
+    {
+        string Bar(PagedHeaderFooter bar) =>
+            "{\"text\":" + JsString(bar.Text) + ",\"align\":" + JsString(Align(bar.Alignment)) +
+            ",\"image\":" + (bar.ImageUri is null ? "null" : JsString(bar.ImageUri)) +
+            ",\"imageAlign\":" + JsString(Align(bar.ImageAlignment)) +
+            ",\"imageHeight\":" + bar.ImageHeightMm.ToString("0.###", CultureInfo.InvariantCulture) + "}";
+
+        return "{\"title\":" + JsString(title) + ",\"header\":" + Bar(options.Header) + ",\"footer\":" + Bar(options.Footer) +
+               ",\"firstNo\":" + (options.NoHeaderOnFirstPage ? "true" : "false") +
+               ",\"firstHeader\":" + JsString(options.FirstPageHeaderText) +
+               ",\"firstFooter\":" + JsString(options.FirstPageFooterText) +
+               ",\"oddEven\":" + (options.DifferentOddEven ? "true" : "false") +
+               ",\"evenHeader\":" + JsString(options.EvenHeaderText) +
+               ",\"evenFooter\":" + JsString(options.EvenFooterText) +
+               ",\"date\":" + JsString(DateTime.Now.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)) + "}";
+    }
 
     /// <summary>Строка как литерал JavaScript (для вставки в скрипт или в вызов <c>ditaSetContent</c>).</summary>
     public static string JsString(string? value)
@@ -120,7 +210,7 @@ public static class PagedPreview
           var srcMain = document.querySelector('#src > main');
           var CONTAINERS = /^(DIV|SECTION|ARTICLE|ASIDE|NAV|UL|OL|DL|BLOCKQUOTE|FIGURE|TABLE|THEAD|TBODY|TFOOT)$/;
           var HEADINGS = /^H[1-6]$/;
-          var sheet, content, main, stack, placed, sheets, footnotes;
+          var sheet, content, main, stack, placed, sheets, footnotes, anchorPages = {};
 
           // Сноски публикации (список в конце топика) уходят из текста: каждая встаёт внизу листа со ссылкой на неё.
           function extractFootnotes() {
@@ -195,7 +285,21 @@ public static class PagedPreview
             s.innerHTML = '<div class="head"></div><div class="content"><main></main></div><div class="foot"></div>';
             pagesEl.appendChild(s);
             sheets.push(s);
+            if (sheets.length % 2 === 0) { s.classList.add('even'); }
             return s;
+          }
+
+          // Номера страниц для оглавления: запоминаем, на каком листе впервые появился элемент с данным id
+          // (обёртки-топики, заголовки разделов) — по ним после раскладки проставляется номер страницы строки оглавления.
+          function noteOwnId(el, page) {
+            if (el && el.nodeType === 1 && el.id && !(el.id in anchorPages)) { anchorPages[el.id] = page; }
+          }
+
+          function noteIds(el, page) {
+            if (!el || el.nodeType !== 1) { return; }
+            noteOwnId(el, page);
+            var all = el.querySelectorAll('[id]');
+            for (var i = 0; i < all.length; i++) { noteOwnId(all[i], page); }
           }
 
           function shallow(el, entry) {
@@ -300,6 +404,7 @@ public static class PagedPreview
             parent.appendChild(headPart);
             addFootnotes(headPart);
             placed++;
+            noteIds(headPart, sheets.length);
             return cutClone(el, best, false);
           }
 
@@ -308,6 +413,7 @@ public static class PagedPreview
             host().appendChild(single);
             addFootnotes(single);
             placed++;
+            noteIds(single, sheets.length);
           }
 
           function place(node) {
@@ -322,7 +428,7 @@ public static class PagedPreview
             var parent = host();
             parent.appendChild(clone);
             var notes = addFootnotes(clone);
-            if (fits()) { placed++; return; }
+            if (fits()) { placed++; noteIds(clone, sheets.length); return; }
             removeFootnotes(notes);
             parent.removeChild(clone);
 
@@ -332,6 +438,7 @@ public static class PagedPreview
               parent.appendChild(w);
               entry.el = w;
               stack.push(entry);
+              noteOwnId(node, sheets.length); // обёртка без id — но цель ссылки/оглавления начинается здесь
               placeKids(node, entry);
               stack.pop();
               return;
@@ -346,7 +453,7 @@ public static class PagedPreview
                 var whole = rest.cloneNode(true);
                 host().appendChild(whole);
                 var wholeNotes = addFootnotes(whole);
-                if (fits()) { placed++; break; }
+                if (fits()) { placed++; noteIds(whole, sheets.length); break; }
                 removeFootnotes(wholeNotes);
                 host().removeChild(whole);
                 var more = placeHead(rest);
@@ -386,15 +493,79 @@ public static class PagedPreview
 
           function placeWithHeadings(container) { placeKids(container, null); }
 
+          // Подстановка полей колонтитула: {page}, {pages}, {title}, {date}.
+          function substitute(text, page, total) {
+            return (text || '').replace(/\{page\}/g, page).replace(/\{pages\}/g, total)
+              .replace(/\{title\}/g, CONFIG.title).replace(/\{date\}/g, CONFIG.date);
+          }
+
+          function mirror(align) { return align === 'left' ? 'right' : align === 'right' ? 'left' : align; }
+
+          // Колонтитул листа: текст и картинка — каждый в своём месте (слева, по центру, справа), как в Word.
+          // Первая страница при «не показывать колонтитулы на первой» получает свои тексты без картинок;
+          // у разных чётных и нечётных страниц чётные — свои тексты и зеркальное выравнивание.
+          function renderBar(bar, kind, page, total) {
+            var cfg = CONFIG[kind];
+            var text, image, align, imageAlign;
+            if (CONFIG.firstNo && page === 1) {
+              text = kind === 'header' ? CONFIG.firstHeader : CONFIG.firstFooter;
+              image = null;
+              align = cfg.align;
+              imageAlign = cfg.imageAlign;
+            } else if (CONFIG.oddEven && page % 2 === 0) {
+              text = kind === 'header' ? CONFIG.evenHeader : CONFIG.evenFooter;
+              image = cfg.image;
+              align = mirror(cfg.align);
+              imageAlign = mirror(cfg.imageAlign);
+            } else {
+              text = cfg.text;
+              image = cfg.image;
+              align = cfg.align;
+              imageAlign = cfg.imageAlign;
+            }
+
+            bar.innerHTML = '';
+            text = substitute(text, page, total);
+            if (!text && !image) { return; }
+            var made = {};
+            var names = ['left', 'center', 'right'];
+            for (var i = 0; i < names.length; i++) {
+              var slot = document.createElement('span');
+              slot.className = 'slot ' + names[i];
+              made[names[i]] = slot;
+              bar.appendChild(slot);
+            }
+
+            if (image) {
+              var img = document.createElement('img');
+              img.src = image;
+              img.style.height = (cfg.imageHeight || 10) + 'mm';
+              made[imageAlign].appendChild(img);
+            }
+
+            if (text) {
+              made[align].appendChild(document.createTextNode(text));
+            }
+          }
+
+          // Номера страниц в оглавлении: слева название, справа номер листа, где начинается глава (как поле TOC в Word).
+          function fillTocPages() {
+            var entries = pagesEl.querySelectorAll('.toc li');
+            for (var i = 0; i < entries.length; i++) {
+              var a = entries[i].querySelector('a.text');
+              var pageEl = entries[i].querySelector('.page');
+              if (!a || !pageEl) { continue; }
+              var href = a.getAttribute('href') || '';
+              var id = href.charAt(0) === '#' ? href.slice(1) : '';
+              pageEl.textContent = id && (id in anchorPages) ? String(anchorPages[id]) : '';
+            }
+          }
+
           function fill() {
             var total = sheets.length;
             for (var i = 0; i < sheets.length; i++) {
-              var sub = function (t) {
-                return (t || '').replace(/\{page\}/g, i + 1).replace(/\{pages\}/g, total)
-                  .replace(/\{title\}/g, CONFIG.title).replace(/\{date\}/g, CONFIG.date);
-              };
-              sheets[i].querySelector('.head').textContent = sub(CONFIG.header);
-              sheets[i].querySelector('.foot').textContent = sub(CONFIG.footer || '{page}');
+              renderBar(sheets[i].querySelector('.head'), 'header', i + 1, total);
+              renderBar(sheets[i].querySelector('.foot'), 'footer', i + 1, total);
             }
             document.documentElement.setAttribute('data-pages', String(total));
           }
@@ -412,10 +583,12 @@ public static class PagedPreview
             pagesEl.style.zoom = 1; // измерения — в натуральную величину
             pagesEl.innerHTML = '';
             sheets = []; stack = [];
+            anchorPages = {};
             extractFootnotes();
             startSheet();
             placeWithHeadings(srcMain);
             fill();
+            fillTocPages();
             fit();
             window.scrollTo(0, y);
           }

@@ -710,6 +710,51 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    /// <summary>Библиотека нумерации нумерованного списка: стрелка у кнопки «Нумерованный список» — 8 видов как в Word
+    /// и «Обычная нумерация»; выбранный вид ставит класс number-… на ol и виден в «Авторе».</summary>
+    [AvaloniaFact]
+    public async Task Toolbar_NumberedListMenu_SetsNumberingStyle()
+    {
+        File.WriteAllText(Path.Combine(_project, "lists.dita"),
+            "<concept id=\"lists\"><title>Списки</title><conbody>" +
+            "<ol><li><p>Первый</p></li><li><p>Второй</p></li><li><p>Третий</p></li></ol></conbody></concept>");
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "lists.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var list = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "ol");
+        var item = list.ElementChildren().First();
+        pane.AuthorEditor.EditorFor(item.FirstElement("p") ?? item)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+
+        var button = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "NumberedListMenuButton");
+        var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
+        var items = flyout.ItemsSource!.OfType<MenuItem>().ToList();
+        Assert.Equal(9, items.Count); // 8 видов и «Обычная нумерация»
+        Assert.Equal(new[] { "нет", "1., 2., 3.", "1), 2), 3)", "I., II., III.", "A., B., C.", "a), b), c)", "a., b., c.", "i., ii., iii." },
+            items.Take(8).Select(i => (string)i.Header!));
+
+        void Choose(string header)
+        {
+            var chosen = items.First(i => Equals(i.Header, header));
+            chosen.Command!.Execute(chosen.CommandParameter);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Choose("I., II., III.");
+        Assert.Equal("number-upper-roman", list.GetAttribute("outputclass"));
+        var markers = pane.AuthorEditor.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+        Assert.Contains("I.", markers);
+        Assert.Contains("III.", markers);
+
+        Choose("Обычная нумерация");
+        Assert.Null(list.GetAttribute("outputclass"));
+        Assert.Contains("2.", pane.AuthorEditor.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+
+        Choose("нет");
+        Assert.Equal("number-none", list.GetAttribute("outputclass"));
+        window.Close();
+    }
+
     /// <summary>Вертикальное выравнивание ячейки — кнопками панели инструментов (верх / середина / низ), как в Word:
     /// работают для ячейки под курсором, повторная «верх» снимает атрибут (верх — значение по умолчанию).</summary>
     [AvaloniaFact]
@@ -1755,6 +1800,34 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    /// <summary>«Страницы (живой)» у карты — всё издание на листах: страница раскладки, геометрия листа и текст всех топиков.</summary>
+    [AvaloniaFact]
+    public async Task MapPagesPreview_ShowsWholePublicationOnSheets()
+    {
+        File.WriteAllText(Path.Combine(_project, "outline.ditamap"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<map><title>Издание</title>" +
+            "<topicref href=\"concepts/about.dita\"/>" +
+            "<topichead navtitle=\"Раздел\"><topicref href=\"reference/settings.dita\"/></topichead></map>");
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "outline.ditamap"))!;
+        Dispatcher.UIThread.RunJobs();
+
+        pane.Preview.Format = Desktop.Preview.PreviewFormat.Pages;
+        var file = await pane.Preview.RefreshAsync();
+        Assert.NotNull(file);
+        Assert.EndsWith("-pages.html", file);
+        var html = File.ReadAllText(file!);
+        Assert.Contains("ditaSetContent", html);
+        Assert.Contains("ditaPaginate", html);
+        Assert.Contains("width:210mm", html);
+        Assert.Contains("Издание", html);
+        Assert.Contains("Раздел", html);
+        Assert.Contains("О продукте", html);
+        Assert.Contains("Синтаксис", html);
+        Assert.DoesNotContain("<ul class=\"map-list\"", html);
+        window.Close();
+    }
+
     /// <summary>Г6: «Страницы (живой)» — лист размера из параметров страницы; «Предпросмотр рядом с текстом» открывается справа,
     /// закрывается, у карты не включается; правка в «Авторе» не съедает вопрос о смене имени файла.</summary>
     [AvaloniaFact]
@@ -1871,7 +1944,8 @@ public sealed class MainWindowTests : IDisposable
         dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Добавить")
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         var list = dialog.GetLogicalDescendants().OfType<ListBox>().First();
-        Assert.Contains("Дельта_плюс", list.ItemsSource!.Cast<string>());
+        Assert.Contains(list.ItemsSource!.Cast<Control>().SelectMany(c => c.GetLogicalDescendants().OfType<TextBlock>()),
+            t => t.Text == "Дельта_плюс");
         list.SelectedIndex = 0;
         dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Удалить выбранный")
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -1879,8 +1953,8 @@ public sealed class MainWindowTests : IDisposable
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
         var edited = await editing;
-        Assert.Equal(new[] { "Бета", "Гамма", "Дельта_плюс" }, edited!.Select(x => x.Name));
-        vm.Project.SetProducts(edited);
+        Assert.Equal(new[] { "Бета", "Гамма", "Дельта_плюс" }, edited!.Products.Select(x => x.Name));
+        vm.Project.SetProducts(edited.Products);
 
         // «Условия сборки»: продукты отмечены (входят); снимаем «Гамма» — она исключается.
         var asking = vm.Dialogs.PublishConditionsAsync(vm.Project, null);
@@ -1895,6 +1969,80 @@ public sealed class MainWindowTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         var result = await asking;
         Assert.Equal(new[] { "Гамма" }, result!.Exclude["product"]);
+        window.Close();
+    }
+
+    /// <summary>Редактирование продукта: описание серым под названием в списке, «Редактировать» — кнопкой и по ПКМ;
+    /// переименование меняет product в документе проекта, а не заводит новый продукт.</summary>
+    [AvaloniaFact]
+    public async Task EditProduct_DescriptionIsGray_RenameUpdatesUsages()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        vm.Project!.SetProducts(new[] { new Core.Project.ProductInfo("Альфа", "основной продукт"), new Core.Project.ProductInfo("Бета") });
+        var paragraph = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p" && n.InnerText.Length > 10);
+        paragraph.SetAttribute("product", "Альфа");
+
+        var editing = vm.Publish.EditProductsCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var list = dialog.GetLogicalDescendants().OfType<ListBox>().First();
+        var rows = list.ItemsSource!.Cast<Control>().ToList();
+        Assert.Equal(2, rows.Count);
+        var firstRow = rows[0].GetLogicalDescendants().OfType<TextBlock>().ToList();
+        Assert.Equal("Альфа", firstRow[0].Text);
+        Assert.Equal("основной продукт", firstRow[1].Text);
+        Assert.True(firstRow[1].FontSize < firstRow[0].FontSize, "описание — мелким шрифтом под названием");
+        Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(firstRow[1].Foreground);
+        Assert.Contains(rows[0].ContextMenu!.Items.OfType<MenuItem>(), i => (string?)i.Header == "Редактировать");
+
+        list.SelectedIndex = 0;
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Редактировать")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        var editDialog = window.OwnedWindows.Single(w => w.Title == "Редактировать продукт");
+        var fields = editDialog.GetLogicalDescendants().OfType<TextBox>().ToList();
+        fields.First(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Имя нового продукта").Text = "Гамма";
+        fields.First(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Описание нового продукта").Text = "новое описание";
+        editDialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains(list.ItemsSource!.Cast<Control>().SelectMany(c => c.GetLogicalDescendants().OfType<TextBlock>()), t => t.Text == "Гамма");
+
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await editing;
+
+        Assert.Equal(new[] { "Гамма", "Бета" }, vm.Project.Products.Select(p => p.Name));
+        Assert.Equal("новое описание", vm.Project.Products[0].Description);
+        Assert.Equal("Гамма", paragraph.GetAttribute("product"));
+        window.Close();
+    }
+
+    /// <summary>Список продуктов в панели «Атрибуты» растягивается до нижнего края окна — все продукты видны без потолка 280 px.</summary>
+    [AvaloniaFact]
+    public async Task ProductPickerPopup_StretchesToWindowBottom()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(Enumerable.Range(1, 30).Select(i => new Core.Project.ProductInfo("Продукт" + i)).ToArray());
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p" && n.InnerText.Length > 10);
+        p.SetAttribute("product", string.Empty);
+        pane.AuthorEditor.EditorFor(p)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        vm.SidePanels.Refresh();
+        var row = vm.SidePanels.Attributes.Single(a => a.Name == "product");
+        row.IsProductDropDownOpen = true;
+        Dispatcher.UIThread.RunJobs();
+
+        var popup = window.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+            .FirstOrDefault(p => p.IsOpen && p.Child?.GetLogicalDescendants().OfType<ScrollViewer>().Any() == true);
+        Assert.NotNull(popup);
+        var scroll = popup!.Child!.GetLogicalDescendants().OfType<ScrollViewer>().First();
+        Assert.True(scroll.MaxHeight > 280, "высота списка продуктов до низа окна: " + scroll.MaxHeight);
         window.Close();
     }
 

@@ -267,33 +267,95 @@ public sealed class HtmlPublisher
         Labels labels,
         string? customCss)
     {
+        var body = BuildSingleFileBody(tree, renderOptions, labels);
+        var html = Page(tree.Root.Title, null, body, labels, customCss);
+        var outPath = Path.Combine(options.OutputDirectory, SafeFileName(tree.Root.Title) + ".html");
+        File.WriteAllText(outPath, html, new UTF8Encoding(false));
+        return outPath;
+    }
+
+    /// <summary>
+    /// Тело «единого HTML» издания без оболочки страницы: титульная картинка, заголовок карты, оглавление, все топики
+    /// в порядке <see cref="MapTree.PublicationOrderWithHeadings"/> (вместе с разделами-заголовками), предметный указатель
+    /// и подставленные перекрёстные ссылки. Его используют и публикация в один файл, и «Страницы (живой)» карты.
+    /// </summary>
+    private string BuildSingleFileBody(MapTree tree, RenderOptions renderOptions, Labels labels, bool withTocPageNumbers = false)
+    {
+        var layout = _project.DocxLayout;
         var renderer = new HtmlRenderer(_project, renderOptions);
         var body = new StringBuilder();
+        var frontMatter = false;
 
-        if (_project.DocxLayout.TitlePage && _project.DocxLayout.TitleImage.Length > 0 &&
-            DocxLayout.ResolveImage(_project.RootPath, _project.DocxLayout.TitleImage) is { } titleImage)
+        if (layout.TitlePage)
         {
-            var align = _project.DocxLayout.TitleImageAlignment switch
+            var titlePage = new StringBuilder();
+            if (layout.TitleImage.Length > 0 && DocxLayout.ResolveImage(_project.RootPath, layout.TitleImage) is { } titleImage)
             {
-                DocxHeaderAlignment.Left => "left",
-                DocxHeaderAlignment.Right => "right",
-                _ => "center"
-            };
-            body.Append("<div class=\"title-image\" style=\"text-align:").Append(align).Append("\"><img src=\"")
-                .Append(HtmlRenderer.Escape(renderOptions.ImageSource?.Invoke(titleImage) ?? titleImage)).Append("\" style=\"height:")
-                .Append(_project.DocxLayout.TitleImageHeightMm.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))
-                .Append("mm;max-width:100%\" alt=\"\"></div>\n");
-        }
+                var align = layout.TitleImageAlignment switch
+                {
+                    DocxHeaderAlignment.Left => "left",
+                    DocxHeaderAlignment.Right => "right",
+                    _ => "center"
+                };
+                titlePage.Append("<div class=\"title-image\" style=\"text-align:").Append(align).Append("\"><img src=\"")
+                    .Append(HtmlRenderer.Escape(renderOptions.ImageSource?.Invoke(titleImage) ?? titleImage)).Append("\" style=\"height:")
+                    .Append(layout.TitleImageHeightMm.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append("mm;max-width:100%\" alt=\"\"></div>\n");
+            }
 
-        if (!_project.DocxLayout.TitlePage || _project.DocxLayout.TitlePageMapTitle)
+            if (layout.TitlePageMapTitle)
+            {
+                titlePage.Append("<h1 class=\"book-title\">").Append(HtmlRenderer.Escape(tree.Root.Title)).Append("</h1>\n");
+            }
+
+            if (layout.Subtitle.Length > 0)
+            {
+                titlePage.Append("<p class=\"book-subtitle\">").Append(HtmlRenderer.Escape(layout.Subtitle)).Append("</p>\n");
+            }
+
+            if (layout.Author.Length > 0)
+            {
+                titlePage.Append("<p class=\"title-author\">").Append(HtmlRenderer.Escape(layout.Author)).Append("</p>\n");
+            }
+
+            if (layout.TitlePageDate)
+            {
+                titlePage.Append("<p class=\"title-author\">")
+                    .Append(HtmlRenderer.Escape(DateTime.Now.ToString("d MMMM yyyy", CultureFor(layout.Language))))
+                    .Append("</p>\n");
+            }
+
+            if (titlePage.Length > 0)
+            {
+                body.Append("<div class=\"title-page\">\n").Append(titlePage).Append("</div>\n");
+                frontMatter = true;
+                if (layout.TableOfContents)
+                {
+                    // Титул и оглавление — на разных листах, как в DOCX.
+                    body.Append("<div class=\"page-break-before\"></div>\n");
+                }
+            }
+        }
+        else
         {
+            // Титульной страницы нет: название карты — обычным заголовком издания.
             body.Append("<h1 class=\"book-title\">").Append(HtmlRenderer.Escape(tree.Root.Title)).Append("</h1>\n");
         }
-        var tocTitle = _project.DocxLayout.TocTitle.Length > 0 ? _project.DocxLayout.TocTitle : labels.Contents;
+
+        var tocTitle = layout.TocTitle.Length > 0 ? layout.TocTitle : labels.Contents;
         var tocSlot = body.Length; // оглавление вставляется после обхода топиков: номера разделов известны только после их отрисовки
         var topicNumbers = new Dictionary<MapItem, string>(ReferenceEqualityComparer.Instance);
         var headAnchors = new Dictionary<MapItem, string>(ReferenceEqualityComparer.Instance);
         var sections = tree.PublicationOrderWithHeadings.ToList();
+
+        // Классы разрыва страницы перед топиком: выбор строки карты (page-break-before / page-break-none) главнее
+        // настройки «каждый топик верхнего уровня — с новой страницы»; без выбора — по настройке.
+        string BreakClass(MapItem entry)
+        {
+            var choice = TopicPageBreak.Of(entry.Node);
+            var newPage = choice == true || (choice is null && layout.PageBreakBeforeTopLevel && entry.Level == 1);
+            return newPage ? " " + TopicPageBreak.Before : choice == false ? " " + TopicPageBreak.None : string.Empty;
+        }
 
         foreach (var item in sections)
         {
@@ -303,7 +365,7 @@ public sealed class HtmlPublisher
                 var headAnchor = "head-" + (headAnchors.Count + 1);
                 headAnchors[item] = headAnchor;
                 body.Append("<div class=\"topic-chunk").Append(item.Level == 1 ? " chapter-heading" : string.Empty)
-                    .Append(TopicPageBreak.Of(item.Node) switch { true => " " + TopicPageBreak.Before, false => " " + TopicPageBreak.None, _ => string.Empty })
+                    .Append(BreakClass(item))
                     .Append("\" id=\"").Append(headAnchor).Append("\">\n");
                 renderOptions.TopicLevel = Math.Clamp(item.Level, 1, 9);
                 renderOptions.TopicUnnumbered = TocRules.IsHiddenInMap(item.Node);
@@ -331,7 +393,7 @@ public sealed class HtmlPublisher
             var anchor = AnchorFor(Path.GetFullPath(item.TargetPath!), item.TargetTopicId ?? doc.Root.GetAttribute("id"));
             var level = Math.Clamp(item.Level, 1, 5);
             body.Append("<div class=\"topic-chunk").Append(level == 1 ? " chapter-heading" : string.Empty)
-                .Append(TopicPageBreak.Of(item.Node) switch { true => " " + TopicPageBreak.Before, false => " " + TopicPageBreak.None, _ => string.Empty })
+                .Append(BreakClass(item))
                 .Append("\" id=\"").Append(anchor).Append("\">\n");
             renderOptions.CurrentKeyScope = item.KeyScopeChain;
             renderOptions.TopicLevel = Math.Clamp(item.Level, 1, 9);
@@ -347,34 +409,65 @@ public sealed class HtmlPublisher
             }
         }
 
-        var toc = new StringBuilder("<nav class=\"toc toc-inline\">\n<h2 class=\"toc-title\">").Append(HtmlRenderer.Escape(tocTitle)).Append("</h2>\n<ul>\n");
-        foreach (var item in sections.Where(i => TocRules.Includes(_project, i)))
+        var front = new StringBuilder();
+        if (layout.TableOfContents)
         {
-            var anchor = headAnchors.TryGetValue(item, out var headAnchor)
-                ? headAnchor
-                : AnchorFor(Path.GetFullPath(item.TargetPath!), item.TargetTopicId ?? RootIdOf(Path.GetFullPath(item.TargetPath!)));
-            var depth = Math.Clamp(item.Level, 1, 6);
-            var hasNumber = topicNumbers.TryGetValue(item, out var number);
-            toc.Append("<li class=\"lvl").Append(depth).Append(hasNumber ? " has-num" : string.Empty).Append("\" style=\"margin-left:")
-               .Append(Math.Max(0, item.Level - 1) * 16).Append("px\">");
-            if (hasNumber)
+            var depthLimit = Math.Clamp(layout.TocDepth, 1, 6);
+            var toc = new StringBuilder("<nav class=\"toc toc-inline\">\n<h2 class=\"toc-title\">").Append(HtmlRenderer.Escape(tocTitle)).Append("</h2>\n<ul>\n");
+            foreach (var item in sections.Where(i => TocRules.Includes(_project, i) && Math.Clamp(i.Level, 1, 6) <= depthLimit))
             {
-                toc.Append("<span class=\"num\">").Append(HtmlRenderer.Escape(number!)).Append("</span> ");
+                var anchor = headAnchors.TryGetValue(item, out var headAnchor)
+                    ? headAnchor
+                    : AnchorFor(Path.GetFullPath(item.TargetPath!), item.TargetTopicId ?? RootIdOf(Path.GetFullPath(item.TargetPath!)));
+                var depth = Math.Clamp(item.Level, 1, 6);
+                var hasNumber = topicNumbers.TryGetValue(item, out var number);
+                toc.Append("<li class=\"lvl").Append(depth).Append(hasNumber ? " has-num" : string.Empty).Append("\" style=\"margin-left:")
+                   .Append(Math.Max(0, item.Level - 1) * 16).Append("px\">");
+                if (hasNumber)
+                {
+                    toc.Append("<span class=\"num\">").Append(HtmlRenderer.Escape(number!)).Append("</span> ");
+                }
+
+                toc.Append("<a class=\"text\" href=\"#").Append(anchor).Append("\">").Append(HtmlRenderer.Escape(item.Title)).Append("</a>");
+                if (withTocPageNumbers)
+                {
+                    // Слева название, справа номер страницы (как в Word): точки-выноски и номер проставляет скрипт «Страниц (живой)».
+                    toc.Append("<span class=\"leader\"></span><span class=\"page\"></span>");
+                }
+
+                toc.Append("</li>\n");
             }
 
-            toc.Append("<a class=\"text\" href=\"#").Append(anchor).Append("\">").Append(HtmlRenderer.Escape(item.Title)).Append("</a></li>\n");
+            toc.Append("</ul>\n</nav>\n");
+            front.Append(toc);
         }
 
-        toc.Append("</ul>\n</nav>\n");
-        body.Insert(tocSlot, toc.ToString());
+        // Разрыв страницы после титула и оглавления; при «каждый топик верхнего уровня — с новой страницы» его даёт первый
+        // топик, а если разрыв уже стоит у первого топика из карты — второй разрыв дал бы пустой лист.
+        var firstStartsNewPage = sections.Count > 0 && BreakClass(sections[0]).Contains(TopicPageBreak.Before, StringComparison.Ordinal);
+        if ((frontMatter || layout.TableOfContents) && !layout.PageBreakBeforeTopLevel && !firstStartsNewPage)
+        {
+            front.Append("<div class=\"page-break-before\"></div>\n");
+        }
+
+        body.Insert(tocSlot, front.ToString());
 
         body.Append(renderer.RenderIndexSection());
 
         var resolved = renderOptions.CrossReferences?.Resolve(body.ToString(), HtmlRenderer.Escape) ?? body.ToString();
-        var html = Page(tree.Root.Title, null, resolved, labels, customCss);
-        var outPath = Path.Combine(options.OutputDirectory, SafeFileName(tree.Root.Title) + ".html");
-        File.WriteAllText(outPath, html, new UTF8Encoding(false));
-        return outPath;
+        return resolved;
+    }
+
+    private static System.Globalization.CultureInfo CultureFor(string language)
+    {
+        try
+        {
+            return System.Globalization.CultureInfo.GetCultureInfo(language);
+        }
+        catch (System.Globalization.CultureNotFoundException)
+        {
+            return System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+        }
     }
 
     /// <summary>
@@ -422,6 +515,45 @@ public sealed class HtmlPublisher
         options ??= new PublishOptions();
         var labels = Labels.For(options.Language ?? DocumentLanguage.ForPublication(document));
         var body = PreviewBody(document, options, labels, showTrackedChanges: false);
+        return (body, Assets.StyleSheet + "\n" + LoadCustomCss(out _));
+    }
+
+    /// <summary>
+    /// Тело и стили всего издания для «живого» постраничного предпросмотра карты: тот же «единый HTML», что и при
+    /// публикации (заголовок, оглавление, все топики и разделы-заголовки, предметный указатель), но без оболочки
+    /// страницы и без записи файлов — картинки по абсолютным адресам, ненайденные — плашкой. Правки track changes
+    /// применены, как в публикации: «Страницы (живой)» должны совпадать с печатью, а не с правкой.
+    /// </summary>
+    public (string Body, string Css) RenderMapPagedParts(string mapPath, PublishOptions? options = null)
+    {
+        options ??= new PublishOptions();
+        var tree = MapTree.Build(_project, mapPath, node => PublishFilter.IsIncluded(node, options));
+        var labels = Labels.For(options.Language ?? DocumentLanguage.ForPublication(_project.TryGetDocument(mapPath)));
+        var fileNames = AssignFileNames(tree.PublicationOrder.ToList());
+        var renderOptions = new RenderOptions
+        {
+            Labels = labels,
+            ShowDraftComments = true,
+            ImageSource = absolute => new Uri(absolute).AbsoluteUri,
+            Filter = node => PublishFilter.IsIncluded(node, options),
+            FlagRules = options.FlagConditions,
+            PassthroughRules = options.PassthroughConditions,
+            Numbering = new HeadingNumbering(_project.DocxLayout.NumberHeadings, _project.DocxLayout.NumberingDepth),
+            NumberFiguresAndTables = _project.DocxLayout.NumberFiguresAndTables,
+            CaptionSeparator = _project.DocxLayout.CaptionSeparator,
+            MarkMissingImages = true,
+            CrossReferences = new CrossReferenceLabels(),
+            SingleFileAnchors = true,
+            TopicLink = (path, id) =>
+            {
+                var full = Path.GetFullPath(path);
+                return fileNames.ContainsKey(full)
+                    ? "#" + AnchorFor(full, id ?? RootIdOf(full))
+                    : id is null ? "#" : "#" + id;
+            }
+        };
+
+        var body = BuildSingleFileBody(tree, renderOptions, labels, withTocPageNumbers: true);
         return (body, Assets.StyleSheet + "\n" + LoadCustomCss(out _));
     }
 

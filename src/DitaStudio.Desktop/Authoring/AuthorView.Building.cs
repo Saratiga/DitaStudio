@@ -255,10 +255,12 @@ public sealed partial class AuthorView
             if (isList && child.Kind == NodeKind.Element)
             {
                 counter++;
-                var marker = node.Name is "ol" or "steps" or "substeps"
-                    ? $"{counter}."
-                    : node.Name == "sl" ? string.Empty
-                    : DitaStudio.Core.Publishing.ListMarkers.For(node)?.Text ?? "•";
+                var marker = node.Name == "ol"
+                    ? DitaStudio.Core.Publishing.ListNumberings.TextFor(node, counter)
+                    : node.Name is "steps" or "substeps"
+                        ? $"{counter}."
+                        : node.Name == "sl" ? string.Empty
+                        : DitaStudio.Core.Publishing.ListMarkers.For(node)?.Text ?? "•";
 
                 var row = new Grid { Margin = new Thickness(0, 1, 0, 1), ColumnDefinitions = new ColumnDefinitions("26,*") };
                 var markerBlock = new TextBlock

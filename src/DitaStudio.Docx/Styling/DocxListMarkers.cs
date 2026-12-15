@@ -1,3 +1,4 @@
+using DitaStudio.Core.Publishing;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace DitaStudio.Docx.Styling;
@@ -83,6 +84,44 @@ public static class DocxNumbering
             };
 
             if (SymbolRunProperties(m.Font, color(i)) is { } runProperties)
+            {
+                level.NumberingSymbolRunProperties = runProperties;
+            }
+
+            abstractNum.Append(level);
+        }
+
+        return abstractNum;
+    }
+
+    /// <summary>Нумерованный список с выбранным видом нумерации (<see cref="ListNumberings"/>): формат и суффикс на каждом
+    /// уровне, счётчик своего уровня («%1.», «%1)», «%2.»…). «Нет» — уровни без номеров.</summary>
+    public static W.AbstractNum Ordered(int abstractId, ListNumberings.Style style, string? color)
+    {
+        var format = style.Kind switch
+        {
+            ListNumberingKind.Decimal => W.NumberFormatValues.Decimal,
+            ListNumberingKind.LowerLetter => W.NumberFormatValues.LowerLetter,
+            ListNumberingKind.UpperLetter => W.NumberFormatValues.UpperLetter,
+            ListNumberingKind.LowerRoman => W.NumberFormatValues.LowerRoman,
+            ListNumberingKind.UpperRoman => W.NumberFormatValues.UpperRoman,
+            _ => W.NumberFormatValues.None
+        };
+        var abstractNum = new W.AbstractNum { AbstractNumberId = abstractId };
+        for (var i = 0; i < 9; i++)
+        {
+            var level = new W.Level
+            {
+                LevelIndex = i,
+                StartNumberingValue = new W.StartNumberingValue { Val = 1 },
+                NumberingFormat = new W.NumberingFormat { Val = format },
+                LevelText = new W.LevelText { Val = style.None ? string.Empty : "%" + (i + 1) + style.Suffix },
+                LevelJustification = new W.LevelJustification { Val = W.LevelJustificationValues.Left },
+                PreviousParagraphProperties = new W.PreviousParagraphProperties(
+                    new W.Indentation { Left = ((i + 1) * 360).ToString(), Hanging = "360" })
+            };
+
+            if (SymbolRunProperties(null, color) is { } runProperties)
             {
                 level.NumberingSymbolRunProperties = runProperties;
             }

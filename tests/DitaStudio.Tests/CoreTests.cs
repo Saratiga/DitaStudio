@@ -136,6 +136,7 @@ public sealed class CoreTests
     [Fact] public void TableResizeTests() => Run(CoreChecks.TableResizeTests);
     [Fact] public void NumberedParagraphTests() => Run(CoreChecks.NumberedParagraphTests);
     [Fact] public void ListMarkerTests() => Run(CoreChecks.ListMarkerTests);
+    [Fact] public void ListNumberingTests() => Run(CoreChecks.ListNumberingTests);
     [Fact] public void NonBreakingSpaceTests() => Run(CoreChecks.NonBreakingSpaceTests);
     [Fact] public void HtmlPasteTests() => Run(CoreChecks.HtmlPasteTests);
     [Fact] public void WeatherTests() => Run(CoreChecks.WeatherTests);

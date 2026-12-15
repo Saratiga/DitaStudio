@@ -130,6 +130,33 @@ public sealed partial class AuthorView
             anchor = parent;
         }
 
+        // Один Enter в любом блоке должен оставлять возможность добавить абзац: в пункте списка, шаге, разделе
+        // абзац встанет после ближайшего предка, в который <p> допустим (например, после списка).
+        if (!items.Any(i => i.Element == "p"))
+        {
+            var place = node;
+            for (var level = 0; level < 6 && place.Parent is { } owner; level++)
+            {
+                if (catalog.InsertableAt(owner, EditCommands.ElementIndexOf(owner, place) + 1).Any(d => d.Name == "p"))
+                {
+                    var def = catalog.Get("p");
+                    var where = level == 0 ? string.Empty : Loc.T("Author_After0", place.Name);
+                    var item = new ElementSuggestion("p", $"{Describe("p")}  <p>{where}",
+                        Loc.T("Author_01Content2", "p", def?.Description ?? string.Empty, def?.ModelText ?? string.Empty));
+                    items.Add(item);
+                    anchors[item] = place;
+                    break;
+                }
+
+                if (catalog.Get(owner.Name)?.IsTopicType == true)
+                {
+                    break;
+                }
+
+                place = owner;
+            }
+        }
+
         var caret = editor.TextArea.Caret.CalculateCaretRectangle();
         var textView = editor.TextArea.TextView;
         var rect = new Rect(caret.X - textView.ScrollOffset.X, caret.Y - textView.ScrollOffset.Y, 1, caret.Height);

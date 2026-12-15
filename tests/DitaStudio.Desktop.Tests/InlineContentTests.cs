@@ -140,12 +140,13 @@ public sealed class InlineContentTests
     [Fact]
     public void SplitBlock_KeepsInlineElementsOnBothSides()
     {
-        var p = Block("<p id=\"p1\" audience=\"admin\">one <b>two three</b> four</p>");
+        var p = Block("<p id=\"p1\" audience=\"admin\" outputclass=\"numbered align-center\">one <b>two three</b> four</p>");
         var created = BlockOperations.SplitBlock(p, "one two".Length);
 
         Assert.NotNull(created);
-        Assert.Equal("<p id=\"p1\" audience=\"admin\">one <b>two</b></p>", Xml(p));
-        Assert.Equal("<p audience=\"admin\"><b> three</b> four</p>", Xml(created!));
+        Assert.Equal("<p id=\"p1\" audience=\"admin\" outputclass=\"numbered align-center\">one <b>two</b></p>", Xml(p));
+        // Новый блок — того же вида, но чистый: атрибуты (оформление, условия, id) предыдущего блока не копируются.
+        Assert.Equal("<p><b> three</b> four</p>", Xml(created!));
         Assert.Same(p.NextSibling, created);
     }
 
