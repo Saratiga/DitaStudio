@@ -83,9 +83,8 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             archive: tar.gz
-          - os: macos-latest
-            rid: osx-x64
-            archive: tar.gz
+          # macOS (osx-x64) временно исключён из матрицы: раннеры macOS не берут задачу.
+          # Вернуть — добавить строку: os: macos-latest, rid: osx-x64, archive: tar.gz.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -175,7 +174,7 @@ jobs:
 
           - **Windows x64** — \`DitaStudio-$TAG-win-x64.zip\`, файл \`DitaStudio.Desktop.exe\`.
           - **Linux x64** — \`DitaStudio-$TAG-linux-x64.tar.gz\`, файл \`DitaStudio.Desktop\`. Встроенному Chromium нужны обычные библиотеки рабочего стола (libnss3, libatk, libgbm, libxkbcommon — в стандартной установке Ubuntu/Fedora они есть).
-          - **macOS** — \`DitaStudio-$TAG-osx-x64.tar.gz\`, файл \`DitaStudio.Desktop\`. Сборка под Intel, на Apple Silicon работает через Rosetta 2. Приложение не подписано: при первом запуске откройте его через контекстное меню → «Открыть».
+          - **macOS** — сборка в этот релиз не включена.
 
           Предпросмотр и печать в PDF — встроенный Chromium. Если он не запустится, предпросмотр откроется внешним браузером, а PDF напечатается установленным Edge/Chrome.
 
