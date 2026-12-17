@@ -212,10 +212,25 @@ public sealed class PreviewPane : UserControl
     /// </summary>
     public async Task<string?> RefreshAsync()
     {
+        return await RefreshInternalAsync(refreshHeadings: true);
+    }
+
+    /// <summary>Общая сборка под замком; <paramref name="refreshHeadings"/> — пересчитывать ли заголовки
+    /// навигации (да при ручном обновлении/смене формата, нет — при живом пересчёте, чтобы не строить дерево карты дважды).</summary>
+    private async Task<string?> RefreshInternalAsync(bool refreshHeadings)
+    {
         await _refreshGate.WaitAsync();
         try
         {
-            return await BuildAndShowAsync();
+            try
+            {
+                return await BuildAndShowAsync(refreshHeadings);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _status.Text = Loc.T("Preview_CouldNotUpdateThePreview") + ex.Message;
+                return null; // прежний предпросмотр остаётся (CurrentFile не трогаем)
+            }
         }
         finally
         {
@@ -223,12 +238,15 @@ public sealed class PreviewPane : UserControl
         }
     }
 
-    private async Task<string?> BuildAndShowAsync()
+    private async Task<string?> BuildAndShowAsync(bool refreshHeadings)
     {
         var requestId = ++_requestId;
         var format = Format;
         _commitPendingEdits();
-        RefreshHeadings();
+        if (refreshHeadings)
+        {
+            RefreshHeadings();
+        }
 
         if (format == PreviewFormat.Pages)
         {
@@ -338,6 +356,7 @@ public sealed class PreviewPane : UserControl
                 Language = string.IsNullOrWhiteSpace(layout.Language) ? "ru-RU" : layout.Language
             };
             var html = PagedPreview.Build(page, css, _document.Title, header ?? string.Empty, footer ?? string.Empty, body, options);
+            html = InjectPagesZoom(html);
 
             var dir = Path.Combine(Path.GetTempPath(), "DitaStudioPreview");
             Directory.CreateDirectory(dir);
@@ -352,6 +371,11 @@ public sealed class PreviewPane : UserControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _status.Text = Loc.T("Preview_CouldNotWriteTheTemporaryPreview") + ex.Message;
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _status.Text = Loc.T("Preview_CouldNotUpdateThePreview") + ex.Message;
             return null;
         }
     }
@@ -385,6 +409,15 @@ public sealed class PreviewPane : UserControl
     private void OnLiveTick(object? sender, EventArgs e)
     {
         _liveTimer?.Stop();
+
+        // «Страницы (живой)» — подмена текста в уже открытой странице без перезагрузки (сохраняет лист и смещение).
+        if (Format == PreviewFormat.Pages)
+        {
+            _notifyPending = false;
+            UpdateLive();
+            return;
+        }
+
         if (_refreshing)
         {
             _refreshAgain = true;
@@ -399,7 +432,7 @@ public sealed class PreviewPane : UserControl
         _refreshing = true;
         try
         {
-            await RefreshAsync();
+            await RefreshInternalAsync(refreshHeadings: false);
         }
         finally
         {
@@ -490,7 +523,7 @@ public sealed class PreviewPane : UserControl
         _zoomReset.IsVisible = zoom;
         _zoomFit.IsVisible = zoom;
 
-        _headings.IsVisible = _hasHeadings && !pdf;
+        _headings.IsVisible = _hasHeadings;
 
         if (pages)
         {
@@ -761,10 +794,20 @@ public sealed class PreviewPane : UserControl
 </script>
 """;
 
-    /// <summary>Вставляет перед <c></body></c> скрипты предпросмотра: масштаб (HTML/DOCX) и сохранение прокрутки (все, кроме «Страниц»).</summary>
-    private static string InjectBodyScripts(string html, bool includeZoom)
+    /// <summary>Вставляет перед <c></body></c> скрипты предпросмотра: масштаб с начальным применением (HTML/DOCX)
+    /// и сохранение прокрутки (все, кроме «Страниц»).</summary>
+    private string InjectBodyScripts(string html, bool includeZoom)
     {
-        var script = includeZoom ? ZoomScript + "\n" + ScrollKeeper : ScrollKeeper;
+        var script = includeZoom
+            ? ZoomScript + "\n<script>window.ditaPreviewSetZoom(" + (_fitZoom ? "'fit'" : _zoom.ToString(CultureInfo.InvariantCulture)) + ");</script>\n" + ScrollKeeper
+            : ScrollKeeper;
         return html.Replace("</body>", script + "</body>");
+    }
+
+    /// <summary>Повторно применяет сохранённый масштаб после загрузки листов (по умолчанию — «по ширине»).</summary>
+    private string InjectPagesZoom(string html)
+    {
+        var call = _fitZoom ? "ditaSetZoom('fit')" : "ditaSetZoom(" + _zoom.ToString(CultureInfo.InvariantCulture) + ")";
+        return html.Replace("</body>", "<script>if(window.ditaSetZoom){" + call + ";}</script></body>");
     }
 }

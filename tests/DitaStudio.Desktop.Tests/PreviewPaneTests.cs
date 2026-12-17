@@ -82,4 +82,66 @@ public sealed class PreviewPaneTests : IDisposable
         Assert.Contains("Изменённый", after);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public async Task NotifyChanged_InPagesMode_WithoutBrowser_DoesNotRebuildPagesFile()
+    {
+        // «Страницы (живой)» при правке подменяют текст в уже открытой странице (ditaSetContent), а не пересобирают
+        // файл заново. Без браузера (headless) это no-op: файл и его mtime не должны меняться после NotifyChanged.
+        var project = new DitaProject(_root);
+        project.Scan();
+        var doc = project.TryGetDocument(Path.Combine(_root, "t.dita"))!;
+        var pane = new PreviewPane(project, doc, () => null, new NoPdf());
+        var window = new Window { Width = 900, Height = 700, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        var file = await pane.RefreshAsync();
+        Assert.NotNull(file);
+        var before = File.ReadAllText(file!);
+        var mtime = File.GetLastWriteTimeUtc(file!);
+
+        doc.Root.Descendants().First(n => n.Name == "p").SetText("Изменённый");
+        pane.NotifyChanged();
+        await Task.Delay((int)PreviewPane.LiveDelay.TotalMilliseconds + 300);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(before, File.ReadAllText(file!));
+        Assert.Equal(mtime, File.GetLastWriteTimeUtc(file!));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlPreview_ContainsZoomScript_AndInitialApply()
+    {
+        var project = new DitaProject(_root);
+        project.Scan();
+        var doc = project.TryGetDocument(Path.Combine(_root, "t.dita"))!;
+        var pane = new PreviewPane(project, doc, () => null, new NoPdf());
+        var window = new Window { Width = 900, Height = 700, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Html;
+        var file = await pane.RefreshAsync();
+        Assert.NotNull(file);
+        var html = File.ReadAllText(file!);
+        Assert.Contains("window.ditaPreviewSetZoom", html);   // скрипт масштаба внедрён
+        Assert.Contains("ditaPreviewSetZoom('fit')", html);  // и применяется при загрузке («по ширине»)
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task PdfPreview_ShowsHeadings()
+    {
+        var project = new DitaProject(_root);
+        project.Scan();
+        var doc = project.TryGetDocument(Path.Combine(_root, "t.dita"))!;
+        var pane = new PreviewPane(project, doc, () => null, new NoPdf());
+        var window = new Window { Width = 900, Height = 700, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pdf;
+        await pane.RefreshAsync();
+        var headings = Named<ComboBox>(pane, "PreviewHeadings");
+        Assert.True(headings.IsVisible); // по брифе заголовки видны и в PDF
+        Assert.NotEmpty(headings.Items);
+        window.Close();
+    }
 }
