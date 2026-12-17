@@ -11,6 +11,16 @@ internal static partial class CoreChecks
     {
         Section("Постраничный предпросмотр");
 
+        // JS-API страниц: масштаб, переходы по страницам, текущая страница и число страниц, переход к якорю,
+        // пропуск пересчёта при неизменившемся теле (lastContent).
+        var api = PagedPreview.Build(PageGeometry.A4, "", "T", "", "", "<p>Текст</p>");
+        Check(api.Contains("window.ditaSetZoom", StringComparison.Ordinal), "есть JS-API масштаба");
+        Check(api.Contains("window.ditaGoToPage", StringComparison.Ordinal), "есть JS-API перехода к странице");
+        Check(api.Contains("window.ditaCurrentPage", StringComparison.Ordinal), "есть JS-API текущей страницы");
+        Check(api.Contains("window.ditaPageCount", StringComparison.Ordinal), "есть JS-API числа страниц");
+        Check(api.Contains("window.ditaScrollToAnchor", StringComparison.Ordinal), "есть JS-API перехода к якорю");
+        Check(api.Contains("lastContent", StringComparison.Ordinal), "ditaSetContent пропускает неизменившееся тело");
+
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);
         Check(a4 == PageGeometry.A4 && a4.ContentWidthMm == 170 && a4.ContentHeightMm == 257, "без параметров страницы — A4 с полями 20 мм");

@@ -210,7 +210,8 @@ public static class PagedPreview
           var srcMain = document.querySelector('#src > main');
           var CONTAINERS = /^(DIV|SECTION|ARTICLE|ASIDE|NAV|UL|OL|DL|BLOCKQUOTE|FIGURE|TABLE|THEAD|TBODY|TFOOT)$/;
           var HEADINGS = /^H[1-6]$/;
-          var sheet, content, main, stack, placed, sheets, footnotes, anchorPages = {};
+          var sheet, content, main, stack, placed, sheets = [], footnotes, anchorPages = {};
+          var zoomMode = 'fit', manualZoom = 1, lastContent = null;
 
           // Сноски публикации (список в конце топика) уходят из текста: каждая встаёт внизу листа со ссылкой на неё.
           function extractFootnotes() {
@@ -570,16 +571,34 @@ public static class PagedPreview
             document.documentElement.setAttribute('data-pages', String(total));
           }
 
-          // Лист шире окна (узкая панель рядом с текстом) — масштаб по ширине, чтобы не было горизонтальной прокрутки.
-          function fit() {
-            pagesEl.style.zoom = 1;
-            var w = sheets.length ? sheets[0].offsetWidth : 0;
-            var k = w > 0 ? Math.min(1, (document.documentElement.clientWidth - 24) / w) : 1;
-            pagesEl.style.zoom = k > 0.1 ? k : 0.1;
+          // Верхняя видимая страница и смещение внутри неё (0..1) — по прокрутке окна и границам листов.
+          function topPageInfo() {
+            var top = window.pageYOffset + 1, best = 0, offset = 0;
+            for (var i = 0; i < sheets.length; i++) {
+              var s = sheets[i], y = s.offsetTop, h = s.offsetHeight;
+              if (top >= y && top < y + h) { best = i; offset = (top - y) / Math.max(1, h); break; }
+              if (y <= top) { best = i; offset = 0; }
+            }
+            return { page: best + 1, offset: offset };
           }
 
+          // Масштаб листов: режим 'fit' — по ширине окна, чтобы не было горизонтальной прокрутки; ручной — число от 0.25 до 3.
+          function applyZoom() {
+            if (zoomMode === 'fit') {
+              pagesEl.style.zoom = 1;
+              var w = sheets.length ? sheets[0].offsetWidth : 0;
+              var k = w > 0 ? Math.min(1, (document.documentElement.clientWidth - 24) / w) : 1;
+              pagesEl.style.zoom = k > 0.1 ? k : 0.1;
+            } else {
+              pagesEl.style.zoom = Math.max(0.25, Math.min(3, manualZoom));
+            }
+          }
+
+          // Лист шире окна (узкая панель рядом с текстом) — пересчёт ширины нужен только в режиме 'fit'.
+          function fit() { applyZoom(); }
+
           function paginate() {
-            var y = window.pageYOffset;
+            var pos = topPageInfo();
             pagesEl.style.zoom = 1; // измерения — в натуральную величину
             pagesEl.innerHTML = '';
             sheets = []; stack = [];
@@ -589,13 +608,39 @@ public static class PagedPreview
             placeWithHeadings(srcMain);
             fill();
             fillTocPages();
-            fit();
-            window.scrollTo(0, y);
+            applyZoom();
+            // Восстанавливаем верхнюю видимую страницу и смещение внутри неё (если листов стало меньше — последний).
+            var target = sheets.length ? sheets[Math.min(pos.page - 1, sheets.length - 1)] : null;
+            if (target) { window.scrollTo(0, target.offsetTop + pos.offset * target.offsetHeight); }
           }
 
           window.addEventListener('resize', fit);
 
-          window.ditaSetContent = function (html) { srcMain.innerHTML = html; footnotes = null; paginate(); };
+          // Публичное JS-API страниц: панель предпросмотра меняет масштаб, переходит к странице или якорю, узнаёт страницу и число листов.
+          window.ditaSetContent = function (html) {
+            if (html === lastContent) { return; } // неизменившееся тело — без пересчёта
+            lastContent = html;
+            srcMain.innerHTML = html;
+            footnotes = null;
+            paginate();
+          };
+          window.ditaSetZoom = function (value) {
+            if (value === 'fit') { zoomMode = 'fit'; } else { zoomMode = 'manual'; manualZoom = Number(value) || 1; }
+            applyZoom();
+          };
+          window.ditaGoToPage = function (page) {
+            var n = Math.max(1, Math.min(sheets.length, Number(page) || 1));
+            if (sheets.length) { window.scrollTo(0, sheets[n - 1].offsetTop); }
+            return n;
+          };
+          window.ditaCurrentPage = function () { return topPageInfo().page; };
+          window.ditaPageCount = function () { return sheets.length; };
+          window.ditaScrollToAnchor = function (id) {
+            var el = document.getElementById(id);
+            if (!el) { return false; }
+            el.scrollIntoView({ block: 'start' });
+            return true;
+          };
           window.ditaPaginate = paginate;
           window.ditaSetContent(INITIAL);
         })();
