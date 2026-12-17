@@ -2770,6 +2770,16 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task SectionButton_HasVisibleIconAndTooltip()
+    {
+        var (window, _) = await OpenAsync();
+        var button = window.FindControl<Button>("InsertSectionButton")!;
+        Assert.NotNull(button.Content);
+        Assert.False(string.IsNullOrWhiteSpace(button.GetValue(ToolTip.TipProperty)?.ToString()));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task KeyButtons_Hidden_WhenNoMapOpen()
     {
         var window = new MainWindow();

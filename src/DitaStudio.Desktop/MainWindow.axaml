@@ -262,7 +262,12 @@
                     </StackPanel>
                 </Button>
                 <Rectangle Classes="separator" />
-                <Button Classes="tool" Command="{Binding Insert.InsertSectionCommand}" ToolTip.Tip="{loc:Tr Tip_SectionAfter}" />
+                <Button Classes="tool" Name="InsertSectionButton"
+                        Command="{Binding Insert.InsertSectionCommand}"
+                        ToolTip.Tip="{loc:Tr Tip_SectionAfter}"
+                        AutomationProperties.Name="{loc:Tr Tip_SectionAfter}">
+                    <Path Classes="icon" Data="M2,2 H14 V14 H2 Z M5,5 H11 M5,8 H11 M5,11 H9" />
+                </Button>
                 <Button Classes="tool" Content="¶" Command="{Binding Insert.InsertParagraphCommand}" ToolTip.Tip="{loc:Tr Tip_ParagraphAfter}" />
                 <!-- Нумерованный список, как в Word: иконка вставляет список (в пункте — вложенный), стрелка справа — библиотека нумерации. -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
