@@ -124,6 +124,12 @@ internal static partial class CoreChecks
         Check(blocks[1].Descendants().Any(n => n.Name == "b" && n.InnerText == "жирный"),
             "оформление внутри пункта сохранено");
 
+        var split = HtmlToDita.Convert("<ul><li>a<ul><li>b</li></ul>c</li></ul>",
+            options: new HtmlToDitaOptions(FlattenLists: true));
+        Check(split.Select(b => b.InnerText).SequenceEqual(new[] { "a", "b", "c" }) &&
+              split.Count == 3 && !ReferenceEquals(split[0], split[2]),
+            "текст до и после вложенного списка — разные абзацы без дублирования: " + string.Join(" | ", split.Select(b => b.InnerText)));
+
         var linked = HtmlToDita.Convert(
             "<p>См. <a href=\"https://example.com/docs\">документацию</a> и <a name=\"anchor\">якорь</a></p>",
             options: new HtmlToDitaOptions(FlattenLists: true))[0];
@@ -134,6 +140,17 @@ internal static partial class CoreChecks
             "ссылка Word становится xref с href/scope/format и текстом");
         Check(!linked.Descendants().Any(n => n.Name == "xref" && n.InnerText == "якорь"),
             "a без href остаётся обычным текстом");
+
+        var bold = HtmlToDita.Convert("<p><b><a name=\"x\">foo</a>bar</b></p>")[0];
+        var boldEl = bold.Descendants().FirstOrDefault(n => n.Name == "b");
+        Check(boldEl is not null && boldEl.InnerText == "foobar" && !bold.Descendants().Any(n => n.Name == "xref"),
+            "<a> без href внутри оформления не ломает обёртку — foo и bar внутри <b>");
+
+        var boldLink = HtmlToDita.Convert("<p><b><a href=\"https://x.test\">go</a></b></p>")[0];
+        var nestedXref = boldLink.Descendants().FirstOrDefault(n => n.Name == "xref");
+        Check(nestedXref is not null && nestedXref.GetAttribute("href") == "https://x.test" &&
+              nestedXref.GetAttribute("scope") == "external" && nestedXref.Closest("b") is not null,
+            "<a href> внутри оформления по-прежнему даёт xref с атрибутами");
 
         var table = HtmlToDita.Convert(
             "<table><tr><td><ul><li>В ячейке</li></ul></td></tr></table>",

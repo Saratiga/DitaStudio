@@ -114,6 +114,9 @@ public static class HtmlToDita
                 {
                     FlushParagraph(paragraph, output, ref pending);
                     FlattenList(child, output);
+                    // Содержимое после вложенного списка — новый абзац: уже отданный paragraph
+                    // нельзя доиспользовать, иначе он изменится постфактум и попадёт в результат дважды.
+                    paragraph = DitaNode.Element("p");
                     continue;
                 }
 
@@ -181,6 +184,7 @@ public static class HtmlToDita
         private int _msoLevel;
         private string? _msoMarker;
         private bool _skipMarker;
+        private bool _linkPushed;
 
         public IReadOnlyList<DitaNode> Parse()
         {
@@ -337,6 +341,11 @@ public static class HtmlToDita
                 {
                     _skipMarker = false; // закрылся служебный span с маркером списка
                     return;
+                }
+
+                if (name == "a" && !_linkPushed)
+                {
+                    return; // <a> без href не создавал обёртку — снимать нечего
                 }
 
                 PopInline();
@@ -657,6 +666,7 @@ public static class HtmlToDita
                 var href = Attribute(attributes, "href");
                 if (string.IsNullOrEmpty(href))
                 {
+                    _linkPushed = false; // обёртки нет — Close("a") не должен снимать чужой уровень
                     return;
                 }
 
@@ -678,6 +688,7 @@ public static class HtmlToDita
                 (_inline.Count > 0 ? _inline.Peek() : _block!).Add(xref);
                 _inline.Push(xref);
                 _spanDepth.Push(1);
+                _linkPushed = true;
                 return;
             }
 
