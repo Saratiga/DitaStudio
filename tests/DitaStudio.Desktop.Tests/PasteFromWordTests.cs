@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
+using DitaStudio.Core.Schema;
 using DitaStudio.Core.Validation;
 using DitaStudio.Desktop.Authoring;
 using Xunit;
@@ -102,7 +103,7 @@ public sealed class PasteFromWordTests : IDisposable
         author.FlushPendingEdits();
 
         Assert.Single(document.Root.Descendants().Where(n => n.Name == "p"));
-        Assert.DoesNotContain(p.Descendants(), n => n.Name is "ol" or "ul" or "li");
+        Assert.DoesNotContain(p.Descendants(), n => n.Name is "ol" or "ul" or "li" or "ph");
         Assert.Contains(p.Descendants(), n => n.Name == "b" && n.InnerText == "жирный");
         Assert.Contains(p.Descendants(), n => n.Name == "xref" && n.GetAttribute("href") == "https://example.com");
         Assert.StartsWith("Начало.Первый жирный Раз Два", p.InnerText);
@@ -146,8 +147,47 @@ public sealed class PasteFromWordTests : IDisposable
         author.FlushPendingEdits();
         Assert.Single(document.Root.Descendants().Where(n => n.Name == "p"));
         Assert.Single(p.Descendants().Where(n => n.Name == "image"));
+        Assert.DoesNotContain(p.Descendants(), n => n.Name == "ph");
         Assert.Contains("Текст", p.InnerText);
         window.Close();
+    }
+
+    /// <summary>Если фразовый элемент (image) недопустим в блоке курсора (специализация внешнего DTD),
+    /// вставка отклоняется без изменения документа.</summary>
+    [AvaloniaFact]
+    public void PasteHtml_FromWord_InlineNotAllowedInBlock_IsRejectedWithoutMutation()
+    {
+        // Переопределяем stentry: только текст без фраз — как ограниченная специализация во внешнем DTD.
+        var constrained = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("stentry", "- topic/stentry ", DisplayKind.Table, "(#PCDATA)*",
+                new Dictionary<string, AttributeDef>(), "Ячейка только с текстом")
+        });
+        DitaCatalog.Activate(constrained);
+        try
+        {
+            var (window, author, document) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><simpletable><strow><stentry>Клетка</stentry></strow></simpletable></conbody></concept>", _root);
+            var cell = document.Root.Descendants().First(n => n.Name == "stentry");
+            author.EditorFor(cell)!.FocusEditor(0);
+            Dispatcher.UIThread.RunJobs();
+
+            var png = Convert.ToBase64String(Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+            var html = $"<p>Текст <img src=\"data:image/png;base64,{png}\" alt=\"Схема\"></p>";
+            Assert.False(author.PasteHtml(html));
+            author.FlushPendingEdits();
+
+            Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "image");
+            Assert.Equal("Клетка", cell.InnerText);
+            var errors = new DitaValidator { CheckStyleRules = false }.Validate(document).Where(i => i.Severity == IssueSeverity.Error).ToList();
+            Assert.True(errors.Count == 0, string.Join("; ", errors.Select(e => e.Message)));
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
     }
 
     /// <summary>Картинка из буфера: файл появляется в «Рисунки» проекта, а в тексте — изображение со ссылкой на него.</summary>

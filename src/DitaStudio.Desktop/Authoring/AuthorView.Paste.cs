@@ -86,27 +86,48 @@ public sealed partial class AuthorView
             BlockClipboard.MakeIdsUnique(Document, rest);
         }
 
+        // Фразовое содержимое ведущих абзацев (b, i, u, xref, image…) должно быть допустимо в текущем блоке:
+        // встроенный каталог разрешает его в любом смешанном блоке, внешние DTD могут ограничивать.
+        if (leading.Count > 0)
+        {
+            foreach (var name in leading.SelectMany(p => p.Descendants())
+                                       .Where(n => n.Kind == NodeKind.Element)
+                                       .Select(n => n.Name)
+                                       .Distinct())
+            {
+                if (!DitaCatalog.Default.CanInsert(editor.Node, name, editor.Node.ElementChildren().Count()))
+                {
+                    StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                    return false;
+                }
+            }
+        }
+
         BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_PasteBlocks0", blocks.Count));
 
         if (leading.Count > 0)
         {
-            var wrapper = DitaNode.Element("ph");
+            // Вставляем содержимое ведущих абзацев по одному без обёртки ph (иначе фраза осталась бы в модели).
+            var inline = new List<DitaNode>();
             for (var i = 0; i < leading.Count; i++)
             {
                 if (i > 0)
                 {
-                    wrapper.Add(DitaNode.Text(" "));
+                    inline.Add(DitaNode.Text(" "));
                 }
 
                 foreach (var child in leading[i].Children.ToList())
                 {
                     leading[i].Remove(child);
-                    wrapper.Add(child);
+                    inline.Add(child);
                 }
             }
 
-            // InsertFragment вставляет детей wrapper, не сам wrapper; выделение заменяется.
-            editor.InsertFragment(wrapper);
+            foreach (var child in inline)
+            {
+                editor.InsertFragment(child); // выделение заменяется один раз, дальше — вставка у курсора
+            }
+
             editor.TextArea.Focus();
         }
 
