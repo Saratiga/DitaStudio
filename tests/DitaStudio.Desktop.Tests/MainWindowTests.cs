@@ -188,6 +188,37 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task SourceMode_TitleChange_CommitsRootTitle_AndAuthorEditStillFires()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var events = 0;
+        pane.RootTitleCommitted += (_, _) => events++;
+
+        // Правка заголовка только в исходном коде: после применения к модели RootTitleCommitted поднимается один раз.
+        pane.Mode = DitaStudio.Presentation.Services.EditorMode.Source;
+        Dispatcher.UIThread.RunJobs();
+        var editor = window.GetVisualDescendants().OfType<XmlSourceEditor>().Single();
+        editor.Text = editor.Text.Replace("О продукте", "Изменён из кода");
+        pane.Mode = DitaStudio.Presentation.Services.EditorMode.Author;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("Изменён из кода", pane.Document.Title);
+        Assert.Equal(1, events);
+
+        // После возврата из исходного кода следующая правка заголовка в «Авторе» тоже фиксируется (узел заголовка разрешается заново).
+        var title = pane.Document.Root.FirstElement("title")!;
+        var titleEditor = pane.AuthorEditor.EditorFor(title)!;
+        titleEditor.FocusEditor(title.InnerText.Length);
+        Dispatcher.UIThread.RunJobs();
+        window.KeyTextInput(" ещё");
+        pane.AuthorEditor.CommitTitleIfChanged();
+        Assert.Equal(2, events);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task RenameByTitle_UsesCurrentPath_UpdatesTabsAndNotifiesOnce()
     {
         var (window, vm) = await OpenAsync();

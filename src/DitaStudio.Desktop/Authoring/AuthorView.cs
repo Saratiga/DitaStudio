@@ -46,8 +46,7 @@ public sealed partial class AuthorView : UserControl
     private Border? _currentBorder;
     private IDisposable? _currentBorderBinding;
 
-    // Корневой заголовок топика и последнее обработанное (сообщённое) значение — единый учёт смены заголовка.
-    private DitaNode? _rootTitleNode;
+    // Последнее обработанное (сообщённое) значение корневого заголовка топика — единый учёт смены заголовка.
     private string? _handledRootTitle;
 
     public AuthorView()
@@ -188,8 +187,7 @@ public sealed partial class AuthorView : UserControl
     public void Load(DitaDocument document)
     {
         Document = document;
-        _rootTitleNode = document.Root.FirstElement("title");
-        _handledRootTitle = _rootTitleNode is null ? null : NormalizedTitle(_rootTitleNode);
+        _handledRootTitle = document.Root.FirstElement("title") is { } title ? NormalizedTitle(title) : null;
         Rebuild();
     }
 
@@ -483,8 +481,11 @@ public sealed partial class AuthorView : UserControl
     {
         if (Document is null) return;
         FlushPendingEdits();
-        if (_rootTitleNode is null || _handledRootTitle is null) return;
-        var current = NormalizedTitle(_rootTitleNode);
+        // Узел заголовка разрешается заново: после правки исходного кода Document.Root заменяется
+        // новым деревом, и прежний снимок узла остался бы оторванным от модели.
+        var node = Document.Root.FirstElement("title");
+        if (node is null || _handledRootTitle is null) return;
+        var current = NormalizedTitle(node);
         if (current == _handledRootTitle) return;
         _handledRootTitle = current;
         RootTitleCommitted?.Invoke(this, EventArgs.Empty);
