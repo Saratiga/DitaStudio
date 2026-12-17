@@ -78,6 +78,11 @@ public sealed class PreviewPane : UserControl
     private bool _liveMode;
     private bool _pageQuerying;
 
+    // Заголовок document.title — общий канал результата EvaluateAsync: ручные вызовы и таймер страниц
+    // идут по очереди, а метка каждого вызова уникальна (старый заголовок не примут за новый ответ).
+    private readonly SemaphoreSlim _evaluateGate = new(1, 1);
+    private int _evaluateId;
+
     public PreviewPane(DitaProject project, DitaDocument document, Func<string?> commitPendingEdits, IPdfPrinter pdfPrinter)
     {
         _project = project;
@@ -482,24 +487,47 @@ public sealed class PreviewPane : UserControl
             return null;
         }
 
-        // Результат возвращается через заголовок страницы: EvaluateJavaScript у CefGlue.Avalonia значения не отдаёт.
-        const string marker = "@@eval:";
-        if (!_browser.RunScript("document.title = '" + marker + "' + String(" + expression + ");"))
+        // Заголовок страницы — общий канал результата, поэтому все вызовы (ручные и таймера страниц)
+        // идут строго по очереди: иначе один вызов прочитает маркер другого. Ждать асинхронно,
+        // не блокируя поток интерфейса (внутри цикла — Dispatcher.UIThread.RunJobs).
+        await _evaluateGate.WaitAsync();
+        try
         {
+            if (_browser is null)
+            {
+                return null;
+            }
+
+            // Метка уникальна для вызова: заголовок прошлого (в том числе прерванного по таймауту)
+            // вызова не совпадёт с новым маркером и не будет принят за результат.
+            var marker = "@@eval:" + (++_evaluateId).ToString(CultureInfo.InvariantCulture) + ":";
+            // Результат возвращается через заголовок страницы: EvaluateJavaScript у CefGlue.Avalonia значения не отдаёт.
+            if (!_browser.RunScript("document.title = " + PagedPreview.JsString(marker) + " + String(" + expression + ");"))
+            {
+                return null;
+            }
+
+            for (var i = 0; i < 30; i++)
+            {
+                await Task.Delay(30);
+                Dispatcher.UIThread.RunJobs();
+                if (_browser is null)
+                {
+                    return null;
+                }
+
+                if (_browser.Title is { } title && title.StartsWith(marker, StringComparison.Ordinal))
+                {
+                    return title[marker.Length..];
+                }
+            }
+
             return null;
         }
-
-        for (var i = 0; i < 30; i++)
+        finally
         {
-            await Task.Delay(30);
-            Dispatcher.UIThread.RunJobs();
-            if (_browser.Title is { } title && title.StartsWith(marker, StringComparison.Ordinal))
-            {
-                return title[marker.Length..];
-            }
+            _evaluateGate.Release();
         }
-
-        return null;
     }
 
     /// <summary>Видимость элементов панели по формату: страницы — навигация по листам, PDF — только встроенный просмотрщик.</summary>
@@ -636,7 +664,8 @@ public sealed class PreviewPane : UserControl
 
     private async void OnPageTick(object? sender, EventArgs e)
     {
-        if (_browser is null || _pageQuerying)
+        // Ручной EvaluateAsync уже занял канал заголовка — тик пропускаем, не встаём в очередь.
+        if (_browser is null || _pageQuerying || _evaluateGate.CurrentCount == 0)
         {
             return;
         }

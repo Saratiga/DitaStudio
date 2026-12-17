@@ -931,6 +931,62 @@ public sealed class CefPreviewTests
         window.Close();
     }
 
+    /// <summary>Task 13: EvaluateAsync и таймер страниц делят document.title — параллельные вызовы
+    /// должны получать собственный результат, а не маркер соседнего вызова (регрессия таймерной гонки).</summary>
+    [AvaloniaFact]
+    public async Task EvaluateAsync_ConcurrentCalls_ReturnOwnResults()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var file = Path.Combine(root, "one.dita");
+        await File.WriteAllTextAsync(file,
+            "<topic id=\"t\"><title>Тема</title><body><p>Начало</p></body></topic>");
+        var project = new DitaProject(root);
+        project.Scan();
+        var document = DitaDocument.Load(file);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        await pane.RefreshAsync();
+
+        async Task<bool> WaitForAsync(string expression, Func<string?, bool> done)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (done(await pane.EvaluateAsync(expression)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        Assert.True(await WaitForAsync("document.documentElement.getAttribute('data-pages')",
+            value => int.TryParse(value, out var ready) && ready >= 1), "страница листов загрузилась и разложена");
+
+        // Таймер страниц уже тикает (Format=Pages запускает его в UpdateToolbar). Параллельные вызовы
+        // проверяют, что общий маркер заголовка сериализован, а результат не подменяется чужим.
+        for (var round = 0; round < 5; round++)
+        {
+            var values = await Task.WhenAll(
+                pane.EvaluateAsync("'A' + " + round),
+                pane.EvaluateAsync("'B' + " + round));
+            Assert.Equal("A" + round, values[0]);
+            Assert.Equal("B" + round, values[1]);
+        }
+
+        pane.DisposeBrowser();
+        window.Close();
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 
