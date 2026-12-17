@@ -4,6 +4,8 @@ using DitaStudio.Core.Editing;
 using DitaStudio.Core.IO;
 using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Schema;
+using DitaStudio.Presentation.Authoring;
 
 namespace DitaStudio.Desktop.Authoring;
 
@@ -16,7 +18,8 @@ public sealed partial class AuthorView
     /// <summary>
     /// Вставка блоков из HTML буфера обмена (Word, Writer, браузер): абзацы, списки с вложенностью, таблицы с объединёнными
     /// ячейками, оформление текста. Картинки сохраняются в «Рисунки» проекта и вставляются ссылками.
-    /// false — вставлять некуда (нет документа или места после текущего блока).
+    /// Списки из Word разворачиваются в обычные абзацы, а текст вставляется в строку у курсора; таблицы и прочие блоки
+    /// ставятся после текущего блока с его разделением по курсору. false — вставлять некуда.
     /// </summary>
     public bool PasteHtml(string html)
     {
@@ -25,13 +28,21 @@ public sealed partial class AuthorView
             return false;
         }
 
-        var blocks = HtmlToDita.Convert(html, SaveImageSource);
+        var blocks = HtmlToDita.Convert(html, SaveImageSource, new HtmlToDitaOptions(FlattenLists: true));
         if (blocks.Count == 0)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
             return false;
         }
 
+        // Курсор в тексте — вставляем по месту: абзацы в строку, блоки после — разделением текущего блока.
+        var editor = _activeEditor is { } active && ReferenceEquals(active.Node, CurrentNode) && _order.Contains(active) ? active : null;
+        if (editor is not null)
+        {
+            return PasteHtmlAtCaret(editor, blocks);
+        }
+
+        // Курсора в тексте нет — прежняя блочная вставка после текущего блока (списки уже стали абзацами).
         if (BlockClipboard.FindInsertion(current, blocks) is not { } place)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
@@ -46,6 +57,77 @@ public sealed partial class AuthorView
         }
 
         SelectSpan(new BlockSpan(place.Parent, place.Index, place.Index + blocks.Count - 1), focus: true);
+        StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
+        return true;
+    }
+
+    /// <summary>
+    /// Вставка HTML в позицию курсора в тексте одним шагом отмены: ведущие абзацы сливаются в строку у курсора
+    /// (между абзацами — пробел), оставшиеся блоки (таблица и пр.) ставятся после текущего блока, который делится
+    /// по позиции после вставленного текста — хвост уходит в новый соседний блок.
+    /// </summary>
+    private bool PasteHtmlAtCaret(BlockEditor editor, IReadOnlyList<DitaNode> blocks)
+    {
+        var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
+        var rest = blocks.Skip(leading.Count).ToList();
+
+        // Прежде чем менять документ — убедиться, что разделение и вставка блоков здесь допустимы по контент-модели.
+        if (rest.Count > 0)
+        {
+            var head = editor.Node;
+            if (head.Parent is not { } parent ||
+                !DitaCatalog.Default.CanInsert(parent, head.Name, EditCommands.ElementIndexOf(parent, head) + 1) ||
+                !BlockClipboard.Accepts(parent, head.IndexInParent + 1, rest))
+            {
+                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                return false;
+            }
+
+            BlockClipboard.MakeIdsUnique(Document, rest);
+        }
+
+        BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_PasteBlocks0", blocks.Count));
+
+        if (leading.Count > 0)
+        {
+            var wrapper = DitaNode.Element("ph");
+            for (var i = 0; i < leading.Count; i++)
+            {
+                if (i > 0)
+                {
+                    wrapper.Add(DitaNode.Text(" "));
+                }
+
+                foreach (var child in leading[i].Children.ToList())
+                {
+                    leading[i].Remove(child);
+                    wrapper.Add(child);
+                }
+            }
+
+            // InsertFragment вставляет детей wrapper, не сам wrapper; выделение заменяется.
+            editor.InsertFragment(wrapper);
+            editor.TextArea.Focus();
+        }
+
+        if (rest.Count > 0)
+        {
+            var caret = editor.CaretOffset;
+            editor.Flush();
+            var head = editor.Node;
+            var parent = head.Parent!;
+            if (BlockOperations.SplitBlock(head, caret) is null)
+            {
+                return false; // уже проверено выше; на всякий случай
+            }
+
+            var index = head.IndexInParent + 1;
+            Surface.InsertBlocks(parent, index, rest, pushUndo: false);
+
+            // head укорочен разделением: пересобрать его представление, иначе старый редактор показывал бы хвост дважды.
+            RefreshChildren(parent, new[] { head }, head);
+        }
+
         StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
         return true;
     }

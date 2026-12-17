@@ -50,9 +50,10 @@ public sealed class PasteFromWordTests : IDisposable
 
     private const string Text = "<concept id=\"c\"><title>Т</title><conbody><p>Начало.</p></conbody></concept>";
 
-    /// <summary>HTML из Word: абзац, нумерованный список и таблица с объединённой по высоте ячейкой — блоками DITA.</summary>
+    /// <summary>HTML из Word с абзацем, нумерованным списком и таблицей: список становится текстом в строке у курсора,
+    /// таблица разделяет абзац и сохраняет объединение по высоте.</summary>
     [AvaloniaFact]
-    public void PasteHtml_FromWord_InsertsParagraphsNumberedListAndMergedTable()
+    public void PasteHtml_FromWord_FlattensListAndKeepsMergedTableAtCaret()
     {
         var (window, author, document) = Show(Text, _root);
         var body = document.Root.FirstElement("conbody")!;
@@ -67,9 +68,10 @@ public sealed class PasteFromWordTests : IDisposable
         Assert.True(author.PasteHtml(html));
         author.FlushPendingEdits();
 
-        Assert.Contains(body.ElementChildren(), n => n.Name == "p" && n.InnerText == "Абзац из Word");
-        var list = Assert.Single(body.ElementChildren().Where(n => n.Name == "ol"));
-        Assert.Equal(new[] { "Первый", "Второй" }, list.ElementChildren().Select(n => n.InnerText).ToArray());
+        // Списки разворачиваются в текст у курсора, а не в отдельные блоки.
+        Assert.DoesNotContain(body.Descendants(), n => n.Name is "ol" or "ul" or "li");
+        Assert.Contains(body.ElementChildren(), n => n.Name == "p" &&
+            n.InnerText.Contains("Абзац из Word") && n.InnerText.Contains("Первый") && n.InnerText.Contains("Второй"));
 
         var table = Assert.Single(body.ElementChildren().Where(n => n.Name == "table"));
         var rows = table.Descendants().Where(n => n.Name == "row").ToList();
@@ -79,6 +81,72 @@ public sealed class PasteFromWordTests : IDisposable
 
         var errors = new DitaValidator { CheckStyleRules = false }.Validate(document).Where(i => i.Severity == IssueSeverity.Error).ToList();
         Assert.True(errors.Count == 0, string.Join("; ", errors.Select(e => e.Message)));
+        window.Close();
+    }
+
+    /// <summary>Текст и список из Word вставляются в строку у курсора, не создавая новых блоков.</summary>
+    [AvaloniaFact]
+    public void PasteHtml_FromWord_InsertsTextAndFlattenedListAtCaret_NotNewBlocks()
+    {
+        var (window, author, document) = Show(Text, _root);
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        var editor = author.EditorFor(p)!;
+        editor.FocusEditor("Начало.".Length);
+        Dispatcher.UIThread.RunJobs();
+
+        var html = """
+            <!--StartFragment--><p>Первый <b>жирный</b></p>
+            <ol><li>Раз</li><li>Два <a href="https://example.com">сайт</a></li></ol><!--EndFragment-->
+            """;
+        Assert.True(author.PasteHtml(html));
+        author.FlushPendingEdits();
+
+        Assert.Single(document.Root.Descendants().Where(n => n.Name == "p"));
+        Assert.DoesNotContain(p.Descendants(), n => n.Name is "ol" or "ul" or "li");
+        Assert.Contains(p.Descendants(), n => n.Name == "b" && n.InnerText == "жирный");
+        Assert.Contains(p.Descendants(), n => n.Name == "xref" && n.GetAttribute("href") == "https://example.com");
+        Assert.StartsWith("Начало.Первый жирный Раз Два", p.InnerText);
+        window.Close();
+    }
+
+    /// <summary>Таблица из Word разделяет абзац в позиции курсора: текст до курсора остаётся, после — уходит в новый абзац.</summary>
+    [AvaloniaFact]
+    public void PasteHtml_FromWord_TableAtCaretSplitsParagraphAtCursor()
+    {
+        var (window, author, document) = Show("<concept id=\"c\"><title>Т</title><conbody><p>До ПОСЛЕ</p></conbody></concept>", _root);
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        author.EditorFor(p)!.FocusEditor(3); // между «До » и «ПОСЛЕ»
+        Dispatcher.UIThread.RunJobs();
+
+        var html = "<!--StartFragment--><p>Вставка</p><table><tr><td>A</td></tr></table><!--EndFragment-->";
+        Assert.True(author.PasteHtml(html));
+        author.FlushPendingEdits();
+
+        var body = document.Root.FirstElement("conbody")!;
+        var children = body.ElementChildren().ToList();
+        Assert.Equal(new[] { "p", "table", "p" }, children.Select(n => n.Name).ToArray());
+        Assert.Contains("До Вставка", children[0].InnerText);
+        Assert.Contains("A", children[1].InnerText);
+        Assert.Equal("ПОСЛЕ", children[2].InnerText.Trim());
+        window.Close();
+    }
+
+    /// <summary>Картинка внутри абзаца из Word остаётся изображением в том же абзаце у курсора.</summary>
+    [AvaloniaFact]
+    public void PasteHtml_FromWord_ImageInsideParagraph_RemainsImageAtCaret()
+    {
+        var (window, author, document) = Show(Text, _root);
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        author.EditorFor(p)!.FocusEditor("Начало.".Length);
+        Dispatcher.UIThread.RunJobs();
+        var png = Convert.ToBase64String(Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        var html = $"<p>Текст <img src=\"data:image/png;base64,{png}\" alt=\"Схема\"> конец</p>";
+        Assert.True(author.PasteHtml(html));
+        author.FlushPendingEdits();
+        Assert.Single(document.Root.Descendants().Where(n => n.Name == "p"));
+        Assert.Single(p.Descendants().Where(n => n.Name == "image"));
+        Assert.Contains("Текст", p.InnerText);
         window.Close();
     }
 

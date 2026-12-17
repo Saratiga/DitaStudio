@@ -525,8 +525,9 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return true;
     }
 
-    /// <summary>Вставляет блоки (копии из буфера) в <paramref name="parent"/> на позицию <paramref name="index"/> среди всех детей одним шагом отмены.</summary>
-    public bool InsertBlocks(DitaNode parent, int index, IReadOnlyList<DitaNode> blocks)
+    /// <summary>Вставляет блоки (копии из буфера) в <paramref name="parent"/> на позицию <paramref name="index"/> среди всех детей одним шагом отмены.
+    /// <paramref name="pushUndo"/> — делать ли снимок отмены: вставка из Word уже сделала его один раз на всю операцию (текст + блоки).</summary>
+    public bool InsertBlocks(DitaNode parent, int index, IReadOnlyList<DitaNode> blocks, bool pushUndo = true)
     {
         if (Document is null || blocks.Count == 0)
         {
@@ -534,7 +535,10 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         FlushPendingEdits();
-        BeforeStructuralEdit(Loc.T("Msg_PasteBlocks0", blocks.Count));
+        if (pushUndo)
+        {
+            BeforeStructuralEdit(Loc.T("Msg_PasteBlocks0", blocks.Count));
+        }
         for (var i = 0; i < blocks.Count; i++)
         {
             parent.Insert(Math.Min(index + i, parent.Children.Count), blocks[i]);
