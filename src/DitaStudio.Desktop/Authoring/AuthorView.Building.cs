@@ -419,6 +419,13 @@ public sealed partial class AuthorView
             _ => HorizontalAlignment.Stretch
         };
         editor.MinWidth = editor.HorizontalAlignment == HorizontalAlignment.Stretch ? 0 : 40;
+
+        // Выравнивание по ширине (Task 6): основной текст «Автора» растягивается, заголовки/таблицы/
+        // явное выравнивание — нет. ShouldJustify принимает токен «align-justify», а AlignmentOf
+        // возвращает CSS-значение «justify» — приводим.
+        var alignment = TextFormatting.AlignmentOf(aligned);
+        editor.JustifyParagraph = TextPresentationRules.ShouldJustify(node, alignment == "justify" ? "align-justify" : alignment);
+
         if (TextFormatting.SizeOf(sized) is { } points)
         {
             editor.FontSize = points * 4.0 / 3;

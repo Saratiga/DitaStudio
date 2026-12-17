@@ -66,6 +66,7 @@ public sealed class BlockEditor : TextEditor
     private readonly InlineContent _content;
     private bool _syncing;
     private bool _dirty;
+    private bool _justifyParagraph;
     private List<Misspelling>? _misspellings;
 
     // TextEditor стилизуется темой AvaloniaEdit по своему типу — наследник берёт ту же тему.
@@ -173,6 +174,10 @@ public sealed class BlockEditor : TextEditor
             }
         };
         ActualThemeVariantChanged += (_, _) => TextArea.TextView.Redraw();
+
+        // Регистрируем TextArea.TextView, чтобы обёртка TextFormatter могла по источнику текста
+        // найти свой BlockEditor и выровнять его строки по ширине (см. JustifyingTextFormatter).
+        JustifyingTextFormatter.Register(TextArea.TextView, this);
     }
 
     private bool _pointerPlacesCaret;
@@ -215,6 +220,23 @@ public sealed class BlockEditor : TextEditor
     public event EventHandler? Focused;
 
     public int PlainTextLength => Document.TextLength;
+
+    /// <summary>Выравнивать ли текст блока по ширине. Ставится из <c>TextPresentationRules.ShouldJustify</c>
+    /// при построении «Автора»: основной текст — да, заголовки/таблицы/явное выравнивание — нет.</summary>
+    public bool JustifyParagraph
+    {
+        get => _justifyParagraph;
+        set
+        {
+            if (_justifyParagraph == value)
+            {
+                return;
+            }
+
+            _justifyParagraph = value;
+            TextArea.TextView.Redraw();
+        }
+    }
 
     // ------------------------------------------------------------ синхронизация с моделью
 

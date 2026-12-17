@@ -31,6 +31,8 @@ public partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // Выравнивание по ширине в «Авторе»: подменяем TextFormatter до создания окна.
+            Authoring.JustifyingTextFormatter.Install();
             var window = new MainWindow();
             desktop.MainWindow = window;
             desktop.Exit += (_, _) => Preview.CefHost.Shutdown();
