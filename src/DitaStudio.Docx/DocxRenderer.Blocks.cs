@@ -84,10 +84,28 @@ public sealed partial class DocxRenderer
     private bool IsInlineElement(DitaNode node) =>
         _catalog.Get(node.Name)?.Display is DisplayKind.Inline or DisplayKind.Empty;
 
-    private IEnumerable<OpenXmlCompositeElement> RenderBlock(DitaNode node, int level) =>
-        Include(node) && PagePlacement.Of(node) is { } place
-            ? PlacedOnPage(RenderBlockCore(node, level), place)
-            : RenderBlockCore(node, level);
+    private IEnumerable<OpenXmlCompositeElement> RenderBlock(DitaNode node, int level)
+    {
+        if (!Include(node) || VisibleContent.IsSkippable(node))
+        {
+            yield break; // пустая строка не попадает в DOCX (пустой p, пункт списка, примечание)
+        }
+
+        if (PagePlacement.Of(node) is { } place)
+        {
+            foreach (var block in PlacedOnPage(RenderBlockCore(node, level), place))
+            {
+                yield return block;
+            }
+
+            yield break;
+        }
+
+        foreach (var block in RenderBlockCore(node, level))
+        {
+            yield return block;
+        }
+    }
 
     /// <summary>
     /// Блок на отдельном листе: свой раздел Word с вертикальным выравниванием страницы (vAlign)

@@ -91,6 +91,7 @@ public sealed class CoreTests
     [Fact] public void AdvancedRenderingTests() => Run(CoreChecks.AdvancedRenderingTests);
     [Fact] public void ImageSizeFormatsTests() => Run(CoreChecks.ImageSizeFormatsTests);
     [Fact] public void HtmlRendererMiscTests() => Run(CoreChecks.HtmlRendererMiscTests);
+    [Fact] public void VisibleContentTests() => Run(CoreChecks.VisibleContentTests);
     [Fact] public void ListAndStepsDispatchTests() => Run(CoreChecks.ListAndStepsDispatchTests);
     [Fact] public void FileSafetyTests() => Run(CoreChecks.FileSafetyTests);
     [Fact] public void XmlSafetyTests() => Run(CoreChecks.XmlSafetyTests);

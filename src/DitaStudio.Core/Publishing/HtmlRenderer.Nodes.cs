@@ -36,6 +36,12 @@ public sealed partial class HtmlRenderer
             return string.Empty;
         }
 
+        // Пустая строка (пустой p, пункт списка, примечание) не выводится ни в HTML, ни в предпросмотре.
+        if (VisibleContent.IsSkippable(node))
+        {
+            return string.Empty;
+        }
+
         // Блок на отдельном листе: обёртка раскладывается по листу только при печати (Assets.Css).
         if (PagePlacement.Of(node) is { } place)
         {
