@@ -144,6 +144,7 @@ public sealed class CoreTests
     [Fact] public void PagePlacementTests() => Run(CoreChecks.PagePlacementTests);
     [Fact] public void RemarksTests() => Run(CoreChecks.RemarksTests);
     [Fact] public void ParagraphFormattingTests() => Run(CoreChecks.ParagraphFormattingTests);
+    [Fact] public void TextPresentationTests() => Run(CoreChecks.TextPresentationTests);
 
     private void Run(Action section)
     {

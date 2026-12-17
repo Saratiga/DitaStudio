@@ -127,7 +127,8 @@ public static class DocxStyleCatalog
             // заголовки, ячейки и титул (в HTML правило для p их тоже не касается).
             new(Normal, "Normal", DocxStyleKind.Paragraph, null, new DocxStyleProps(),
                 new[] { "body", "html", "main", "article", ":root" }),
-            new(BodyText, "Body Text", DocxStyleKind.Paragraph, Normal, new DocxStyleProps(),
+            new(BodyText, "Body Text", DocxStyleKind.Paragraph, Normal,
+                new DocxStyleProps { Align = "both" },
                 new[] { "p", ".p" }),
             new(Title, "Title", DocxStyleKind.Paragraph, Normal,
                 P(p => { p.FontSizePt = 28; p.Bold = true; p.SpaceAfterPt = 12; }),

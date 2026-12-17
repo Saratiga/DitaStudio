@@ -131,6 +131,18 @@ nav.toc.toc-inline li > .page { flex: 0 0 auto; min-width: 2em; text-align: righ
 .topic-chunk.page-break-before { break-before: page; page-break-before: always; }
 .topic-chunk.page-break-none { break-before: auto; page-break-before: auto; }
 .unknown-element { border-left: 3px solid #c0392b; padding-left: 8px; }
+/* Выравнивание по ширине основного текста (см. TextPresentationRules). Правило в базовом слое:
+   CSS из «Автора» (TextFormatting.Css) и пользовательский CSS подключаются позже и переопределяют его;
+   @align ячеек выводится inline-стилем и тоже сильнее. */
+main p, main li, main dd, main dt, main .shortdesc, main .cmd {
+  text-align: justify;
+}
+main h1, main h2, main h3, main h4, main h5, main h6,
+main .title, main figcaption, main table, main table *,
+main pre, main .codeblock, main .screen, main .msgblock,
+main .toc, main .related-links, main .index-terms {
+  text-align: left;
+}
 @media print {
   aside.toc, .pager { display: none; }
   main { max-width: none; padding: 0; }
