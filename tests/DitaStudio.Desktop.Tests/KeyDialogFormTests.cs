@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
 using DitaStudio.Core.Project;
 using DitaStudio.Desktop.Services;
@@ -30,7 +31,7 @@ public sealed class KeyDialogFormTests : IDisposable
     private static T Named<T>(Control root, string name) where T : Control =>
         root.GetLogicalDescendants().OfType<T>().Single(c => c.Name == name);
 
-    [Fact]
+    [AvaloniaFact]
     public void Switching_Kind_Twice_DoesNotReparentOrThrow_AndKeepsValues()
     {
         var project = new DitaProject(_root);
@@ -52,7 +53,7 @@ public sealed class KeyDialogFormTests : IDisposable
         Assert.Equal("topic.dita", result.Href);
     }
 
-    [Fact]
+    [AvaloniaFact]
     public void EditingNonTextKey_KeepsValues_Description_AndGlossaryHint()
     {
         var project = new DitaProject(_root);
@@ -72,7 +73,7 @@ public sealed class KeyDialogFormTests : IDisposable
         Assert.False(form.GlossaryHint.IsVisible);
     }
 
-    [Fact]
+    [AvaloniaFact]
     public void Description_IsReturnedInResult_AndEmptyDescriptionIsOmitted()
     {
         var project = new DitaProject(_root);
