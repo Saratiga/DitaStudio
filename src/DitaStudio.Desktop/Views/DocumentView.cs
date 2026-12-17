@@ -208,6 +208,7 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
         DirtyChanged?.Invoke(this, EventArgs.Empty);
         ModelChanged?.Invoke(this, EventArgs.Empty); // панель «Правки» обновляется по ходу правок, без кнопки «Обновить»
         _live?.NotifyChanged();
+        _preview.NotifyChanged();
     }
 
     // ------------------------------------------------------------ исходный код
