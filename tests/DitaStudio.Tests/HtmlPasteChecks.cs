@@ -104,4 +104,46 @@ internal static partial class CoreChecks
             .Where(issue => issue.Severity == IssueSeverity.Error).ToList();
         Check(errors.Count == 0, "вставленные блоки допустимы в теле топика: " + string.Join("; ", errors.Select(e => e.Message)));
     }
+
+    internal static void HtmlPasteFlattenTests()
+    {
+        Section("Вставка из Word: списки превращаются в обычные абзацы");
+
+        var html = """
+            <p>До списка</p>
+            <ol><li>Первый <b>жирный</b></li><li>Второй<ul><li>Вложенный</li></ul></li></ol>
+            <ul><li>Маркер</li></ul>
+            <p>После списка</p>
+            """;
+        var blocks = HtmlToDita.Convert(html, options: new HtmlToDitaOptions(FlattenLists: true));
+        Check(blocks.All(b => b.Name == "p"),
+            "ни ul/ol/li не осталось: " + string.Join(",", blocks.Select(b => b.Name)));
+        Check(blocks.Select(b => b.InnerText).SequenceEqual(new[]
+            { "До списка", "Первый жирный", "Второй", "Вложенный", "Маркер", "После списка" }),
+            "тексты пунктов сохранены в порядке чтения: " + string.Join(" | ", blocks.Select(b => b.InnerText)));
+        Check(blocks[1].Descendants().Any(n => n.Name == "b" && n.InnerText == "жирный"),
+            "оформление внутри пункта сохранено");
+
+        var linked = HtmlToDita.Convert(
+            "<p>См. <a href=\"https://example.com/docs\">документацию</a> и <a name=\"anchor\">якорь</a></p>",
+            options: new HtmlToDitaOptions(FlattenLists: true))[0];
+        var xref = linked.Descendants().FirstOrDefault(n => n.Name == "xref");
+        Check(xref is not null && xref.GetAttribute("href") == "https://example.com/docs" &&
+              xref.GetAttribute("scope") == "external" && xref.GetAttribute("format") == "html" &&
+              xref.InnerText == "документацию",
+            "ссылка Word становится xref с href/scope/format и текстом");
+        Check(!linked.Descendants().Any(n => n.Name == "xref" && n.InnerText == "якорь"),
+            "a без href остаётся обычным текстом");
+
+        var table = HtmlToDita.Convert(
+            "<table><tr><td><ul><li>В ячейке</li></ul></td></tr></table>",
+            options: new HtmlToDitaOptions(FlattenLists: true))[0];
+        var entry = table.Descendants().First(n => n.Name == "entry");
+        Check(entry.ElementChildren().All(n => n.Name == "p") &&
+              entry.ElementChildren().Single().InnerText == "В ячейке",
+            "список внутри ячейки тоже стал обычным абзацем");
+
+        var normal = HtmlToDita.Convert("<ul><li>Пункт</li></ul>");
+        Check(normal.Count == 1 && normal[0].Name == "ul", "режим по умолчанию сохраняет список");
+    }
 }

@@ -6,6 +6,9 @@ using DitaStudio.Core.Model;
 
 namespace DitaStudio.Core.Editing;
 
+/// <summary>Режим преобразования HTML из буфера (Word): списки — обычными абзацами.</summary>
+public sealed record HtmlToDitaOptions(bool FlattenLists = false);
+
 /// <summary>
 /// Разбор HTML из буфера обмена (Word, Writer, браузер) в блоки DITA. Поддерживается то, ради чего копируют из
 /// текстового процессора: абзацы, маркированные и нумерованные списки с вложенностью, таблицы с объединёнными ячейками
@@ -34,9 +37,109 @@ public static class HtmlToDita
     /// <summary>
     /// Блоки DITA из HTML. <paramref name="imageResolver"/> получает адрес картинки из буфера (<c>data:</c> или файл) и
     /// возвращает путь для <c>href</c>; null — картинка не сохранилась, она пропускается.
+    /// <paramref name="options"/> задаёт режим вставки (например, списки из Word — обычными абзацами).
     /// </summary>
-    public static IReadOnlyList<DitaNode> Convert(string html, Func<string, string?>? imageResolver = null) =>
-        new Parser(Fragment(html), imageResolver).Parse();
+    public static IReadOnlyList<DitaNode> Convert(string html,
+        Func<string, string?>? imageResolver = null, HtmlToDitaOptions? options = null)
+    {
+        var blocks = new Parser(Fragment(html), imageResolver).Parse();
+        return options?.FlattenLists == true ? FlattenLists(blocks) : blocks;
+    }
+
+    /// <summary>
+    /// Разворачивает списки <c>ul</c>/<c>ol</c> в обычные абзацы: каждый пункт (включая вложенные списки и списки
+    /// внутри ячеек таблиц) становится <c>p</c>, сохраняя inline-оформление и порядок чтения.
+    /// </summary>
+    private static IReadOnlyList<DitaNode> FlattenLists(IReadOnlyList<DitaNode> blocks) => FlattenChildren(blocks);
+
+    /// <summary>Строит список детей, разворачивая каждый <c>ul</c>/<c>ol</c> в последовательность <c>p</c> и рекурсивно
+    /// обрабатывая остальные контейнеры.</summary>
+    private static List<DitaNode> FlattenChildren(IReadOnlyList<DitaNode> children)
+    {
+        var result = new List<DitaNode>();
+        foreach (var child in children)
+        {
+            FlattenInto(child, result);
+        }
+
+        return result;
+    }
+
+    /// <summary>Узел в плоский результат: список — абзацами, контейнер — рекурсивно, текст — как есть.</summary>
+    private static void FlattenInto(DitaNode node, List<DitaNode> output)
+    {
+        if (node.Kind != NodeKind.Element)
+        {
+            output.Add(node);
+            return;
+        }
+
+        if (node.Name is "ul" or "ol")
+        {
+            FlattenList(node, output);
+            return;
+        }
+
+        // Контейнер (p, entry, note, li вне списка, table, row, …): ul/ol среди детей заменяем на абзацы,
+        // остальных детей обрабатываем рекурсивно, сохраняя порядок.
+        var children = FlattenChildren(node.Children);
+        foreach (var child in node.Children.ToList())
+        {
+            node.Remove(child);
+        }
+
+        foreach (var child in children)
+        {
+            node.Add(child);
+        }
+
+        output.Add(node);
+    }
+
+    /// <summary>Список: каждый пункт становится <c>p</c>, вложенные списки разворачиваются сразу после своего абзаца.</summary>
+    private static void FlattenList(DitaNode list, List<DitaNode> output)
+    {
+        foreach (var item in list.ElementChildren())
+        {
+            if (item.Name is not ("li" or "sli" or "choice"))
+            {
+                continue;
+            }
+
+            var paragraph = DitaNode.Element("p");
+            var pending = false;
+            foreach (var child in item.Children.ToList())
+            {
+                if (child.Kind == NodeKind.Element && child.Name is "ul" or "ol")
+                {
+                    FlushParagraph(paragraph, output, ref pending);
+                    FlattenList(child, output);
+                    continue;
+                }
+
+                paragraph.Add(child);
+                pending = true;
+            }
+
+            FlushParagraph(paragraph, output, ref pending);
+        }
+    }
+
+    /// <summary>Добавляет собранный абзац в результат, если в нём есть видимое содержимое.</summary>
+    private static void FlushParagraph(DitaNode paragraph, List<DitaNode> output, ref bool pending)
+    {
+        if (!pending)
+        {
+            return;
+        }
+
+        pending = false;
+        if (paragraph.ElementChildren().Any() ||
+            paragraph.InnerText.Replace("\u00A0", string.Empty).Trim().Length > 0)
+        {
+            output.Add(paragraph);
+        }
+    }
 
     /// <summary>Кусок HTML для разбора: Word кладёт свою разметку между <c>&lt;!--StartFragment--&gt;</c> и <c>&lt;!--EndFragment--&gt;</c>.</summary>
     private static string Fragment(string html)
@@ -547,6 +650,37 @@ public static class HtmlToDita
 
         private void PushInline(string name, string attributes)
         {
+            // Ссылка <a href="…">: xref с href; абсолютный адрес — ещё scope="external" и format="html".
+            // Без href обёртку не создаём — текст внутри обработается как обычный.
+            if (name == "a")
+            {
+                var href = Attribute(attributes, "href");
+                if (string.IsNullOrEmpty(href))
+                {
+                    return;
+                }
+
+                if (_block is null)
+                {
+                    StartBlock("p");
+                }
+
+                var xref = DitaNode.Element("xref");
+                xref.SetAttribute("href", href);
+                if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    href.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                    href.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+                {
+                    xref.SetAttribute("scope", "external");
+                    xref.SetAttribute("format", "html");
+                }
+
+                (_inline.Count > 0 ? _inline.Peek() : _block!).Add(xref);
+                _inline.Push(xref);
+                _spanDepth.Push(1);
+                return;
+            }
+
             var wrappers = new List<string>();
             switch (name)
             {
