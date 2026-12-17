@@ -13,8 +13,8 @@ namespace DitaStudio.Desktop.Services;
 // Окно «Перекрёстная ссылка» — как в Word: «Тип ссылки» и «Вставить ссылку на» сверху, ниже — документ и список целей.
 public sealed partial class AvaloniaDialogService
 {
-    /// <summary>Строка выпадающего списка: значение и подпись.</summary>
-    private sealed record Choice<T>(T Value, string Title)
+    /// <summary>Строка списка: значение, подпись и необязательная серая строка под ней.</summary>
+    private sealed record Choice<T>(T Value, string Title, string? Subtitle = null)
     {
         public override string ToString() => Title;
     }

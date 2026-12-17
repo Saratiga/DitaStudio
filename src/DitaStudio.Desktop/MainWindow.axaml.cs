@@ -367,7 +367,7 @@ public partial class MainWindow : Window
     }
 
     private void OnKeyDoubleTapped(object? sender, TappedEventArgs e) =>
-        ViewModel.ProjectPanel.OpenSelectedKeyCommand.Execute(null);
+        ViewModel.ProjectPanel.InsertSelectedKeyCommand.Execute(null);
 
     private void OnIssueDoubleTapped(object? sender, TappedEventArgs e) =>
         ViewModel.Validation.OpenSelectedIssueCommand.Execute(null);

@@ -21,6 +21,7 @@ public partial class ProjectViewModel : ObservableObject
     private readonly ExternalChangeWatcher _externalChanges;
     private readonly MapViewModel _map;
     private readonly ProjectFileOperations _fileOps;
+    private readonly InsertViewModel _insert;
 
     public ObservableCollection<KeyDefinition> Keys { get; } = new();
 
@@ -48,7 +49,7 @@ public partial class ProjectViewModel : ObservableObject
         }
     }
 
-    public ProjectViewModel(ShellContext context, DocumentsViewModel documents, AutoRecovery recovery, ExternalChangeWatcher externalChanges, MapViewModel map, ProjectFileOperations fileOps)
+    public ProjectViewModel(ShellContext context, DocumentsViewModel documents, AutoRecovery recovery, ExternalChangeWatcher externalChanges, MapViewModel map, ProjectFileOperations fileOps, InsertViewModel insert)
     {
         _shell = context.Shell;
         _workspace = context.Workspace;
@@ -59,6 +60,7 @@ public partial class ProjectViewModel : ObservableObject
         _externalChanges = externalChanges;
         _map = map;
         _fileOps = fileOps;
+        _insert = insert;
 
         // Ключи могли измениться где-то ещё (сохранение, внешняя правка, перенос файла) — список перечитывается.
         _workspace.KeysChanged += (_, _) => RefreshKeysList();
@@ -248,12 +250,13 @@ public partial class ProjectViewModel : ObservableObject
         ScopedKeysHintText = string.Join(" ", hints);
     }
 
+    /// <summary>Вставляет keyref выбранного в списке ключа в текущий текст (двойной щелчок по строке ключей).</summary>
     [RelayCommand]
-    private void OpenSelectedKey()
+    private void InsertSelectedKey()
     {
-        if (SelectedKey is { ResolvedPath: { } path } && File.Exists(path))
+        if (SelectedKey is { } key)
         {
-            _documents.OpenDocument(path);
+            _insert.InsertKeyDefinition(key);
         }
     }
 

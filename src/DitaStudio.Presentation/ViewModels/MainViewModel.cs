@@ -107,12 +107,12 @@ public partial class MainViewModel : ObservableObject, IShellState
         Search = new SearchViewModel(context, Documents);
         var fileOps = new ProjectFileOperations(context, Documents);
         Map = new MapViewModel(context, Documents, Search, fileOps);
-        ProjectPanel = new ProjectViewModel(context, Documents, Recovery, ExternalChanges, Map, fileOps);
+        Insert = new InsertViewModel(context, Documents);
+        ProjectPanel = new ProjectViewModel(context, Documents, Recovery, ExternalChanges, Map, fileOps, Insert);
 
         Help = new HelpViewModel(context, Documents);
         Validation = new ValidationViewModel(context, Documents);
         Publish = new PublishViewModel(context, Documents, Map);
-        Insert = new InsertViewModel(context, Documents);
         SidePanels = new SidePanelsViewModel(context, Documents, Insert);
         Changes = new ChangesViewModel(context, Documents);
         Weather = new WeatherViewModel(context.Ui.Platform);

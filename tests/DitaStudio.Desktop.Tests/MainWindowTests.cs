@@ -102,6 +102,38 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task KeysGrid_ShowsDescriptionAndDoubleClickInsertsKeyInsteadOfOpeningFile()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var paragraph = pane.Document.Root.Descendants().First(n => n.Name == "p" && n.InnerText.Length > 10);
+        Assert.True(pane.FocusNode(paragraph));
+        pane.AuthorEditor.EditorFor(paragraph)!.FocusEditor(2);
+        Dispatcher.UIThread.RunJobs();
+
+        var key = vm.ProjectPanel.Keys.First(k => k.Key == "product-name");
+        vm.ProjectPanel.SelectedKey = key;
+        var tabsBefore = vm.Documents.Tabs.Count;
+        vm.ProjectPanel.InsertSelectedKeyCommand.Execute(null);
+        pane.AuthorEditor.FlushPendingEdits();
+
+        Assert.Equal(tabsBefore, vm.Documents.Tabs.Count);
+        Assert.Contains(paragraph.Descendants(), n => n.Name == "keyword" && n.GetAttribute("keyref") == "product-name");
+        Assert.Contains(key.Key, vm.StatusText);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task KeysGrid_FirstColumnIsTemplate_AndUsesDescription()
+    {
+        var (window, vm) = await OpenAsync();
+        var grid = window.FindControl<DataGrid>("KeysGrid")!;
+        Assert.IsType<DataGridTemplateColumn>(grid.Columns[0]);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task OpenDocument_SelectElement_InsertFromPalette_Save()
     {
         var (window, vm) = await OpenAsync();

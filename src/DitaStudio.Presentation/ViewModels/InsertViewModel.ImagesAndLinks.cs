@@ -266,9 +266,8 @@ public partial class InsertViewModel
     [RelayCommand]
     private async Task InsertKey()
     {
-        var pane = _docs.Current;
         var project = _workspace.Project;
-        if (pane is null || project is null)
+        if (project is null || _docs.Current is null)
         {
             return;
         }
@@ -280,23 +279,34 @@ public partial class InsertViewModel
         }
 
         var key = await _ui.Dialogs.PickKeyAsync(project);
-        if (key is null)
+        if (key is not null)
         {
-            return;
+            InsertKeyDefinition(key);
+        }
+    }
+
+    /// <summary>Вставляет keyref выбранного ключа в позицию курсора в «Авторе».</summary>
+    public bool InsertKeyDefinition(KeyDefinition key)
+    {
+        var pane = _docs.Current;
+        if (pane is null)
+        {
+            _shell.StatusText = Loc.T("Msg_NoKeysInProject");
+            return false;
         }
 
         pane.Mode = EditorMode.Author;
         var element = DitaNode.Element(key.ReferenceElement);
         element.SetAttribute("keyref", key.Key);
-
         if (!pane.Author.InsertInlineNode(element))
         {
             _shell.StatusText = Loc.T("Msg_PutTheCursorInTheText");
-            return;
+            return false;
         }
 
         _docs.RefreshAllTabTitles();
         _shell.StatusText = Loc.T("Msg_KeyInserted0", key.Key);
+        return true;
     }
 
     [RelayCommand]

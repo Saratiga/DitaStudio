@@ -601,7 +601,18 @@
                         </StackPanel>
                         <DataGrid Name="KeysGrid" ItemsSource="{Binding ProjectPanel.Keys}" SelectedItem="{Binding ProjectPanel.SelectedKey}" DoubleTapped="OnKeyDoubleTapped">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="{loc:Tr Col_Key}" Width="110" Binding="{Binding Key}" />
+                                <DataGridTemplateColumn Header="{loc:Tr Col_Key}" Width="170">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="4,2">
+                                                <TextBlock Text="{Binding Key}" />
+                                                <TextBlock Text="{Binding Description}" FontSize="10.5"
+                                                           Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"
+                                                           IsVisible="{Binding Description, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="{loc:Tr Col_Target}" Width="160" Binding="{Binding Href}" />
                             </DataGrid.Columns>
                         </DataGrid>

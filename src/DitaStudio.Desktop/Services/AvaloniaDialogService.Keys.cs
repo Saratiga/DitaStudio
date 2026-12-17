@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using DitaStudio.Core.Localization;
@@ -63,24 +64,39 @@ public sealed partial class AvaloniaDialogService
         return await ShowAsync(window) ? result : null;
     }
 
-    /// <summary>Окно выбора ключа проекта: фильтр + список «имя — значение/цель»; двойной щелчок выбирает.</summary>
+    /// <summary>Окно выбора ключа проекта: фильтр + список «имя — значение/цель» (описание серым под именем); двойной щелчок выбирает.</summary>
     public async Task<KeyDefinition?> PickKeyAsync(DitaProject project)
     {
         var keys = project.Keys.Values
             .OrderBy(k => k.Key, StringComparer.Ordinal)
-            .Select(k => new Choice<KeyDefinition>(k, DescribeKey(k)))
+            .Select(k => new Choice<KeyDefinition>(k, k.Key, DescribeKey(k)))
             .ToList();
 
         var filter = new TextBox { Padding = new Thickness(4, 3, 4, 3), Margin = new Thickness(0, 0, 0, 8) };
         filter.Watermark = Loc.T("Key_PickFilter");
-        var list = new ListBox { MinHeight = 220 };
+        var list = new ListBox
+        {
+            MinHeight = 220,
+            ItemTemplate = new FuncDataTemplate<Choice<KeyDefinition>>((choice, _) =>
+            {
+                var row = new StackPanel { Margin = new Thickness(2) };
+                row.Children.Add(new TextBlock { Text = choice?.Title, TextWrapping = TextWrapping.Wrap });
+                if (!string.IsNullOrEmpty(choice?.Subtitle))
+                {
+                    row.Children.Add(Muted(new TextBlock { Text = choice.Subtitle, FontSize = 11, TextWrapping = TextWrapping.Wrap }));
+                }
+
+                return row;
+            })
+        };
 
         void Refill()
         {
             var query = (filter.Text ?? string.Empty).Trim();
             list.ItemsSource = query.Length == 0
                 ? keys
-                : keys.Where(c => c.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+                : keys.Where(c => c.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                  (c.Subtitle ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
         filter.TextChanged += (_, _) => Refill();
@@ -109,18 +125,23 @@ public sealed partial class AvaloniaDialogService
         return await ShowAsync(window) ? result : null;
     }
 
+    /// <summary>Серая строка под именем ключа в списке выбора: описание (если есть), ниже — имя и значение/цель.</summary>
     private static string DescribeKey(KeyDefinition key)
     {
+        string target;
         if (key.IsImage)
         {
-            return $"🖼 {key.Key} — {key.Href}";
+            target = $"🖼 {key.Key} — {key.Href}";
         }
-
-        if (!string.IsNullOrEmpty(key.Href))
+        else if (!string.IsNullOrEmpty(key.Href))
         {
-            return $"{key.Key} — {key.Href}";
+            target = $"{key.Key} — {key.Href}";
+        }
+        else
+        {
+            target = string.IsNullOrEmpty(key.KeyText) ? key.Key : $"{key.Key} — {key.KeyText}";
         }
 
-        return string.IsNullOrEmpty(key.KeyText) ? key.Key : $"{key.Key} — {key.KeyText}";
+        return string.IsNullOrEmpty(key.Description) ? target : $"{key.Description} · {target}";
     }
 }
