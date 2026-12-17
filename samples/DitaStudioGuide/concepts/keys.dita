@@ -14,11 +14,17 @@
       <codeph>product-name</codeph>.</p>
     <p>Ключи корневой области всех карт проекта видны на вкладке <uicontrol>Ключи</uicontrol>
       слева: имя и цель (файл или адрес). Список пересобирается при сохранении карты.</p>
+    <p>У ключа может быть необязательное описание: в карте оно хранится в
+      <codeph>topicmeta/shortdesc</codeph> и показывается серым под именем ключа на вкладке
+      <uicontrol>Ключи</uicontrol> и в окне <uicontrol>Вставить ключ</uicontrol> (поиск там идёт и по
+      описанию). Двойной щелчок по строке ключа вставляет ссылку на него в текст открытого
+      документа — текстовый ключ как <codeph>keyword</codeph>, картинку как <codeph>image</codeph>,
+      остальные как <codeph>xref</codeph> — и не открывает связанный файл.</p>
     <fig>
       <title>Вкладка «Ключи»</title>
       <image href="../images/screens/keys-tab.png" placement="break">
         <alt>Вкладка «Ключи» со столбцами «Ключ» и «Цель»: glossary-api — glossary/api.dita,
-          product-name без цели</alt>
+          product-name без цели; под именем product-name серым написано описание ключа</alt>
       </image>
     </fig>
 
@@ -26,6 +32,19 @@
       <title>Как определить и использовать ключ</title>
       <p>Ключ определяет атрибут <parmname>keys</parmname> — обычно на <codeph>keydef</codeph> в
         карте. Одно определение может задавать несколько имён через пробел.</p>
+      <p>Ключ можно создать и через диалог: кнопка <uicontrol>Создать ключ…</uicontrol> на вкладке
+        <uicontrol>Ключи</uicontrol> (или <uicontrol>Добавить ключ…</uicontrol> в меню карты). В окне —
+        имя, необязательное <uicontrol>Описание</uicontrol>, <uicontrol>Тип ключа</uicontrol> и значение;
+        <uicontrol>Изменить…</uicontrol> открывает выбранный ключ любого типа с его значениями и
+        описанием. Тип в диалоге можно переключать сколько угодно раз подряд — введённые значения не
+        теряются.</p>
+      <fig>
+        <title>Диалог «Создать ключ»: имя, описание, тип и значение</title>
+        <image href="../images/screens/key-dialog.png" placement="break">
+          <alt>Окно «Создать ключ» с заполненными именем product-name, описанием «Название продукта
+            во всех руководствах», типом «Текст» и значением «Пример 2.0»</alt>
+        </image>
+      </fig>
       <simpletable relcolwidth="2* 5* 4*">
         <sthead>
           <stentry>Что хранит</stentry>
@@ -57,7 +76,8 @@
         <strow>
           <stentry>Термин глоссария</stentry>
           <stentry><codeph>&lt;keydef keys="plc" href="glossary/plc.dita"/&gt;</codeph></stentry>
-          <stentry><codeph>&lt;abbreviated-form keyref="plc"/&gt;</codeph></stentry>
+          <stentry><codeph>&lt;abbreviated-form keyref="plc"/&gt;</codeph> — термин;
+            <codeph>&lt;xref keyref="plc"/&gt;</codeph> — ссылка на статью</stentry>
         </strow>
         <strow>
           <stentry>Общий фрагмент</stentry>
@@ -66,10 +86,31 @@
             <codeph>id="warning"</codeph></stentry>
         </strow>
       </simpletable>
+      <p><b>Термин глоссария.</b> Термин глоссария — отдельная статья глоссария
+        (<codeph>glossentry</codeph>) с термином (<codeph>glossterm</codeph>) и определением
+        (<codeph>glossdef</codeph>). Ключ указывает на файл такой статьи; при
+        <parmname>keyref</parmname> в тексте подставляется термин. В диалоге при выборе типа
+        «Термин глоссария» показывается эта же подсказка. В тексте
+        <codeph>&lt;abbreviated-form keyref="plc"/&gt;</codeph> выводит термин (или аббревиатуру из
+        <codeph>glossAcronym</codeph>/<codeph>glossAbbreviation</codeph>), а
+        <codeph>&lt;xref keyref="plc"/&gt;</codeph> — ссылку на статью.</p>
+      <fig>
+        <title>Тип «Термин глоссария»: файл статьи и подсказка в диалоге</title>
+        <image href="../images/screens/key-dialog-glossary.png" placement="break">
+          <alt>Окно «Создать ключ» с типом «Термин глоссария», полем «Топик глоссария» и подсказкой:
+            статья glossentry с термином glossterm и определением glossdef, ключ указывает на файл,
+            при keyref подставляется термин</alt>
+        </image>
+      </fig>
       <p>Текст ключа берётся из <codeph>topicmeta/keywords/keyword</codeph>, а если его нет — из
         <codeph>topicmeta/navtitle</codeph>. В режиме «Автор» атрибут
         <parmname>keyref</parmname> ставится на вкладке «Атрибуты»: выделите элемент, выберите
         <parmname>keyref</parmname> в списке «Добавить атрибут» и впишите имя ключа.</p>
+      <p>Быстрее вставить ключ командой <menucascade><uicontrol>Вставка</uicontrol>
+        <uicontrol>Ключ…</uicontrol></menucascade> или двойным щелчком по строке ключа на вкладке
+        <uicontrol>Ключи</uicontrol>: на место курсора встанет пустой элемент с
+        <parmname>keyref</parmname> — <codeph>keyword</codeph>, <codeph>xref</codeph> или
+        <codeph>image</codeph>.</p>
     </section>
 
     <section id="rules">

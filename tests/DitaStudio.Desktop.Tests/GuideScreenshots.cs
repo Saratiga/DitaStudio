@@ -477,8 +477,6 @@ public sealed class GuideScreenshots : IDisposable
 
         SelectTab(window, "Карта");
         Shot(window, "map-tab", Guide.Both, crop: new Rect(0, 110, 300, 420));
-        SelectTab(window, "Ключи");
-        Shot(window, "keys-tab", Guide.Both, crop: new Rect(0, 110, 300, 400));
         SelectTab(window, "Проект");
 
         // Нижняя панель повыше — в списках проверки и поиска видно больше строк.
@@ -612,6 +610,64 @@ public sealed class GuideScreenshots : IDisposable
         {
             PluginRegistry.Load(Path.Combine(plugins, "..", "none")); // остальные тесты — без плагинов
         }
+    }
+
+    /// <summary>Ключи: серое описание под именем ключа, диалог создания и подсказка типа «Термин глоссария».</summary>
+    [AvaloniaFact]
+    public async Task KeyDialogs()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        // Описание ключа — в копии учебного проекта (сам samples/GuideSample не меняется).
+        var map = Path.Combine(_project, "guide.ditamap");
+        var mapText = File.ReadAllText(map);
+        var keyAt = mapText.IndexOf("<keydef keys=\"product-name\">", StringComparison.Ordinal);
+        var keywordsAt = mapText.IndexOf("<keywords>", keyAt, StringComparison.Ordinal);
+        var lineStart = mapText.LastIndexOf('\n', keywordsAt) + 1;
+        var indent = mapText[lineStart..keywordsAt];
+        File.WriteAllText(map, mapText.Insert(lineStart, indent + "<shortdesc>Название продукта во всех руководствах</shortdesc>\n"));
+
+        var (window, vm) = await OpenAsync();
+        SelectTab(window, "Ключи");
+        Shot(window, "keys-tab", Guide.Both, crop: new Rect(0, 110, 300, 400));
+
+        // Диалог «Создать ключ»: имя, описание и значение текстового ключа.
+        var creating = vm.Dialogs.CreateKeyAsync(vm.Project!, null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        Named<TextBox>(dialog, "KeyNameBox").Text = "product-name";
+        Named<TextBox>(dialog, "KeyDescriptionBox").Text = "Название продукта во всех руководствах";
+        Named<TextBox>(dialog, "KeyValueBox").Text = "Пример 2.0";
+        Dispatcher.UIThread.RunJobs();
+        Shot(dialog, "key-dialog", Guide.Both);
+        dialog.Close();
+        Dispatcher.UIThread.RunJobs();
+        await creating;
+
+        // Тип «Термин глоссария»: вместо полей текста — файл статьи и подсказка о glossentry.
+        var creatingGlossary = vm.Dialogs.CreateKeyAsync(vm.Project!, null);
+        Dispatcher.UIThread.RunJobs();
+        dialog = Assert.Single(window.OwnedWindows);
+        Named<TextBox>(dialog, "KeyNameBox").Text = "glossary-api";
+        Named<TextBox>(dialog, "KeyDescriptionBox").Text = "Статья глоссария об API";
+        Named<ComboBox>(dialog, "KeyKindBox").SelectedIndex = 4;
+        Named<TextBox>(dialog, "GlossaryPathBox").Text = "glossary/api.dita";
+        Dispatcher.UIThread.RunJobs();
+        // Окно подбирало высоту по старому составу полей — после появления подсказки задаём её явно.
+        dialog.SizeToContent = SizeToContent.Manual;
+        dialog.Height = 400;
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        Shot(dialog, "key-dialog-glossary", Guide.Expert);
+        dialog.Close();
+        Dispatcher.UIThread.RunJobs();
+        await creatingGlossary;
+
+        Close(window);
     }
 
     /// <summary>Публикация: меню, условия, CSS, оформление DOCX, параметры страницы, XLIFF.</summary>

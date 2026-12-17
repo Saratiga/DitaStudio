@@ -35,6 +35,7 @@
     <topicref href="tasks/insert-elements.dita"/>
     <topicref href="tasks/tables.dita"/>
     <topicref href="tasks/validate-and-search.dita"/>
+    <topicref href="concepts/preview.dita"/>
     <topicref href="tasks/publish.dita">
       <topicref href="concepts/docx-styling.dita"/>
     </topicref>

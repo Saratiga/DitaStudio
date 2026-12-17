@@ -32,11 +32,17 @@
         <cmd>Изображение: <menucascade><uicontrol>Вставка</uicontrol><uicontrol>Изображение…</uicontrol></menucascade>.</cmd>
         <info><p>Сначала вопрос: <uicontrol>Да</uicontrol> — рисунок <codeph>fig</codeph> с
           названием и номером после текущего блока, <uicontrol>Нет</uicontrol> —
-          <codeph>image</codeph> в строке у курсора. Относительный <parmname>href</parmname>
+          <codeph>image</codeph> без нумерации. Относительный <parmname>href</parmname>
           подставляется сам, заготовку <parmname>alt</parmname> нужно заполнить.
           <menucascade><uicontrol>Вставка</uicontrol><uicontrol>Оформить изображение как
           рисунок</uicontrol></menucascade> переносит уже стоящий в абзаце
-          <codeph>image</codeph> в <codeph>fig</codeph>.</p></info>
+          <codeph>image</codeph> в <codeph>fig</codeph>.</p>
+          <p>Картинка без нумерации встаёт в строку, только если курсор действительно в тексте.
+          Иначе это новый абзац <codeph>p</codeph> с картинкой: в отмеченное чёртой место (перед
+          блоком или между блоками), после текущего блока, а если сразу там нельзя — в конец
+          ближайшего подходящего предка (например, раздела). Когда места нет, редактор сообщает об
+          этом в строке состояния и не меняет документ. Картинка из буфера вставляется так же;
+          правая кнопка по ней — <uicontrol>Рисунок с нумерацией</uicontrol>.</p></info>
       </step>
       <step>
         <cmd>Свойства изображения: щёлкните по картинке.</cmd>
@@ -101,7 +107,16 @@
           пустом элементе — как <keyword keyref="product-name"/> в этом руководстве.</cmd>
         <info><p>Текст ключа подставляется только в пустой элемент: если написать текст внутри
           тега с <parmname>keyref</parmname>, он останется как есть и ключ подставлен не
-          будет. Подробнее — <xref href="../concepts/keys.dita">Ключи</xref>.</p></info>
+          будет. Вставить ключ можно командой <menucascade><uicontrol>Вставка</uicontrol>
+          <uicontrol>Ключ…</uicontrol></menucascade> или двойным щелчком по строке ключа на вкладке
+          «Ключи» — на место курсора встанет <codeph>keyword</codeph>, <codeph>xref</codeph> или
+          <codeph>image</codeph>. Двойной щелчок не открывает связанный файл.</p>
+          <p>У ключа может быть необязательное описание (<codeph>topicmeta/shortdesc</codeph>): оно
+          видно серым под именем ключа на вкладке «Ключи» и в окне «Вставить ключ», поиск там идёт и
+          по описанию. Тип «Термин глоссария» указывает на отдельную статью (<codeph>glossentry</codeph>)
+          с термином и определением; термин в тексте подставляет
+          <codeph>&lt;abbreviated-form keyref="…"/&gt;</codeph>. Подробнее —
+          <xref href="../concepts/keys.dita">Ключи</xref>.</p></info>
       </step>
       <step>
         <cmd>Сноска (<codeph>fn</codeph>): выберите <menucascade><uicontrol>Вставка</uicontrol>
