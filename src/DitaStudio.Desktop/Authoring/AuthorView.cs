@@ -46,6 +46,10 @@ public sealed partial class AuthorView : UserControl
     private Border? _currentBorder;
     private IDisposable? _currentBorderBinding;
 
+    // Корневой заголовок топика и последнее обработанное (сообщённое) значение — единый учёт смены заголовка.
+    private DitaNode? _rootTitleNode;
+    private string? _handledRootTitle;
+
     public AuthorView()
     {
         InitializeBlockSelection();
@@ -184,6 +188,8 @@ public sealed partial class AuthorView : UserControl
     public void Load(DitaDocument document)
     {
         Document = document;
+        _rootTitleNode = document.Root.FirstElement("title");
+        _handledRootTitle = _rootTitleNode is null ? null : NormalizedTitle(_rootTitleNode);
         Rebuild();
     }
 
@@ -470,6 +476,18 @@ public sealed partial class AuthorView : UserControl
         {
             editor.Flush();
         }
+    }
+
+    /// <summary>Фиксирует правку заголовка и сообщает о ней один раз на каждое завершённое изменение.</summary>
+    public void CommitTitleIfChanged()
+    {
+        if (Document is null) return;
+        FlushPendingEdits();
+        if (_rootTitleNode is null || _handledRootTitle is null) return;
+        var current = NormalizedTitle(_rootTitleNode);
+        if (current == _handledRootTitle) return;
+        _handledRootTitle = current;
+        RootTitleCommitted?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Записывает несохранённый текст блоков в модель для «живого» предпросмотра, не закрывая правку (см. <see cref="BlockEditor.FlushForPreview"/>).</summary>

@@ -225,6 +225,7 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
             if (ReferenceEquals(removed, tabs[0]))
             {
                 _author.FlushPendingEdits();
+                _author.CommitTitleIfChanged();
             }
             else if (ReferenceEquals(removed, tabs[1]))
             {
@@ -284,6 +285,7 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
             Document.DoctypeSystemId = parsed.DoctypeSystemId;
             Document.IsDirty = true;
             _author.Rebuild();
+            _author.CommitTitleIfChanged();
             RaiseDirty();
             return null;
         }
@@ -299,6 +301,7 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
         {
             case EditorMode.Author:
                 _author.FlushPendingEdits();
+                _author.CommitTitleIfChanged();
                 return null;
             case EditorMode.Source:
                 return ApplySourceToModel();

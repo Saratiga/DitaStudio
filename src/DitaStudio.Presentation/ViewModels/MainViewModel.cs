@@ -78,6 +78,9 @@ public partial class MainViewModel : ObservableObject, IShellState
     public InsertViewModel Insert { get; }
     public MapViewModel Map { get; }
 
+    /// <summary>Операции над файлами проекта (переименование, перенос, удаление) — общие для дерева, карты и тестов.</summary>
+    public ProjectFileOperations FileOperations { get; }
+
     // Правая панель (атрибуты, палитра, структура).
     public SidePanelsViewModel SidePanels { get; }
 
@@ -105,10 +108,10 @@ public partial class MainViewModel : ObservableObject, IShellState
         Recovery = new AutoRecovery(context, Documents);
         ExternalChanges = new ExternalChangeWatcher(context, Documents);
         Search = new SearchViewModel(context, Documents);
-        var fileOps = new ProjectFileOperations(context, Documents);
-        Map = new MapViewModel(context, Documents, Search, fileOps);
+        FileOperations = new ProjectFileOperations(context, Documents);
+        Map = new MapViewModel(context, Documents, Search, FileOperations);
         Insert = new InsertViewModel(context, Documents);
-        ProjectPanel = new ProjectViewModel(context, Documents, Recovery, ExternalChanges, Map, fileOps, Insert);
+        ProjectPanel = new ProjectViewModel(context, Documents, Recovery, ExternalChanges, Map, FileOperations, Insert);
 
         Help = new HelpViewModel(context, Documents);
         Validation = new ValidationViewModel(context, Documents);

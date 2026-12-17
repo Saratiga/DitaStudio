@@ -188,6 +188,52 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task RenameByTitle_UsesCurrentPath_UpdatesTabsAndNotifiesOnce()
+    {
+        var (window, vm) = await OpenAsync();
+        var oldFile = Path.Combine(_project, "concepts", "about.dita");
+        var pane = (DocumentView)vm.OpenDocument!(oldFile)!;
+        Dispatcher.UIThread.RunJobs();
+        pane.Document.Root.FirstElement("title")!.SetText("Новое имя раздела");
+        var calls = 0;
+        Task<bool> Confirm(string title, string question, string detail)
+        {
+            calls++;
+            return Task.FromResult(true);
+        }
+
+        await vm.FileOperations.QueueTitleCommittedAsync(pane, Confirm);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(1, calls);
+        Assert.False(File.Exists(oldFile));
+        Assert.True(File.Exists(pane.FilePath));
+        Assert.Contains(pane.FilePath!, vm.Documents.Panes.Keys);
+        Assert.DoesNotContain(oldFile, vm.Documents.Panes.Keys);
+        Assert.Contains(vm.Documents.Tabs, t => string.Equals(t.FullPath, pane.FilePath, StringComparison.OrdinalIgnoreCase));
+
+        // Повторный вызов с тем же заголовком не должен снова спрашивать/падать.
+        await vm.FileOperations.QueueTitleCommittedAsync(pane, Confirm);
+        Assert.Equal(1, calls);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task RenameByTitle_MissingFile_DoesNotThrow_AndReportsStatus()
+    {
+        var (window, vm) = await OpenAsync();
+        var file = Path.Combine(_project, "concepts", "about.dita");
+        var pane = (DocumentView)vm.OpenDocument!(file)!;
+        pane.Document.Root.FirstElement("title")!.SetText("Новое имя без файла");
+        File.Delete(file);
+        var calls = 0;
+        await vm.FileOperations.QueueTitleCommittedAsync(pane, (_, _, _) => { calls++; return Task.FromResult(true); });
+        Assert.Equal(0, calls);
+        Assert.Contains("не найден", vm.StatusText, StringComparison.OrdinalIgnoreCase);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task CreatedTopic_GoesIntoMap_AfterSelectedNode()
     {
         var (window, vm) = await OpenAsync();

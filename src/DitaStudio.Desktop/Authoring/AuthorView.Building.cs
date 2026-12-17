@@ -457,16 +457,14 @@ public sealed partial class AuthorView
             RefreshFootnotes();
             DropEmptyShortdesc(node);
         };
-        // Вопрос о переименовании файла — только если текст заголовка на выходе отличается от того, что был при входе.
-        string? titleAtFocus = null;
+        // Вопрос о переименовании файла — через единый учёт заголовка: уход фокуса из корневого
+        // title фиксирует завершённую правку (сравнение с последним обработанным значением — в CommitTitleIfChanged).
         var isRootTitle = node.Name == "title" && Document is not null && ReferenceEquals(node.Parent, Document.Root);
-        editor.GotFocusRecorded += (_, _) => titleAtFocus = isRootTitle ? NormalizedTitle(node) : null;
         editor.EditCommitted += (_, _) =>
         {
-            if (isRootTitle && titleAtFocus is not null && titleAtFocus != NormalizedTitle(node))
+            if (isRootTitle)
             {
-                titleAtFocus = NormalizedTitle(node);
-                RootTitleCommitted?.Invoke(this, EventArgs.Empty);
+                CommitTitleIfChanged();
             }
         };
         editor.ChipClicked += (_, e) => EditChip(e.Node, e.Control, editor);

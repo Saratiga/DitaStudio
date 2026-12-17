@@ -96,6 +96,29 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
+    public void RootTitle_CommittedOncePerCompletedChange_AndNotLostAfterRebuild()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Старый</title><conbody><p>Текст.</p></conbody></concept>");
+        var events = 0;
+        author.RootTitleCommitted += (_, _) => events++;
+        var title = document.Root.FirstElement("title")!;
+        Focus(window, author, title, title.InnerText.Length);
+        window.KeyTextInput(" Новый");
+        Dispatcher.UIThread.RunJobs();
+
+        author.CommitTitleIfChanged();
+        Assert.Equal(1, events);
+        author.CommitTitleIfChanged();
+        Assert.Equal(1, events);
+
+        author.Rebuild(title);
+        author.CommitTitleIfChanged();
+        Assert.Equal(1, events); // тот же заголовок повторно не спрашиваем
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Enter_SplitsParagraph_KeepingBold_AndMovesCaret()
     {
         var (window, author, document, undo) = Show();

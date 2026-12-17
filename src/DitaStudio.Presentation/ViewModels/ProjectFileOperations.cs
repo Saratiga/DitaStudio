@@ -26,8 +26,29 @@ public sealed class ProjectFileOperations
         _hooks = context.Hooks;
         _documents = documents;
 
-        // Фокус ушёл из изменённого заголовка топика — предложить переименовать файл.
-        documents.RootTitleCommitted += pane => _ = OfferRenameByTitleAsync(pane);
+        // Фокус ушёл из изменённого заголовка топика — предложить переименовать файл (через сериализованную очередь).
+        documents.RootTitleCommitted += pane => _ = QueueTitleCommittedAsync(pane);
+    }
+
+    // Сериализованная очередь обработки смены заголовка: переименования не пересекаются.
+    private readonly SemaphoreSlim _titleGate = new(1, 1);
+
+    /// <summary>
+    /// Ставит запрос переименования по заголовку в очередь: параллельные правки заголовков обрабатываются по одной,
+    /// без гонок за файлы и вкладки. <paramref name="confirm"/> — тестовый ответчик (заголовок, вопрос, подробности).
+    /// </summary>
+    public async Task QueueTitleCommittedAsync(IDocumentView pane,
+        Func<string, string, string, Task<bool>>? confirm = null)
+    {
+        await _titleGate.WaitAsync();
+        try
+        {
+            await OfferRenameByTitleAsync(pane, confirm);
+        }
+        finally
+        {
+            _titleGate.Release();
+        }
     }
 
     /// <summary>Переименовывает/переносит файл с запросом нового имени и обновлением ссылок.</summary>
@@ -55,13 +76,29 @@ public sealed class ProjectFileOperations
     /// Фокус ушёл из изменённого заголовка топика: спрашивает, переименовать ли файл по новому заголовку
     /// (имя строится так же, как при создании документа), и при согласии переименовывает его с обновлением
     /// ссылок по всему проекту. Отказ запоминается до следующего изменения заголовка.
+    /// <paramref name="confirm"/> — тестовый ответчик (заголовок, вопрос, подробности).
     /// </summary>
-    public async Task OfferRenameByTitleAsync(IDocumentView pane)
+    public async Task OfferRenameByTitleAsync(IDocumentView pane, Func<string, string, string, Task<bool>>? confirm = null)
     {
         var project = pane.FilePath is { } titlePath ? _workspace.ProjectOf(titlePath) ?? _workspace.Project : _workspace.Project;
-        if (project is null || pane.FilePath is not { } path || project.FindFile(path) is not { } file ||
+        if (project is null || pane.FilePath is not { } path ||
+            pane.Document.Root.FirstElement("title") is null ||
             DitaCatalog.Default.Get(pane.Document.Root.Name)?.IsTopicType != true)
         {
+            return;
+        }
+
+        // Файл должен существовать: после Scan повторно проверяем, и без файла диалог не показываем.
+        var file = project.FindFile(path);
+        if (file is null || !File.Exists(file.FullPath))
+        {
+            project.Scan();
+            file = project.FindFile(path);
+        }
+
+        if (file is null || !File.Exists(file.FullPath))
+        {
+            _shell.StatusText = Loc.T("Core_FileNotFound0", path);
             return;
         }
 
@@ -97,8 +134,9 @@ public sealed class ProjectFileOperations
             return;
         }
 
-        var agreed = await _ui.Dialogs.ConfirmAsync(Loc.T("Msg_TopicTitle"),
-            Loc.T("Msg_TheTopicTitleWasChangedRename", file.RelativePath, newRelative) +
+        var ask = confirm ?? ((msgTitle, question, detail) => _ui.Dialogs.ConfirmAsync(msgTitle, question + detail));
+        var agreed = await ask(Loc.T("Msg_TopicTitle"),
+            Loc.T("Msg_TheTopicTitleWasChangedRename", file.RelativePath, newRelative),
             Loc.T("Msg_ReferencesToItInTheProject"));
         if (!agreed)
         {
@@ -107,6 +145,7 @@ public sealed class ProjectFileOperations
         }
 
         await MoveFileToAsync(file, newRelative);
+        _renameDeclined.Remove(path);
     }
 
     /// <summary>Переносит файл на новый относительный путь и обновляет ссылки на него по всему проекту.</summary>
@@ -122,6 +161,19 @@ public sealed class ProjectFileOperations
         if (string.Equals(newFull, file.FullPath, StringComparison.OrdinalIgnoreCase))
         {
             return;
+        }
+
+        // Исходный файл мог исчезнуть (внешняя правка, удаление): пересканировать и найти его заново; без файла — статус, вкладки не трогаем.
+        if (!File.Exists(file.FullPath))
+        {
+            project.Scan();
+            if (project.FindFile(file.FullPath) is not { } rescanned || !File.Exists(rescanned.FullPath))
+            {
+                _shell.StatusText = Loc.T("Core_FileNotFound0", file.FullPath);
+                return;
+            }
+
+            file = rescanned;
         }
 
         if (File.Exists(newFull))
@@ -147,6 +199,19 @@ public sealed class ProjectFileOperations
         catch (IOException ex)
         {
             await _ui.Dialogs.MessageAsync(Loc.T("Msg_MoveFile"), ex.Message);
+            return;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            await _ui.Dialogs.MessageAsync(Loc.T("Msg_MoveFile"), ex.Message);
+            return;
+        }
+
+        // Перенос не состоялся, а исходного файла уже нет: пересканировать, сообщить и выйти без исключения.
+        if (result.ChangedDocuments.Count == 0 && !File.Exists(file.FullPath))
+        {
+            project.Scan();
+            _shell.StatusText = Loc.T("Core_FileNotFound0", file.FullPath);
             return;
         }
 
