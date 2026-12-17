@@ -211,7 +211,11 @@ public static class PagedPreview
           var CONTAINERS = /^(DIV|SECTION|ARTICLE|ASIDE|NAV|UL|OL|DL|BLOCKQUOTE|FIGURE|TABLE|THEAD|TBODY|TFOOT)$/;
           var HEADINGS = /^H[1-6]$/;
           var sheet, content, main, stack, placed, sheets = [], footnotes, anchorPages = {};
-          var zoomMode = 'fit', manualZoom = 1, lastContent = null;
+          var zoomMode = 'fit', manualZoom = 1, lastContent = null, appliedZoom = 1;
+          // Пул листов и снимок верхнеуровневых блоков для инкрементальной раскладки: sheetPool — переиспользуемые
+          // .sheet; lastTopBlocks[i] — { html, page, fresh } блока srcMain[i]; blockPages/blockEndPage — фактические
+          // страницы начала и конца блока; currentTop — раскладываемый сейчас верхнеуровневый блок (или -1).
+          var sheetPool = [], poolIndex = 0, blockPages = [], blockEndPage = [], lastTopBlocks = [], currentTop = -1, topLeadingText = false;
 
           // Сноски публикации (список в конце топика) уходят из текста: каждая встаёт внизу листа со ссылкой на неё.
           function extractFootnotes() {
@@ -281,9 +285,19 @@ public static class PagedPreview
           }
 
           function newSheetElement() {
-            var s = document.createElement('div');
-            s.className = 'sheet';
-            s.innerHTML = '<div class="head"></div><div class="content"><main></main></div><div class="foot"></div>';
+            var s;
+            if (poolIndex < sheetPool.length) {
+              // Лист из пула очищаем: содержимое, колонтитулы и классы (кроме базового .sheet).
+              s = sheetPool[poolIndex];
+              s.className = 'sheet';
+              s.removeAttribute('style');
+              s.innerHTML = '<div class="head"></div><div class="content"><main></main></div><div class="foot"></div>';
+            } else {
+              s = document.createElement('div');
+              s.className = 'sheet';
+              s.innerHTML = '<div class="head"></div><div class="content"><main></main></div><div class="foot"></div>';
+            }
+            poolIndex++;
             pagesEl.appendChild(s);
             sheets.push(s);
             if (sheets.length % 2 === 0) { s.classList.add('even'); }
@@ -319,6 +333,11 @@ public static class PagedPreview
 
           function host() { return stack.length ? stack[stack.length - 1].el : main; }
           function fits() { return content.scrollHeight <= content.clientHeight + 0.5; }
+
+          // Первая реально оставшаяся на листах часть верхнеуровневого блока — страница, с которой блок начался.
+          function markBlockStart() {
+            if (currentTop >= 0 && !blockPages[currentTop]) { blockPages[currentTop] = sheets.length; }
+          }
 
           function dropEmptyWrappers() {
             for (var i = stack.length - 1; i >= 0; i--) {
@@ -405,6 +424,7 @@ public static class PagedPreview
             parent.appendChild(headPart);
             addFootnotes(headPart);
             placed++;
+            markBlockStart();
             noteIds(headPart, sheets.length);
             return cutClone(el, best, false);
           }
@@ -414,12 +434,13 @@ public static class PagedPreview
             host().appendChild(single);
             addFootnotes(single);
             placed++;
+            markBlockStart();
             noteIds(single, sheets.length);
           }
 
           function place(node) {
             if (node.nodeType === 3) {
-              if (node.textContent.trim() !== '') { host().appendChild(node.cloneNode(true)); }
+              if (node.textContent.trim() !== '') { host().appendChild(node.cloneNode(true)); markBlockStart(); }
               return;
             }
             if (node.nodeType !== 1) { return; }
@@ -429,7 +450,7 @@ public static class PagedPreview
             var parent = host();
             parent.appendChild(clone);
             var notes = addFootnotes(clone);
-            if (fits()) { placed++; noteIds(clone, sheets.length); return; }
+            if (fits()) { placed++; markBlockStart(); noteIds(clone, sheets.length); return; }
             removeFootnotes(notes);
             parent.removeChild(clone);
 
@@ -454,7 +475,7 @@ public static class PagedPreview
                 var whole = rest.cloneNode(true);
                 host().appendChild(whole);
                 var wholeNotes = addFootnotes(whole);
-                if (fits()) { placed++; noteIds(whole, sheets.length); break; }
+                if (fits()) { placed++; markBlockStart(); noteIds(whole, sheets.length); break; }
                 removeFootnotes(wholeNotes);
                 host().removeChild(whole);
                 var more = placeHead(rest);
@@ -492,7 +513,33 @@ public static class PagedPreview
             }
           }
 
-          function placeWithHeadings(container) { placeKids(container, null); }
+          // Верхний уровень: блоки srcMain нумеруются (индекс элемента), для каждого запоминаем фактические страницы
+          // начала (markBlockStart) и конца; startIndex > 0 — инкрементальная перераскладка хвоста с этого блока.
+          function placeWithHeadings(container, startIndex) {
+            var start = startIndex || 0, idx = -1;
+            for (var c = container.firstChild; c; c = c.nextSibling) {
+              if (c.nodeType === 1) {
+                idx++;
+                if (idx < start) { continue; }
+              } else if (c.nodeType === 3) {
+                if (c.textContent.trim() === '') { continue; }
+                if (start > 0 && idx + 1 <= start) { continue; } // текст перед переразлагаемым блоком остаётся в префиксе
+                currentTop = -1;
+                place(c);
+                if (idx < 0) { topLeadingText = true; }
+                else { blockEndPage[idx] = sheets.length; }
+                continue;
+              } else { continue; }
+              if (HEADINGS.test(c.tagName) && placed > 0) {
+                var next = c.nextElementSibling;
+                if (next && !CONTAINERS.test(next.tagName) && !keepsWithNext(c, next)) { nextSheet(); }
+              }
+              currentTop = idx;
+              place(c);
+              currentTop = -1;
+              blockEndPage[idx] = sheets.length;
+            }
+          }
 
           // Подстановка полей колонтитула: {page}, {pages}, {title}, {date}.
           function substitute(text, page, total) {
@@ -572,10 +619,14 @@ public static class PagedPreview
           }
 
           // Верхняя видимая страница и смещение внутри неё (0..1) — по прокрутке окна и границам листов.
+          // offsetTop/offsetHeight не учитывают CSS-масштаб, а прокрутка окна — учитывает: переводим в пиксели прокрутки
+          // через фактически применённый zoom (иначе при zoom ≠ 1 переход к странице и восстановление позиции расходятся).
+          function sheetTop(s) { return s.offsetTop * appliedZoom; }
+          function sheetHeight(s) { return s.offsetHeight * appliedZoom; }
           function topPageInfo() {
             var top = window.pageYOffset + 1, best = 0, offset = 0;
             for (var i = 0; i < sheets.length; i++) {
-              var s = sheets[i], y = s.offsetTop, h = s.offsetHeight;
+              var s = sheets[i], y = sheetTop(s), h = sheetHeight(s);
               if (top >= y && top < y + h) { best = i; offset = (top - y) / Math.max(1, h); break; }
               if (y <= top) { best = i; offset = 0; }
             }
@@ -588,30 +639,106 @@ public static class PagedPreview
               pagesEl.style.zoom = 1;
               var w = sheets.length ? sheets[0].offsetWidth : 0;
               var k = w > 0 ? Math.min(1, (document.documentElement.clientWidth - 24) / w) : 1;
-              pagesEl.style.zoom = k > 0.1 ? k : 0.1;
+              appliedZoom = k > 0.1 ? k : 0.1;
             } else {
-              pagesEl.style.zoom = Math.max(0.25, Math.min(3, manualZoom));
+              appliedZoom = Math.max(0.25, Math.min(3, manualZoom));
             }
+            pagesEl.style.zoom = appliedZoom;
           }
 
           // Лист шире окна (узкая панель рядом с текстом) — пересчёт ширины нужен только в режиме 'fit'.
           function fit() { applyZoom(); }
 
+          // Снимок верхнеуровневых блоков после раскладки: html, страница начала и признак «страница начата с чистого
+          // листа именно этим блоком» — такой блок годится в точку перезапуска инкрементальной раскладки.
+          function rememberSourceBlocks() {
+            var sourceBlocks = [], kids = elementChildren(srcMain);
+            for (var i = 0; i < kids.length; i++) {
+              var page = blockPages[i] || 1, prevEnd = i > 0 ? (blockEndPage[i - 1] || 1) : 0;
+              sourceBlocks.push({ html: kids[i].outerHTML, page: page, fresh: i === 0 ? !topLeadingText : page > prevEnd });
+            }
+            lastTopBlocks = sourceBlocks;
+          }
+
+          // Восстановление верхней видимой страницы и смещения внутри неё после раскладки.
+          function restorePosition(pos) {
+            var target = sheets.length ? sheets[Math.min(pos.page - 1, sheets.length - 1)] : null;
+            if (target) { window.scrollTo(0, sheetTop(target) + pos.offset * sheetHeight(target)); }
+          }
+
+          // Полная раскладка: существующие .sheet уходят в пул и переиспользуются (новые создаются только при нехватке),
+          // снимок блоков обновляется, позиция и масштаб сохраняются. Ручной window.ditaPaginate() идёт этим путём.
           function paginate() {
             var pos = topPageInfo();
             pagesEl.style.zoom = 1; // измерения — в натуральную величину
-            pagesEl.innerHTML = '';
-            sheets = []; stack = [];
+            appliedZoom = 1;
+            sheetPool = Array.prototype.slice.call(pagesEl.querySelectorAll(':scope > .sheet'));
+            for (var p = 0; p < sheetPool.length; p++) {
+              if (sheetPool[p].parentNode === pagesEl) { pagesEl.removeChild(sheetPool[p]); }
+            }
+            poolIndex = 0;
+            sheets = []; stack = []; blockPages = []; blockEndPage = []; lastTopBlocks = [];
+            currentTop = -1; topLeadingText = false;
             anchorPages = {};
             extractFootnotes();
             startSheet();
-            placeWithHeadings(srcMain);
+            placeWithHeadings(srcMain, 0);
             fill();
             fillTocPages();
             applyZoom();
-            // Восстанавливаем верхнюю видимую страницу и смещение внутри неё (если листов стало меньше — последний).
-            var target = sheets.length ? sheets[Math.min(pos.page - 1, sheets.length - 1)] : null;
-            if (target) { window.scrollTo(0, target.offsetTop + pos.offset * target.offsetHeight); }
+            rememberSourceBlocks();
+            restorePosition(pos);
+          }
+
+          // Инкрементальная перераскладка после подмены текста: изменился ровно один верхнеуровневый блок — сохраняем
+          // листы до ближайшего к нему блока, начавшего чистый лист, и раскладываем только хвост. Сноски, другое число
+          // блоков, несколько правок или страница-продолжение — отказ (false) и полный пересчёт.
+          function incrementalLayout() {
+            var newBlocks = elementChildren(srcMain);
+            if (!newBlocks.length || lastTopBlocks.length !== newBlocks.length) { return false; }
+            // Значимый текст верхнего уровня (не блок) не входит в снимок блоков — с ним только полный пересчёт.
+            for (var t = srcMain.firstChild; t; t = t.nextSibling) {
+              if (t.nodeType === 3 && t.textContent.trim() !== '') { return false; }
+            }
+            if (srcMain.querySelector('.footnotes') || srcMain.querySelector('a.fn-ref') ||
+                (footnotes && Object.keys(footnotes).length)) { return false; }
+            var k = -1, diffs = 0;
+            for (var i = 0; i < newBlocks.length; i++) {
+              if (newBlocks[i].outerHTML !== lastTopBlocks[i].html) { diffs++; k = i; }
+            }
+            if (diffs !== 1) { return false; }
+            var fromBlock = -1;
+            for (var f = k; f >= 0; f--) {
+              if (lastTopBlocks[f].fresh) { fromBlock = f; break; }
+            }
+            if (fromBlock < 0) { return false; }
+            var page = lastTopBlocks[fromBlock].page;
+            if (page <= 1 || page > sheets.length) { return false; }
+            var keepPages = page - 1, pos = topPageInfo();
+            pagesEl.style.zoom = 1; // измерения — в натуральную величину, как при полной раскладке
+            appliedZoom = 1;
+            // Листы после сохранённого префикса уходят в пул (и из DOM), лишние на странице не остаются.
+            sheetPool = Array.prototype.slice.call(pagesEl.querySelectorAll(':scope > .sheet')).slice(keepPages);
+            for (var r = 0; r < sheetPool.length; r++) {
+              if (sheetPool[r].parentNode === pagesEl) { pagesEl.removeChild(sheetPool[r]); }
+            }
+            poolIndex = 0;
+            sheets = sheets.slice(0, keepPages);
+            stack = [];
+            for (var b = fromBlock; b < blockPages.length; b++) { blockPages[b] = 0; blockEndPage[b] = 0; }
+            if (fromBlock === 0) { topLeadingText = false; }
+            // Номера страниц (оглавление/якоря) сохранённого префикса остаются, остальные пересчитаются заново.
+            var keptAnchors = {};
+            for (var id in anchorPages) { if (anchorPages[id] < page) { keptAnchors[id] = anchorPages[id]; } }
+            anchorPages = keptAnchors;
+            startSheet();
+            placeWithHeadings(srcMain, fromBlock);
+            fill();
+            fillTocPages();
+            applyZoom();
+            rememberSourceBlocks();
+            restorePosition(pos);
+            return true;
           }
 
           window.addEventListener('resize', fit);
@@ -621,6 +748,9 @@ public static class PagedPreview
             if (html === lastContent) { return; } // неизменившееся тело — без пересчёта
             lastContent = html;
             srcMain.innerHTML = html;
+            // Инкрементальный путь не трогает карту сносок; при любых сносках (новых или из прошлой раскладки) — только
+            // полный пересчёт с обнулением карты.
+            if (incrementalLayout()) { return; }
             footnotes = null;
             paginate();
           };
@@ -630,7 +760,7 @@ public static class PagedPreview
           };
           window.ditaGoToPage = function (page) {
             var n = Math.max(1, Math.min(sheets.length, Number(page) || 1));
-            if (sheets.length) { window.scrollTo(0, sheets[n - 1].offsetTop); }
+            if (sheets.length) { window.scrollTo(0, sheetTop(sheets[n - 1])); }
             return n;
           };
           window.ditaCurrentPage = function () { return topPageInfo().page; };

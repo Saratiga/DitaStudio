@@ -22,6 +22,8 @@ internal static partial class CoreChecks
         Check(!api.Contains("document.getElementById(id)", StringComparison.Ordinal), "переход к якорю ищет цель только на видимых листах, не в скрытом #src");
         Check(api.Contains("ditaGoToPage(anchorPages[id])", StringComparison.Ordinal), "переход к якорю к контейнеру без видимого id идёт по странице из anchorPages");
         Check(api.Contains("lastContent", StringComparison.Ordinal), "ditaSetContent пропускает неизменившееся тело");
+        Check(api.Contains("sourceBlocks", StringComparison.Ordinal), "раскладка хранит верхнеуровневые блоки для инкрементального префикса");
+        Check(api.Contains("sheetPool", StringComparison.Ordinal), "листы переиспользуются из пула");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -566,6 +567,367 @@ public sealed class CefPreviewTests
         Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "screenshots"));
         frame?.Save(Path.Combine(AppContext.BaseDirectory, "screenshots", "live-pages-footnotes.png"));
         view.Dispose();
+        window.Close();
+    }
+
+    /// <summary>Task 15: правка одного верхнеуровневого блока переразбивает только хвост документа — число листов и текст
+    /// листов совпадают с полной раскладкой; листы префикса не пересоздаются (пул и инкрементальный путь работают).</summary>
+    [AvaloniaFact]
+    public async Task LivePagedPreview_IncrementalChange_MatchesFullRelayout()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var file = Path.Combine(root, "one.dita");
+        await File.WriteAllTextAsync(file,
+            "<topic id=\"t\"><title>Тема</title><body><p>Начало</p></body></topic>");
+        var project = new DitaProject(root);
+        project.Scan();
+        var document = DitaDocument.Load(file);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        await pane.RefreshAsync();
+
+        async Task<bool> WaitForAsync(string expression, Func<string?, bool> done)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (done(await pane.EvaluateAsync(expression)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Страница листов должна успеть загрузить скрипт раскладки, иначе первый ditaSetContent уйдёт в пустоту.
+        Assert.True(await WaitForAsync("document.documentElement.getAttribute('data-pages')",
+            value => int.TryParse(value, out var ready) && ready >= 1), "страница листов загрузилась и разложена");
+
+        var first = PagedPreview_Html(80);
+        Assert.True(pane.UpdateLiveWith(first));
+        Assert.True(await WaitForAsync("ditaPageCount()",
+            value => int.TryParse(value, out var pages) && pages > 2),
+            "исходный документ должен занимать несколько страниц");
+
+        // Инкрементальный путь сохраняет <main> первого листа нетронутым; полный — очищает лист (даже из пула) заново.
+        Assert.True(await WaitForAsync(
+            "(function(){window.__firstMain = document.querySelector('#pages .sheet .content main'); return 'arm:ok';})()",
+            value => value == "arm:ok"), "проба первого листа поставлена");
+
+        var changed = first.Replace("Абзац 40.", "ИЗМЕНЕННЫЙ_АБЗАЦ_40.");
+        Assert.True(pane.UpdateLiveWith(changed));
+        Assert.True(await WaitForAsync(
+            "'inc:' + (document.getElementById('pages').innerText.indexOf('ИЗМЕНЕННЫЙ_АБЗАЦ_40.') >= 0)",
+            value => value == "inc:true"),
+            "инкрементальное обновление должно дойти до листов");
+        Assert.True(await WaitForAsync(
+            "'same:' + (document.querySelector('#pages .sheet .content main') === window.__firstMain)",
+            value => value == "same:true"),
+            "инкрементальный путь не пересоздаёт лист с сохранённым префиксом");
+        // Снимок инкрементального результата — на странице: длинный innerText не гоняем через заголовок.
+        Assert.True(await WaitForAsync(
+            "(function(){window.__incPages = document.documentElement.getAttribute('data-pages');" +
+            "window.__incText = document.getElementById('pages').innerText;" +
+            "window.__incCount = String(ditaPageCount()); return 'snap:ok';})()",
+            value => value == "snap:ok"), "снимок инкрементальной раскладки сохранён");
+
+        // Заведомо другое промежуточное тело отключает инкрементальный путь — далее полная раскладка.
+        Assert.True(pane.UpdateLiveWith("<p>ПОЛНЫЙ_СБРОС</p>"));
+        Assert.True(await WaitForAsync("'reset:' + (document.getElementById('pages').innerText.indexOf('ПОЛНЫЙ_СБРОС') >= 0)",
+            value => value == "reset:true"),
+            "промежуточный сброс должен переразложить документ");
+        Assert.True(pane.UpdateLiveWith(changed));
+        Assert.True(await WaitForAsync(
+            "'back:' + (document.getElementById('pages').innerText.indexOf('ИЗМЕНЕННЫЙ_АБЗАЦ_40.') >= 0)",
+            value => value == "back:true"),
+            "полная раскладка должна вернуть изменённый текст");
+
+        Assert.True(await WaitForAsync(
+            "'cmp:' + [(document.documentElement.getAttribute('data-pages') === window.__incPages).toString()," +
+            "(document.getElementById('pages').innerText === window.__incText).toString()," +
+            "(String(ditaPageCount()) === window.__incCount).toString()].join('|')",
+            value => value == "cmp:true|true|true"),
+            "полная раскладка совпадает с инкрементальной: число листов и текст листов");
+        Assert.True(await WaitForAsync(
+            "'ovf:' + Array.from(document.querySelectorAll('.sheet .content')).filter(c => c.scrollHeight > c.clientHeight + 1).length",
+            value => value == "ovf:0"), "листы не переполнены");
+        pane.DisposeBrowser();
+        window.Close();
+    }
+
+    /// <summary>Task 15 (остаточные проверки Task 14): якорь скроллит видимый лист и возвращает false для неизвестного id;
+    /// переход к странице, текущая страница и восстановление позиции согласованы при ручном масштабе 2.0 и 0.25 и fit ~0.1;
+    /// неизменившееся тело не пересчитывает листы и не сбрасывает прокрутку; resize в ручном режиме не меняет масштаб.</summary>
+    [AvaloniaFact]
+    public async Task LivePagedPreview_NavigationZoomAndAnchor_Roundtrip()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var file = Path.Combine(root, "nav.dita");
+        await File.WriteAllTextAsync(file,
+            "<topic id=\"t\"><title>Тема</title><body><p>Начало</p></body></topic>");
+        var project = new DitaProject(root);
+        project.Scan();
+        var document = DitaDocument.Load(file);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        await pane.RefreshAsync();
+
+        async Task<bool> WaitForAsync(string expression, Func<string?, bool> done)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (done(await pane.EvaluateAsync(expression)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static double Number(string? text) => double.Parse(text ?? "0", CultureInfo.InvariantCulture);
+        static double? ZoomOf(string? value)
+        {
+            if (value is null)
+            {
+                return null;
+            }
+            var colon = value.IndexOf(':');
+            var bar = value.IndexOf('|');
+            return colon >= 0 && bar > colon &&
+                   double.TryParse(value[(colon + 1)..bar], NumberStyles.Float, CultureInfo.InvariantCulture, out var z) ? z : null;
+        }
+        static string PageOf(string? value)
+        {
+            var bar = value?.IndexOf('|') ?? -1;
+            return bar < 0 ? string.Empty : value![(bar + 1)..];
+        }
+        static bool ZoomPageIs(string? value, double zoom, int page) =>
+            ZoomOf(value) is { } z && Math.Abs(z - zoom) < 0.001 && PageOf(value) == page.ToString(CultureInfo.InvariantCulture);
+
+        Assert.True(await WaitForAsync("document.documentElement.getAttribute('data-pages')",
+            value => int.TryParse(value, out var ready) && ready >= 1), "страница листов загрузилась и разложена");
+
+        static string Paragraphs(int from, int to) =>
+            string.Concat(Enumerable.Range(from, to - from + 1).Select(i =>
+                $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
+        var body = Paragraphs(1, 60) + "<h2 id=\"anchor-target\">ЦЕЛЬ_ЯКОРЯ</h2>" + Paragraphs(61, 200);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitForAsync(
+            "'body:' + (document.getElementById('pages').innerText.indexOf('Абзац 200.') >= 0)",
+            value => value == "body:true"), "длинный документ разложен по листам");
+        Assert.True(await WaitForAsync("'pc:' + ditaPageCount()",
+            value => value is not null && value.StartsWith("pc:", StringComparison.Ordinal) &&
+                     int.TryParse(value[3..], out var pages) && pages >= 6), "документ занимает много листов");
+
+        // (а) Якорь: переход к видимому элементу листа прокручивает окно; неизвестный id — false.
+        Assert.True(await WaitForAsync(
+            "(function(){var ok=ditaScrollToAnchor('anchor-target');" +
+            "var el=document.querySelector('#pages [id=\"anchor-target\"]');" +
+            "if(!el){return 'anc:'+ok+'|нет-элемента';}" +
+            "var r=el.getBoundingClientRect();" +
+            "return 'anc:' + [ok, document.getElementById('pages').contains(el), r.top >= -2, r.top < window.innerHeight, " +
+            "window.pageYOffset > 0, ditaScrollToAnchor('НЕТ_ТАКОГО_ЯКОРЯ')].join('|');})()",
+            value => value == "anc:true|true|true|true|true|false"),
+            "якорь скроллит видимый лист, неизвестный id — false");
+
+        // (в) То же самое тело: ditaSetContent ничего не пересчитывает и не трогает прокрутку.
+        await pane.EvaluateAsync("ditaSetZoom(1)");
+        await pane.EvaluateAsync("ditaGoToPage(3)");
+        Assert.True(await WaitForAsync("'nav1:' + document.getElementById('pages').style.zoom + '|' + ditaCurrentPage()",
+            value => ZoomPageIs(value, 1, 3)), "переход к странице 3 при масштабе 1");
+        Assert.True(await WaitForAsync(
+            "(function(){window.__noopY = window.pageYOffset; window.__noopMain = document.querySelector('#pages .sheet .content main');" +
+            "window.__noopMain.setAttribute('data-probe','kept'); return 'nooparm:ok';})()",
+            value => value == "nooparm:ok"), "проба неизменившегося тела поставлена");
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitForAsync(
+            "'noop:' + [window.pageYOffset===window.__noopY, document.querySelector('#pages .sheet .content main')===window.__noopMain," +
+            "window.__noopMain.getAttribute('data-probe')==='kept'].join('|')",
+            value => value == "noop:true|true|true"), "неизменившееся тело не пересчитывает листы и не сбрасывает прокрутку");
+
+        // (б) Один и тот же номер страницы до и после инкрементальной перераскладки — на всех масштабах.
+        async Task AssertPageRoundtripAsync(string zoomJs, double zoom, int page, string marker, string changedBody)
+        {
+            await pane.EvaluateAsync("ditaSetZoom(" + zoomJs + ")");
+            await pane.EvaluateAsync("ditaGoToPage(" + page + ")");
+            Assert.True(await WaitForAsync("'rt:' + document.getElementById('pages').style.zoom + '|' + ditaCurrentPage()",
+                value => ZoomPageIs(value, zoom, page)), $"переход к странице {page} при масштабе {zoom}");
+            Assert.True(pane.UpdateLiveWith(changedBody));
+            Assert.True(await WaitForAsync("'txt:' + (document.getElementById('pages').innerText.indexOf('" + marker + "') >= 0)",
+                value => value == "txt:true"), "новый текст дошёл до листов: " + marker);
+            Assert.True(await WaitForAsync("'rt2:' + document.getElementById('pages').style.zoom + '|' + ditaCurrentPage()",
+                value => ZoomPageIs(value, zoom, page)), $"позиция страницы {page} восстанавливается при масштабе {zoom}");
+        }
+
+        var v1 = body.Replace("Абзац 200.", "АБЗАЦ_200.");
+        await AssertPageRoundtripAsync("2", 2.0, 3, "АБЗАЦ_200.", v1);
+
+        var v2 = v1.Replace("Абзац 199.", "АБЗАЦ_199.");
+        await AssertPageRoundtripAsync("0.25", 0.25, 3, "АБЗАЦ_199.", v2);
+
+        // Режим fit в узком окне сжимает лист примерно до 0.1.
+        await pane.EvaluateAsync("ditaSetZoom('fit')");
+        window.Width = 120;
+        string? fitZoomText = null;
+        Assert.True(await WaitForAsync(
+            "'fit:' + document.documentElement.clientWidth + '|' + document.getElementById('pages').style.zoom",
+            value =>
+            {
+                if (value is null || !value.StartsWith("fit:", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                var bar = value.IndexOf('|');
+                if (bar < 0 || !int.TryParse(value[4..bar], out var width) || width > 300 ||
+                    !double.TryParse(value[(bar + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out var z) ||
+                    z <= 0.05 || z >= 0.2)
+                {
+                    return false;
+                }
+                fitZoomText = value[(bar + 1)..];
+                return true;
+            }),
+            "в режиме fit узкое окно уменьшает лист примерно до 0.1");
+        var fitZoom = Number(fitZoomText);
+        await pane.EvaluateAsync("ditaGoToPage(3)");
+        Assert.True(await WaitForAsync("'rtf:' + document.getElementById('pages').style.zoom + '|' + ditaCurrentPage()",
+            value => ZoomPageIs(value, fitZoom, 3)), "переход к странице 3 в режиме fit");
+        var v3 = v2.Replace("Абзац 198.", "АБЗАЦ_198.");
+        Assert.True(pane.UpdateLiveWith(v3));
+        Assert.True(await WaitForAsync("'txt3:' + (document.getElementById('pages').innerText.indexOf('АБЗАЦ_198.') >= 0)",
+            value => value == "txt3:true"), "новый текст дошёл до листов в fit-масштабе");
+        Assert.True(await WaitForAsync("'rtf2:' + document.getElementById('pages').style.zoom + '|' + ditaCurrentPage()",
+            value => ZoomPageIs(value, fitZoom, 3)), "позиция страницы 3 восстанавливается в режиме fit");
+
+        // (г) Ручной масштаб переживает изменение размера окна.
+        await pane.EvaluateAsync("ditaSetZoom(2)");
+        window.Width = 700;
+        Assert.True(await WaitForAsync(
+            "'wide:' + document.documentElement.clientWidth + '|' + document.getElementById('pages').style.zoom",
+            value =>
+            {
+                if (value is null || !value.StartsWith("wide:", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                var bar = value.IndexOf('|');
+                return bar > 5 && int.TryParse(value[5..bar], out var width) && width > 300 &&
+                       double.TryParse(value[(bar + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out var z) &&
+                       Math.Abs(z - 2.0) < 0.001;
+            }), "ручной масштаб 2.0 сохраняется после изменения размера окна");
+
+        pane.DisposeBrowser();
+        window.Close();
+    }
+
+    /// <summary>Task 15: инкрементальная перераскладка документа с разрывами перед главами и оглавлением — номера страниц
+    /// в оглавлении и якоря пересчитываются, результат совпадает с полной раскладкой; ручной ditaPaginate() — всегда
+    /// полный пересчёт.</summary>
+    [AvaloniaFact]
+    public async Task LivePagedPreview_IncrementalChange_UpdatesTocPages_AndManualPaginateIsFull()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var file = Path.Combine(root, "toc.dita");
+        await File.WriteAllTextAsync(file,
+            "<topic id=\"t\"><title>Тема</title><body><p>Начало</p></body></topic>");
+        var project = new DitaProject(root);
+        project.Scan();
+        var document = DitaDocument.Load(file);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        await pane.RefreshAsync();
+
+        async Task<bool> WaitForAsync(string expression, Func<string?, bool> done)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (done(await pane.EvaluateAsync(expression)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        Assert.True(await WaitForAsync("document.documentElement.getAttribute('data-pages')",
+            value => int.TryParse(value, out var ready) && ready >= 1), "страница листов загрузилась и разложена");
+
+        static string Paragraphs(int from, int to) =>
+            string.Concat(Enumerable.Range(from, to - from + 1).Select(i =>
+                $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
+        var toc = "<nav class=\"toc\"><ul><li><a class=\"text\" href=\"#ch2\">Глава 2</a><span class=\"page\"></span></li>" +
+                  "<li><a class=\"text\" href=\"#ch3\">Глава 3</a><span class=\"page\"></span></li></ul></nav>";
+        var body = toc + "<h1 id=\"intro\">Введение</h1>" + Paragraphs(1, 30) +
+                   "<h2 id=\"ch2\" class=\"page-break-before\">Глава 2</h2>" + Paragraphs(31, 60) +
+                   "<h2 id=\"ch3\" class=\"page-break-before\">Глава 3</h2>" + Paragraphs(61, 90);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitForAsync("'pc:' + ditaPageCount()",
+            value => value is not null && value.StartsWith("pc:", StringComparison.Ordinal) &&
+                     int.TryParse(value[3..], out var pages) && pages >= 5), "документ с главами разложен по листам");
+        Assert.True(await WaitForAsync("'toc:' + Array.from(document.querySelectorAll('#pages .toc li .page')).map(p => p.textContent).join(',')",
+            value => value is not null && value.StartsWith("toc:", StringComparison.Ordinal) &&
+                     value[4..].Split(',', StringSplitOptions.RemoveEmptyEntries).Length == 2), "оглавление получило номера страниц");
+
+        Assert.True(await WaitForAsync(
+            "(function(){window.__firstMain = document.querySelector('#pages .sheet .content main'); return 'arm:ok';})()",
+            value => value == "arm:ok"), "проба первого листа поставлена");
+
+        var changed = body.Replace("Абзац 45. ", "Абзац 45. ДОБАВКА_45 " + string.Concat(Enumerable.Repeat("дополнительное слово ", 200)));
+        Assert.True(pane.UpdateLiveWith(changed));
+        Assert.True(await WaitForAsync("'inc:' + (document.getElementById('pages').innerText.indexOf('ДОБАВКА_45') >= 0)",
+            value => value == "inc:true"), "инкрементальное обновление дошло до листов");
+        Assert.True(await WaitForAsync(
+            "'same:' + (document.querySelector('#pages .sheet .content main') === window.__firstMain)",
+            value => value == "same:true"), "инкрементальный путь сохранил листы префикса");
+        Assert.True(await WaitForAsync(
+            "(function(){window.__pages = document.documentElement.getAttribute('data-pages');" +
+            "window.__text = document.getElementById('pages').innerText;" +
+            "window.__toc = Array.from(document.querySelectorAll('#pages .toc li .page')).map(p => p.textContent).join(',');" +
+            "return 'snap:ok';})()",
+            value => value == "snap:ok"), "снимок инкрементального результата сохранён");
+
+        // Ручной ditaPaginate() — всегда полная раскладка: <main> первого листа пересоздаётся, результат тот же.
+        await pane.EvaluateAsync("ditaPaginate()");
+        Assert.True(await WaitForAsync(
+            "'man:' + (document.querySelector('#pages .sheet .content main') === window.__firstMain)",
+            value => value == "man:false"), "ditaPaginate() пересчитывает листы полностью");
+        Assert.True(await WaitForAsync(
+            "'cmp:' + [(document.documentElement.getAttribute('data-pages') === window.__pages).toString()," +
+            "(document.getElementById('pages').innerText === window.__text).toString()," +
+            "(Array.from(document.querySelectorAll('#pages .toc li .page')).map(p => p.textContent).join(',') === window.__toc).toString()," +
+            "(window.__toc.split(',').length === 2 && window.__toc.split(',')[1] !== window.__toc.split(',')[0]).toString()].join('|')",
+            value => value == "cmp:true|true|true|true"), "полная раскладка совпала с инкрементальной, номера глав в оглавлении разные");
+
+        pane.DisposeBrowser();
         window.Close();
     }
 
