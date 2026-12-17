@@ -636,10 +636,14 @@ public static class PagedPreview
           window.ditaCurrentPage = function () { return topPageInfo().page; };
           window.ditaPageCount = function () { return sheets.length; };
           window.ditaScrollToAnchor = function (id) {
-            var el = document.getElementById(id);
-            if (!el) { return false; }
-            el.scrollIntoView({ block: 'start' });
-            return true;
+            // Ищем цель только на видимых листах (#pages): document.getElementById вернул бы скрытую копию из #src.
+            var all = pagesEl.querySelectorAll('[id]');
+            for (var i = 0; i < all.length; i++) {
+              if (all[i].id === id) { all[i].scrollIntoView({ block: 'start' }); return true; }
+            }
+            // У контейнеров (div, списки, таблицы) id снимается при раскладке — переходим к листу, где он начался.
+            if (id in anchorPages) { ditaGoToPage(anchorPages[id]); return true; }
+            return false;
           };
           window.ditaPaginate = paginate;
           window.ditaSetContent(INITIAL);

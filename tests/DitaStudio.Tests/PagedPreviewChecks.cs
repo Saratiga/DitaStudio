@@ -19,6 +19,8 @@ internal static partial class CoreChecks
         Check(api.Contains("window.ditaCurrentPage", StringComparison.Ordinal), "есть JS-API текущей страницы");
         Check(api.Contains("window.ditaPageCount", StringComparison.Ordinal), "есть JS-API числа страниц");
         Check(api.Contains("window.ditaScrollToAnchor", StringComparison.Ordinal), "есть JS-API перехода к якорю");
+        Check(!api.Contains("document.getElementById(id)", StringComparison.Ordinal), "переход к якорю ищет цель только на видимых листах, не в скрытом #src");
+        Check(api.Contains("ditaGoToPage(anchorPages[id])", StringComparison.Ordinal), "переход к якорю к контейнеру без видимого id идёт по странице из anchorPages");
         Check(api.Contains("lastContent", StringComparison.Ordinal), "ditaSetContent пропускает неизменившееся тело");
 
         var layout = new DocxLayout();
