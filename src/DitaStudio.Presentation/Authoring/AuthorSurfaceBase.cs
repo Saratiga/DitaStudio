@@ -184,6 +184,48 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return true;
     }
 
+    /// <summary>
+    /// Вставляет изображение без нумерации: у курсора в тексте — в строку, иначе — абзацем в выбранную точку вставки
+    /// или после текущего блока, а если там нельзя — в конец ближайшего допустимого предка. false — места нет.
+    /// </summary>
+    public bool InsertUnnumberedImage(DitaNode image)
+    {
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        // В строку — только когда курсор действительно в тексте (FormattingAtCursor() непуст);
+        // иначе InsertInlineNode вернул бы true и для выбранного блока без курсора в тексте.
+        if (FormattingAtCursor() is not null && InsertInlineNode(image))
+        {
+            return true;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Author_Insert0", "image"));
+
+        DitaNode? created = null;
+        if (InsertSlotOverride() is var (slotParent, slotIndex) && slotParent is not null)
+        {
+            created = EditCommands.InsertInto(slotParent, "p", slotIndex);
+        }
+
+        created ??= PlaceBlock(CurrentNode, "p");
+        if (created is null)
+        {
+            return false;
+        }
+
+        if (created.FirstElement("image") is null)
+        {
+            created.Add(image);
+        }
+
+        Changed(created, created.Parent);
+        return true;
+    }
+
     private static bool CanPlaceBlock(DitaNode current, string name)
     {
         var catalog = DitaCatalog.Default;

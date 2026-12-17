@@ -130,6 +130,9 @@ public interface IAuthorSurface
     /// <summary>Вставляет рисунок (блок <c>fig</c> с названием и этим изображением) после текущего блока.</summary>
     bool InsertFigure(DitaNode image) => false;
 
+    /// <summary>Вставляет изображение без нумерации в строку или в допустимый блок в месте курсора/выбранной позиции.</summary>
+    bool InsertUnnumberedImage(DitaNode image) => false;
+
     /// <summary>Выносит изображение из абзаца под курсором в рисунок <c>fig</c> с названием.</summary>
     bool WrapImageAsFigure() => false;
 

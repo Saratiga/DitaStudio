@@ -66,7 +66,7 @@ public partial class InsertViewModel
         // Там, где fig недопустим (например, в середине заголовка), изображение идёт в строку.
         if (!numbered)
         {
-            if (!pane.Author.InsertInlineNode(image))
+            if (!pane.Author.InsertUnnumberedImage(image))
             {
                 _shell.StatusText = Loc.T("Msg_PutTheCursorInTheParagraph");
                 return;

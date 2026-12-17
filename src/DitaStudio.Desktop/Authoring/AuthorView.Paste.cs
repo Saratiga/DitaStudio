@@ -56,7 +56,7 @@ public sealed partial class AuthorView
     /// </summary>
     public bool PasteImage(byte[] png, string extension = ".png")
     {
-        if (Document is null || CurrentNode is not { } current)
+        if (Document is null || CurrentNode is null)
         {
             return false;
         }
@@ -69,23 +69,13 @@ public sealed partial class AuthorView
 
         var image = DitaNode.Element("image");
         image.SetAttribute("href", href);
-        if (Surface.InsertInlineNode(image))
+        if (Surface.InsertUnnumberedImage(image))
         {
             StatusRequested?.Invoke(this, Loc.T("Author_ImagePasted0", href));
             return true;
         }
 
-        var paragraph = DitaNode.Element("p");
-        paragraph.Add(image);
-        if (BlockClipboard.FindInsertion(current, new[] { paragraph }) is not { } place ||
-            !Surface.InsertBlocks(place.Parent, place.Index, new[] { paragraph }))
-        {
-            return false;
-        }
-
-        SelectSpan(new BlockSpan(place.Parent, place.Index, place.Index), focus: true);
-        StatusRequested?.Invoke(this, Loc.T("Author_ImagePasted0", href));
-        return true;
+        return false;
     }
 
     /// <summary>Локальный путь из адреса картинки: <c>file:///C:/…</c> или обычный абсолютный путь; иначе null.</summary>
