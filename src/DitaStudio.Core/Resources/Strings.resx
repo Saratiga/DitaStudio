@@ -5593,12 +5593,12 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
     <value>The project has no keys. Create them on the Keys tab.</value>
   </data>
   <data name="Key_Description" xml:space="preserve">
-    <value>Описание</value>
+    <value>Description</value>
   </data>
   <data name="Key_DescriptionHint" xml:space="preserve">
-    <value>Показывается под именем ключа (необязательно)</value>
+    <value>Shown under the key name (optional)</value>
   </data>
   <data name="Key_GlossaryHint" xml:space="preserve">
-    <value>Термин глоссария — отдельная статья глоссария (glossentry) с термином (glossterm) и определением (glossdef). Ключ указывает на файл такой статьи; при keyref в тексте подставляется термин.</value>
+    <value>A glossary term is a separate glossary entry (glossentry) with a term (glossterm) and definition (glossdef). The key points to that entry's file; on keyref the term is substituted in text.</value>
   </data>
 </root>
