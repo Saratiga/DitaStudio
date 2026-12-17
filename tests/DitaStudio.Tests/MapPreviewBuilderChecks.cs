@@ -26,21 +26,38 @@ internal static partial class CoreChecks
             project.Scan();
 
             var publisher = new HtmlPublisher(project);
-            var preview = publisher.RenderMapPreviewInMemory(Path.Combine(root, "m.ditamap"));
+            var mapPath = Path.Combine(root, "m.ditamap");
+
+            // Построитель в памяти и заголовки ничего не пишут на диск.
+            var filesBefore = new HashSet<string>(Directory.GetFiles(root), StringComparer.OrdinalIgnoreCase);
+            var preview = publisher.RenderMapPreviewInMemory(mapPath);
+            var headings = publisher.GetMapPreviewHeadings(mapPath);
+            Check(new HashSet<string>(Directory.GetFiles(root), StringComparer.OrdinalIgnoreCase).SetEquals(filesBefore),
+                "RenderMapPreviewInMemory и GetMapPreviewHeadings не создают файлов в проекте");
+
             Check(preview.Contains("<title>Книга</title>", StringComparison.Ordinal), "HTML-предпросмотр содержит заголовок карты");
             Check(preview.Contains("Текст A", StringComparison.Ordinal) && preview.Contains("Текст B", StringComparison.Ordinal),
                 "HTML-предпросмотр содержит все топики издания");
             Check(preview.Contains("toc-inline", StringComparison.Ordinal), "оглавление издания есть в предпросмотре");
             Check(preview.Contains("href=\"#", StringComparison.Ordinal), "ссылки оглавления — внутренние якоря");
-            Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith("style", StringComparison.OrdinalIgnoreCase)),
-                "RenderMapPreviewInMemory не пишет style.css в проект");
-            var headings = publisher.GetMapPreviewHeadings(Path.Combine(root, "m.ditamap"));
             Check(headings.Count >= 2 && headings.Any(h => h.Title == "Первый") &&
                   headings.All(h => !string.IsNullOrWhiteSpace(h.Id)),
                 "заголовки карты для навигации содержат названия и якоря");
             Check(headings.Select(h => h.Title).SequenceEqual(new[] { "Первый", "Второй" }) &&
                   headings.Select(h => h.Id).SequenceEqual(new[] { "a--a", "b--b" }),
                 "якоря заголовков карты совпадают с якорями оглавления: " + string.Join(", ", headings.Select(h => h.Id)));
+
+            // Файловая обёртка RenderMapPreview: ровно один HTML, без style.css и без копий картинок (media/).
+            var mapviewDir = Path.Combine(root, "mapview");
+            var entry = publisher.RenderMapPreview(mapPath, mapviewDir);
+            var written = Directory.GetFiles(mapviewDir);
+            Check(File.Exists(entry) && string.Equals(Path.GetFileName(entry), "m.html", StringComparison.OrdinalIgnoreCase),
+                "RenderMapPreview возвращает путь к единственному файлу SafeFileName(имяФайлаКарты).html");
+            Check(written.Length == 1 && string.Equals(Path.GetFileName(written[0]), "m.html", StringComparison.OrdinalIgnoreCase),
+                "в каталоге предпросмотра ровно один файл — m.html: " + string.Join(", ", written.Select(Path.GetFileName)));
+            Check(!Directory.Exists(Path.Combine(mapviewDir, "media")), "RenderMapPreview не копирует картинки в media/");
+            Check(!written.Any(f => string.Equals(Path.GetFileName(f), "style.css", StringComparison.OrdinalIgnoreCase)),
+                "RenderMapPreview не пишет style.css");
 
             var outDir = Path.Combine(root, "out");
             var exported = publisher.Publish(Path.Combine(root, "m.ditamap"),
