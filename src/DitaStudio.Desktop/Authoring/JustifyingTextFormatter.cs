@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Avalonia;
@@ -63,7 +64,9 @@ public sealed class JustifyingTextFormatter : TextFormatter
             // Изменился внутренний API Avalonia — выравнивание не включается.
         }
 
-        _installed = true;
+        // Флаг только если подмена действительно произошла: при сбое отражения повторный Install
+        // попробует снова, а не молча потеряет выравнивание навсегда.
+        _installed = TextFormatter.Current is JustifyingTextFormatter;
     }
 
     internal static void Register(TextView view, BlockEditor editor) => Registered.AddOrUpdate(view, editor);
@@ -78,16 +81,28 @@ public sealed class JustifyingTextFormatter : TextFormatter
         if (line is not null && JustifierCtor is not null && ShouldJustify(textSource)
             && line.TextLineBreak is { TextEndOfLine: null })
         {
-            line.Justify((JustificationProperties)JustifierCtor.Invoke(new object[] { paragraphWidth }));
+            try
+            {
+                line.Justify((JustificationProperties)JustifierCtor.Invoke(new object[] { paragraphWidth }));
+            }
+            catch (Exception)
+            {
+                // Строка остаётся неоправданной, но раскладка редактора не падает.
+            }
         }
 
         return line;
     }
 
+    // Свойство «TextView» у внутреннего VisualLineTextSource ищем один раз на тип источника —
+    // раскладка строки идёт часто, повторное отражение на каждый вызов FormatLine ни к чему.
+    private static readonly ConcurrentDictionary<Type, PropertyInfo?> TextViewProperty = new();
+
     private static bool ShouldJustify(ITextSource textSource)
     {
         // VisualLineTextSource (внутренний тип AvaloniaEdit) отдаёт свой TextView публичным свойством.
-        var view = textSource.GetType().GetProperty("TextView")?.GetValue(textSource) as TextView;
+        var view = TextViewProperty.GetOrAdd(textSource.GetType(), static type => type.GetProperty("TextView"))
+            ?.GetValue(textSource) as TextView;
         return view is not null && Registered.TryGetValue(view, out var editor) && editor.JustifyParagraph;
     }
 }
