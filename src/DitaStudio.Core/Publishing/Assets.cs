@@ -132,15 +132,23 @@ nav.toc.toc-inline li > .page { flex: 0 0 auto; min-width: 2em; text-align: righ
 .topic-chunk.page-break-none { break-before: auto; page-break-before: auto; }
 .unknown-element { border-left: 3px solid #c0392b; padding-left: 8px; }
 /* Выравнивание по ширине основного текста (см. TextPresentationRules). Правило в базовом слое:
-   CSS из «Автора» (TextFormatting.Css) и пользовательский CSS подключаются позже и переопределяют его;
+   CSS из «Автора» (TextFormatting.Css) и пользовательский CSS подключаются позже и переопределяют его.
+   Классовые селекторы обёрнуты в :where() — специфичность у них нулевая, поэтому align-* и правила
+   проекта побеждают без !important. Общего main div нет: он задел бы подписи, оглавление и служебные
+   блоки — перечислены только классы контейнеров, которые HtmlRenderer выводит для основного текста.
    @align ячеек выводится inline-стилем и тоже сильнее. */
-main p, main li, main dd, main dt, main .shortdesc, main .cmd {
+main p, main li, main dd, main dt, main section, main blockquote,
+:where(main .shortdesc, main .cmd, main .note, main .abstract,
+  main .info, main .stepxmp, main .stepresult, main .steptroubleshooting, main .tutorialinfo,
+  main .div, main .bodydiv, main .conbodydiv, main .refbodydiv, main .sectiondiv, main .itemgroup,
+  main .hazard .typeofhazard, main .hazard .consequence, main .hazard .howtoavoid) {
   text-align: justify;
 }
 main h1, main h2, main h3, main h4, main h5, main h6,
 main .title, main figcaption, main table, main table *,
 main pre, main .codeblock, main .screen, main .msgblock,
-main .toc, main .related-links, main .index-terms {
+main .toc, main .toc *, main .related-links, main .related-links *,
+main .index-terms, main .index-terms * {
   text-align: left;
 }
 @media print {

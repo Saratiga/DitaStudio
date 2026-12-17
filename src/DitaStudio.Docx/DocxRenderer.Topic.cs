@@ -118,9 +118,14 @@ public sealed partial class DocxRenderer
 
                 case "abstract":
                 case "glossdef":
-                    foreach (var block in RenderChildrenBlocks(child, headingLevel))
+                    // Как и у остальных контейнеров, CSS/класс объекта (в том числе align-*) должен
+                    // действовать на синтезированные абзацы его смешанного содержимого.
+                    using (BlockScope(child))
                     {
-                        body.Append(block);
+                        foreach (var block in RenderChildrenBlocks(child, headingLevel))
+                        {
+                            body.Append(block);
+                        }
                     }
 
                     break;
