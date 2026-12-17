@@ -30,7 +30,10 @@ public enum StructureRequest
     PreviousBlock,
 
     /// <summary>Ctrl+Enter: меню допустимых элементов после текущего блока, в том числе после внешних (таблицы, div).</summary>
-    InsertAfterBlock
+    InsertAfterBlock,
+
+    /// <summary>Backspace стёр последний знак — блок опустел и должен быть удалён (если это допустимо).</summary>
+    RemoveEmptyBlockAfterBackspace
 }
 
 public sealed class StructureRequestEventArgs : EventArgs
@@ -68,6 +71,11 @@ public sealed class BlockEditor : TextEditor
     private bool _dirty;
     private bool _justifyParagraph;
     private List<Misspelling>? _misspellings;
+
+    // Backspace стёр последний знак блока: после записи пустого текста в модель блок удаляется отдельным
+    // структурным запросом (не синхронно из обработчика правки — это реентерабельная правка дерева).
+    private bool _backspaceEdit;
+    private bool _emptyBlockAfterBackspace;
 
     // TextEditor стилизуется темой AvaloniaEdit по своему типу — наследник берёт ту же тему.
     protected override Type StyleKeyOverride => typeof(TextEditor);
@@ -253,6 +261,25 @@ public sealed class BlockEditor : TextEditor
         _misspellings = null;
         _dirty = true;
         ContentChanged?.Invoke(this, EventArgs.Empty);
+
+        if (e.RemovalLength > 0 && _content.Length == 0 &&
+            _content.IsFirstSegment && _content.IsLastSegment && !_emptyBlockAfterBackspace)
+        {
+            // Блок опустел после удаления: записываем пустой текст в модель сразу (иначе обычный Delete
+            // оставил бы «последний знак» в модели до ухода фокуса). Удаление самого блока — только по Backspace.
+            _emptyBlockAfterBackspace = true;
+            Flush();
+            if (_backspaceEdit)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_content.Length == 0 && _content.IsFirstSegment && _content.IsLastSegment)
+                    {
+                        Raise(StructureRequest.RemoveEmptyBlockAfterBackspace, 0);
+                    }
+                }, DispatcherPriority.Background);
+            }
+        }
     }
 
     // Правка уже записана в модель для предпросмотра (FlushForPreview), но «закончена» она будет только с уходом фокуса.
@@ -769,6 +796,13 @@ public sealed class BlockEditor : TextEditor
 
     private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
     {
+        _backspaceEdit = e.Key == Key.Back;
+        if (_backspaceEdit)
+        {
+            _emptyBlockAfterBackspace = false;
+            Dispatcher.UIThread.Post(() => _backspaceEdit = false, DispatcherPriority.Input);
+        }
+
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
 

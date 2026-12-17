@@ -35,6 +35,7 @@ public sealed partial class AuthorView
             StructureRequest.NextBlock => MoveFocus(editor, 1),
             StructureRequest.PreviousBlock => MoveFocus(editor, -1),
             StructureRequest.InsertAfterBlock => ShowInsertMenuAfter(editor),
+            StructureRequest.RemoveEmptyBlockAfterBackspace => HandleRemoveEmptyBlockAfterBackspace(e.Node),
             _ => false
         };
     }
@@ -598,6 +599,43 @@ public sealed partial class AuthorView
 
         var offset = InlineContent.FromNode(node).Length;
         Edited(Loc.T("Author_MergeBlocks"), next.Parent!, new[] { node, next }, () => EditCommands.MergeWithPrevious(next), _ => offset);
+        return true;
+    }
+
+    /// <summary>
+    /// Backspace стёр последний знак текстового блока — блок удаляется целиком, если это допустимо по контент-модели
+    /// и не оставляет родителя без блока. Снимок отмены не делается: удаление текста уже вошло в шаг ввода
+    /// (DocumentView.OnTextChanging), отдельный структурный шаг дал бы лишний пункт отмены.
+    /// </summary>
+    private bool HandleRemoveEmptyBlockAfterBackspace(DitaNode node)
+    {
+        if (node.Parent is not { } parent || node.Name == "title" || !VisibleContent.IsEmptyTextBlock(node))
+        {
+            return false;
+        }
+
+        // Нельзя удалять единственный обязательный/последний блок: пользователю некуда будет поставить курсор.
+        var previous = EditCommands.PreviousElement(node);
+        var next = EditCommands.NextElement(node);
+        if (previous is null && next is null)
+        {
+            return false;
+        }
+
+        var names = DitaCatalog.ChildNames(parent).ToList();
+        var index = EditCommands.ElementIndexOf(parent, node);
+        var without = new List<string>(names);
+        without.RemoveAt(index);
+        var parentDef = DitaCatalog.Default.Get(parent.Name);
+        if (parentDef is null || !parentDef.Automaton.CanInsertAt(without, index, node.Name))
+        {
+            return false; // удаление нарушило бы контент-модель
+        }
+
+        node.RemoveSelf();
+        Modified();
+        var focus = previous ?? next;
+        RefreshChildren(parent, new[] { node }, focus, focus == previous ? InlineContent.FromNode(focus).Length : 0);
         return true;
     }
 

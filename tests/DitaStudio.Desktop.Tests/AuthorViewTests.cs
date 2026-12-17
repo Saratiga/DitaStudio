@@ -209,6 +209,60 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
+    public void Backspace_RemovingLastCharacter_RemovesOptionalBlock_AndFocusesPrevious()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый</p><p>X</p></conbody></concept>");
+        var p = Paragraphs(document)[1];
+        Focus(window, author, p, 1);
+
+        Press(window, Key.Back, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        var only = Assert.Single(Paragraphs(document));
+        Assert.Equal("Первый", only.InnerText);
+        Assert.Same(only, author.CurrentNode);
+        Assert.Same(author.EditorFor(only), FocusedEditor(author));
+        Assert.Equal(0, undo.Count); // текст и удаление входят в шаг ввода, а не в отдельный структурный снимок
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Backspace_DoesNotRemoveOnlyMandatoryBlock_AndDeleteDoesNotRemoveByBackspaceRule()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>X</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        Focus(window, author, p, 1);
+        Press(window, Key.Back, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("", Assert.Single(Paragraphs(document)).InnerText);
+        window.Close();
+
+        (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>X</p></conbody></concept>");
+        p = Paragraphs(document)[0];
+        Focus(window, author, p, 0);
+        Press(window, Key.Delete, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("", Assert.Single(Paragraphs(document)).InnerText);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Backspace_RemovingTextSelection_DeletesNowEmptyBlock()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый</p><p>Целиком</p></conbody></concept>");
+        var editor = Focus(window, author, Paragraphs(document)[1], 0);
+        editor.Select(0, editor.Text.Length);
+        Press(window, Key.Back, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(Paragraphs(document));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void CtrlB_WrapsSelection_CtrlSpace_ClearsIt()
     {
         var (window, author, document, undo) = Show();
