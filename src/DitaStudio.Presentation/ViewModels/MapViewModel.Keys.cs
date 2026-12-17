@@ -90,7 +90,8 @@ public partial class MapViewModel
         pane.CommitPendingEdits();
         pane.PushUndo(Loc.T("Msg_EditKey"));
 
-        var replacement = KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, key.SourceMap);
+        var replacement = KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, key.SourceMap,
+            result.Description);
         var parent = key.Source.Parent;
         var index = key.Source.IndexInParent;
         key.Source.RemoveSelf();
@@ -107,5 +108,5 @@ public partial class MapViewModel
 
     /// <summary>Превращает результат диалога в узел <c>keydef</c>; пути файлов пересчитываются относительно карты в ядре.</summary>
     private static DitaNode BuildKeydef(string mapPath, KeyCreateResult result) =>
-        KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, mapPath);
+        KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, mapPath, result.Description);
 }

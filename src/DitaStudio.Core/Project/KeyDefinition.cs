@@ -59,6 +59,16 @@ public sealed class KeyDefinition
         }
     }
 
+    /// <summary>Описание ключа из topicmeta/shortdesc — показывается под именем ключа.</summary>
+    public string? Description
+    {
+        get
+        {
+            var text = Source.FirstElement("topicmeta")?.FirstElement("shortdesc")?.InnerText.Trim();
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+    }
+
     public DitaNode? KeyContent
     {
         get
@@ -82,10 +92,11 @@ public sealed class KeyDefinition
     /// <summary>
     /// Собирает узел <c>&lt;keydef&gt;</c> для карты. <paramref name="keyword"/> — текст ключа
     /// (<c>topicmeta/keywords/keyword</c>), <paramref name="navtitle"/> — заголовок ссылки
-    /// (<c>topicmeta/navtitle</c>); остальные параметры пишутся атрибутами напрямую, пустые пропускаются.
+    /// (<c>topicmeta/navtitle</c>), <paramref name="description"/> — описание ключа
+    /// (<c>topicmeta/shortdesc</c>); остальные параметры пишутся атрибутами напрямую, пустые пропускаются.
     /// </summary>
     public static DitaNode CreateKeydef(string keys, string? href = null, string? scope = null,
-        string? format = null, string? keyword = null, string? navtitle = null)
+        string? format = null, string? keyword = null, string? navtitle = null, string? description = null)
     {
         var keydef = DitaNode.Element("keydef");
         keydef.SetAttribute("keys", keys);
@@ -104,12 +115,21 @@ public sealed class KeyDefinition
             keydef.SetAttribute("format", format);
         }
 
-        if (string.IsNullOrWhiteSpace(keyword) && string.IsNullOrWhiteSpace(navtitle))
+        var meta = DitaNode.Element("topicmeta");
+        if (!string.IsNullOrWhiteSpace(navtitle))
         {
-            return keydef;
+            var title = DitaNode.Element("navtitle");
+            title.SetText(navtitle);
+            meta.Add(title);
         }
 
-        var meta = DitaNode.Element("topicmeta");
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            var shortdesc = DitaNode.Element("shortdesc");
+            shortdesc.SetText(description.Trim());
+            meta.Add(shortdesc);
+        }
+
         if (!string.IsNullOrWhiteSpace(keyword))
         {
             var keywords = DitaNode.Element("keywords");
@@ -119,23 +139,22 @@ public sealed class KeyDefinition
             meta.Add(keywords);
         }
 
-        if (!string.IsNullOrWhiteSpace(navtitle))
+        if (meta.Children.Count > 0)
         {
-            var title = DitaNode.Element("navtitle");
-            title.SetText(navtitle);
-            meta.Add(title);
+            keydef.Add(meta);
         }
 
-        keydef.Add(meta);
         return keydef;
     }
 
     /// <summary>
     /// Собирает <c>keydef</c> по типу ключа. <paramref name="href"/> — путь файла («Топик»/«Изображение»/
     /// «Глоссарий», пересчитывается относительно <paramref name="mapPath"/>, если задан абсолютным) или внешний адрес;
-    /// <paramref name="text"/> — текст ключа («Текст»), заголовок ссылки («Топик») или текст внешней ссылки.
+    /// <paramref name="text"/> — текст ключа («Текст»), заголовок ссылки («Топик») или текст внешней ссылки;
+    /// <paramref name="description"/> — необязательное описание ключа (<c>topicmeta/shortdesc</c>).
     /// </summary>
-    public static DitaNode CreateKeydef(KeyKind kind, string keys, string? href, string? text, string? mapPath)
+    public static DitaNode CreateKeydef(KeyKind kind, string keys, string? href, string? text, string? mapPath,
+        string? description = null)
     {
         string? h = null, scope = null, format = null, keyword = null, navtitle = null;
         switch (kind)
@@ -162,7 +181,7 @@ public sealed class KeyDefinition
                 break;
         }
 
-        return CreateKeydef(keys, h, scope, format, keyword, navtitle);
+        return CreateKeydef(keys, h, scope, format, keyword, navtitle, description);
     }
 
     private static string? Relativize(string? mapPath, string? href)

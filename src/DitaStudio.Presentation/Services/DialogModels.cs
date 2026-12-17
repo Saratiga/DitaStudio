@@ -59,9 +59,10 @@ public sealed record PdfHeaderFooterResult(bool Show, string HeaderText, string 
 /// Результат окна «Создать ключ»: имя (одно или несколько через пробел), тип и значение.
 /// <see cref="Href"/> — абсолютный путь файла (топик/изображение/глоссарий; путь к карте
 /// пересчитывается вызывающим) или внешний адрес; <see cref="Text"/> — текст ключа
-/// (для «Текст»), текст ссылки (внешний адрес) или заголовок ссылки (топик).
+/// (для «Текст»), текст ссылки (внешний адрес) или заголовок ссылки (топик);
+/// <see cref="Description"/> — необязательное описание ключа (<c>topicmeta/shortdesc</c>).
 /// </summary>
-public sealed record KeyCreateResult(string Keys, KeyKind Kind, string? Href, string? Text);
+public sealed record KeyCreateResult(string Keys, KeyKind Kind, string? Href, string? Text, string? Description = null);
 
 /// <summary>Параметры абзаца: null-поля = «не задано» (значение снимается). Выравнивание — токен align-…, остальные — в pt, межстрочный — множитель.</summary>
 public sealed record ParagraphSettings(
