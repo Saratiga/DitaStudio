@@ -622,12 +622,10 @@ public sealed partial class AuthorView
             return false;
         }
 
-        var names = DitaCatalog.ChildNames(parent).ToList();
+        var names = DitaCatalog.ChildNames(parent);
         var index = EditCommands.ElementIndexOf(parent, node);
-        var without = new List<string>(names);
-        without.RemoveAt(index);
         var parentDef = DitaCatalog.Default.Get(parent.Name);
-        if (parentDef is null || !parentDef.Automaton.CanInsertAt(without, index, node.Name))
+        if (parentDef is null || !parentDef.Automaton.CanRemoveAt(names, index))
         {
             return false; // удаление нарушило бы контент-модель
         }

@@ -263,6 +263,24 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
+    public void Backspace_EmptyingMandatoryCmd_KeepsBlock()
+    {
+        var (window, author, document, _) = Show(
+            "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>X</cmd><info>Инфо</info></step></steps></taskbody></task>");
+        var cmd = document.Root.DescendantsAndSelf().First(n => n.Name == "cmd");
+        Focus(window, author, cmd, 1);
+
+        Press(window, Key.Back, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        // Обязательный cmd в step не удаляется, даже когда пуст: иначе step останется без cmd (невалидный DITA).
+        var step = cmd.Parent!;
+        Assert.Equal(new[] { "cmd", "info" }, step.ElementChildren().Select(n => n.Name).ToArray());
+        Assert.Equal("", cmd.InnerText);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void CtrlB_WrapsSelection_CtrlSpace_ClearsIt()
     {
         var (window, author, document, undo) = Show();
