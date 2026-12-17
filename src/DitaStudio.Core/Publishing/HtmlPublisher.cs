@@ -58,6 +58,9 @@ public sealed class PublishResult
     public IReadOnlyList<string> Warnings { get; }
 }
 
+/// <summary>Заголовок для навигации предпросмотра: якорь в HTML, название и уровень вложенности.</summary>
+public sealed record PreviewHeading(string Id, string Title, int Level);
+
 /// <summary>
 /// Сборка публикации: карта превращается в набор HTML-страниц с оглавлением
 /// или в один файл, пригодный для печати в PDF.
@@ -471,19 +474,145 @@ public sealed class HtmlPublisher
     }
 
     /// <summary>
-    /// Предпросмотр всей карты: текст всех топиков издания в одном HTML (с оглавлением, нумерацией, подписями — как «единый HTML»).
-    /// Файл и его картинки создаются в <paramref name="outputDirectory"/>; возвращается путь к HTML. Не найденные картинки —
-    /// плашками «Картинка не найдена», как в предпросмотре топика.
+    /// Единый HTML всего издания в памяти — без записи файлов и копирования картинок: картинки по абсолютным
+    /// <c>file:///</c>-адресам (как в <see cref="RenderMapPagedParts"/>), поэтому предпросмотр подхватывает их напрямую.
+    /// Тело — то же, что у публикации в один файл (<see cref="BuildSingleFileBody"/>): заголовок карты, оглавление,
+    /// все топики и разделы-заголовки, предметный указатель.
+    /// </summary>
+    public string RenderMapPreviewInMemory(string mapPath, PublishOptions? options = null, string? extraCss = null)
+    {
+        options ??= new PublishOptions();
+        var tree = MapTree.Build(_project, mapPath, node => PublishFilter.IsIncluded(node, options));
+        var labels = Labels.For(options.Language ?? DocumentLanguage.ForPublication(_project.TryGetDocument(mapPath)));
+        var fileNames = AssignFileNames(tree.PublicationOrder.ToList());
+        var renderOptions = PreviewRenderOptions(options, labels, fileNames);
+        var body = BuildSingleFileBody(tree, renderOptions, labels);
+        var css = LoadCustomCss(out _);
+        if (!string.IsNullOrEmpty(extraCss))
+        {
+            css = string.IsNullOrEmpty(css) ? extraCss : css + "\n" + extraCss;
+        }
+
+        return Page(tree.Root.Title, null, body, labels, css);
+    }
+
+    /// <summary>
+    /// Предпросмотр всей карты: тот же HTML, что <see cref="RenderMapPreviewInMemory"/>, записанный в файл
+    /// <paramref name="outputDirectory"/> (картинки не копируются — они по абсолютным адресам). Возвращается путь к HTML.
     /// </summary>
     public string RenderMapPreview(string mapPath, string outputDirectory, PublishOptions? options = null)
     {
+        Directory.CreateDirectory(outputDirectory);
+        var html = RenderMapPreviewInMemory(mapPath, options);
+        var entry = Path.Combine(outputDirectory, SafeFileName(Path.GetFileNameWithoutExtension(mapPath)) + ".html");
+        File.WriteAllText(entry, html, new UTF8Encoding(false));
+        return entry;
+    }
+
+    /// <summary>
+    /// Заголовки издания для навигации предпросмотра карты — те же строки и якоря, что в оглавлении единого HTML:
+    /// <see cref="MapTree.PublicationOrderWithHeadings"/>, <see cref="TocRules.Includes"/>, якорь «head-…» у строки-заголовка
+    /// или <see cref="AnchorFor"/> у топика, уровень в пределах глубины оглавления.
+    /// </summary>
+    public IReadOnlyList<PreviewHeading> GetMapPreviewHeadings(string mapPath, PublishOptions? options = null)
+    {
         options ??= new PublishOptions();
-        options.OutputDirectory = outputDirectory;
-        options.SingleFile = true;
-        options.CopyImages = true;
-        options.MarkMissingImages = true;
-        options.ShowDraftComments = true;
-        return Publish(mapPath, options).EntryFile;
+        var tree = MapTree.Build(_project, mapPath, node => PublishFilter.IsIncluded(node, options));
+        var sections = tree.PublicationOrderWithHeadings.ToList();
+
+        // Якоря строк-заголовков — те же, что в BuildSingleFileBody: счётчик «head-N» идёт по всем строкам-заголовкам
+        // в порядке обхода (не только по попавшим в оглавление), поэтому нумерация совпадает.
+        var headAnchors = new Dictionary<MapItem, string>(ReferenceEqualityComparer.Instance);
+        foreach (var item in sections)
+        {
+            if (item.IsHeadingOnly)
+            {
+                headAnchors[item] = "head-" + (headAnchors.Count + 1);
+            }
+        }
+
+        var depthLimit = Math.Clamp(_project.DocxLayout.TocDepth, 1, 6);
+        var headings = new List<PreviewHeading>();
+        foreach (var item in sections.Where(i => TocRules.Includes(_project, i) && Math.Clamp(i.Level, 1, 6) <= depthLimit))
+        {
+            var anchor = headAnchors.TryGetValue(item, out var headAnchor)
+                ? headAnchor
+                : AnchorFor(Path.GetFullPath(item.TargetPath!), item.TargetTopicId ?? RootIdOf(Path.GetFullPath(item.TargetPath!)));
+            headings.Add(new PreviewHeading(anchor, item.Title, Math.Clamp(item.Level, 1, 6)));
+        }
+
+        return headings;
+    }
+
+    /// <summary>
+    /// Заголовки одного топика для навигации предпросмотра: корневой <c>title</c> с id корня (уровень 1) и <c>title</c>
+    /// вложенных <c>section</c>/<c>sectiondiv</c>, у которых есть id (без id цели перехода не создать — строка пропускается).
+    /// Уровень — глубина вложенности разделов. Предпросмотр топика собирается без префиксов однофайловой сборки, поэтому id — как есть.
+    /// </summary>
+    public IReadOnlyList<PreviewHeading> GetTopicPreviewHeadings(DitaDocument document)
+    {
+        var headings = new List<PreviewHeading>();
+        var rootId = document.Root.GetAttribute("id");
+        if (!string.IsNullOrWhiteSpace(rootId))
+        {
+            headings.Add(new PreviewHeading(rootId!, document.Title, 1));
+        }
+
+        CollectSectionHeadings(document.Root, sectionDepth: 1, headings);
+        return headings;
+    }
+
+    private static void CollectSectionHeadings(DitaNode node, int sectionDepth, List<PreviewHeading> headings)
+    {
+        foreach (var child in node.ElementChildren())
+        {
+            if (child.Name is "section" or "sectiondiv")
+            {
+                var level = sectionDepth + 1;
+                var id = child.GetAttribute("id");
+                var title = child.FirstElement("title");
+                if (!string.IsNullOrWhiteSpace(id) && title is not null)
+                {
+                    headings.Add(new PreviewHeading(id!, title.InnerText.Trim(), level));
+                }
+
+                CollectSectionHeadings(child, level, headings);
+            }
+            else
+            {
+                CollectSectionHeadings(child, sectionDepth, headings);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Общие <see cref="RenderOptions"/> для предпросмотра карты (единый HTML в памяти и «Страницы (живой)»): картинки —
+    /// по абсолютным <c>file:///</c>-адресам без копирования, ненайденные — плашкой, якоря однофайловой сборки, черновики показаны.
+    /// </summary>
+    private RenderOptions PreviewRenderOptions(PublishOptions options, Labels labels, Dictionary<string, string> fileNames)
+    {
+        return new RenderOptions
+        {
+            Labels = labels,
+            ShowDraftComments = true,
+            ImageSource = absolute => new Uri(absolute).AbsoluteUri,
+            Filter = node => PublishFilter.IsIncluded(node, options),
+            FlagRules = options.FlagConditions,
+            PassthroughRules = options.PassthroughConditions,
+            Numbering = new HeadingNumbering(_project.DocxLayout.NumberHeadings, _project.DocxLayout.NumberingDepth),
+            NumberFiguresAndTables = _project.DocxLayout.NumberFiguresAndTables,
+            CaptionSeparator = _project.DocxLayout.CaptionSeparator,
+            MarkMissingImages = true,
+            CrossReferences = new CrossReferenceLabels(),
+            SingleFileAnchors = true,
+            TopicLink = (path, id) =>
+            {
+                var full = Path.GetFullPath(path);
+                return fileNames.ContainsKey(full)
+                    ? "#" + AnchorFor(full, id ?? RootIdOf(full))
+                    : id is null ? "#" : "#" + id;
+            }
+        };
     }
 
     /// <summary>Отрисовка одного топика для панели предпросмотра.</summary>
@@ -530,29 +659,7 @@ public sealed class HtmlPublisher
         var tree = MapTree.Build(_project, mapPath, node => PublishFilter.IsIncluded(node, options));
         var labels = Labels.For(options.Language ?? DocumentLanguage.ForPublication(_project.TryGetDocument(mapPath)));
         var fileNames = AssignFileNames(tree.PublicationOrder.ToList());
-        var renderOptions = new RenderOptions
-        {
-            Labels = labels,
-            ShowDraftComments = true,
-            ImageSource = absolute => new Uri(absolute).AbsoluteUri,
-            Filter = node => PublishFilter.IsIncluded(node, options),
-            FlagRules = options.FlagConditions,
-            PassthroughRules = options.PassthroughConditions,
-            Numbering = new HeadingNumbering(_project.DocxLayout.NumberHeadings, _project.DocxLayout.NumberingDepth),
-            NumberFiguresAndTables = _project.DocxLayout.NumberFiguresAndTables,
-            CaptionSeparator = _project.DocxLayout.CaptionSeparator,
-            MarkMissingImages = true,
-            CrossReferences = new CrossReferenceLabels(),
-            SingleFileAnchors = true,
-            TopicLink = (path, id) =>
-            {
-                var full = Path.GetFullPath(path);
-                return fileNames.ContainsKey(full)
-                    ? "#" + AnchorFor(full, id ?? RootIdOf(full))
-                    : id is null ? "#" : "#" + id;
-            }
-        };
-
+        var renderOptions = PreviewRenderOptions(options, labels, fileNames);
         var body = BuildSingleFileBody(tree, renderOptions, labels, withTocPageNumbers: true);
         return (body, Assets.StyleSheet + "\n" + LoadCustomCss(out _));
     }
