@@ -181,13 +181,21 @@ public abstract partial class AuthorSurfaceBase
         }
 
         var table = ViewModels.TableNodeBuilder.Build(new Services.TableResult(rows.Count, rows.Max(r => r.Count), false, string.Empty));
-        if (BlockClipboard.FindInsertion(CurrentNode, new[] { table }) is not { } place)
+        if (CurrentInsertPoint is null)
         {
-            return false;
+            // Без черты место ищем прежним правилом: в ячейке блок дописывается после её текста,
+            // а не перед ним (точный слот при этом неприкосновенен и обрабатывается ниже).
+            if (BlockClipboard.FindInsertion(CurrentNode, new[] { table }) is not { } place)
+            {
+                return false;
+            }
+
+            TableClipboard.Paste(table, 0, 0, rows);
+            return InsertBlocks(place.Parent, place.Index, new[] { table });
         }
 
         TableClipboard.Paste(table, 0, 0, rows);
-        return InsertBlocks(place.Parent, place.Index, new[] { table });
+        return InsertBlocks(new[] { table }); // активная черта: таблица ровно в её слоту
     }
 
     /// <summary>Очищает выделенные ячейки (Delete): содержимое уходит, ячейки остаются. false — ячейки не выделены.</summary>

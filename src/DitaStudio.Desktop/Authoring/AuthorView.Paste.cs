@@ -178,6 +178,145 @@ public sealed partial class AuthorView
     }
 
     /// <summary>
+    /// Вставляет готовое содержимое буфера в активную точку вставки: вид выбирает общий классификатор, а место —
+    /// <see cref="InsertionPlanner"/> по точному слоту. false — черты нет, вид не вставляется или контент-модель
+    /// не допускает блоки здесь и выше; в этом случае документ, отмена и сама черта не меняются.
+    /// </summary>
+    public Task<bool> PastePayloadAsync(ClipboardPayload payload)
+    {
+        if (Document is null || CurrentInsertPoint is null)
+        {
+            return Task.FromResult(false);
+        }
+
+        bool pasted;
+        switch (ClipboardClassifier.Kind(payload))
+        {
+            case ClipboardKind.Html:
+                pasted = PasteHtmlAtInsertPoint(payload.Html!);
+                break;
+            case ClipboardKind.Image:
+                if (payload.Image is not { Length: > 0 } image)
+                {
+                    StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                    return Task.FromResult(false);
+                }
+
+                pasted = PasteImage(image, payload.ImageExtension);
+                break;
+            case ClipboardKind.DitaBlocks:
+                pasted = PasteDitaBlocksAtInsertPoint(payload.Text!);
+                break;
+            case ClipboardKind.Table:
+                pasted = PasteTableAtInsertPoint(payload.Text!);
+                break;
+            case ClipboardKind.Text:
+                var text = string.Join(" ", payload.Text!.Replace(InlineContent.ChipChar.ToString(), string.Empty)
+                    .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries)).Trim();
+                if (text.Length == 0)
+                {
+                    return Task.FromResult(false); // пробельный текст не создаёт пустой блок
+                }
+
+                pasted = TypeAtInsertPoint(text);
+                if (!pasted)
+                {
+                    StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                }
+
+                break;
+            default:
+                return Task.FromResult(false);
+        }
+
+        return Task.FromResult(pasted);
+    }
+
+    /// <summary>Блоки из HTML — в точный слот: таблица остаётся таблицей, ссылка — xref, картинка — image.</summary>
+    private bool PasteHtmlAtInsertPoint(string html)
+    {
+        if (Document is null || CurrentNode is not { } current)
+        {
+            return false;
+        }
+
+        var blocks = HtmlToDita.Convert(html, SaveImageSource, new HtmlToDitaOptions(FlattenLists: true));
+        if (blocks.Count == 0)
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
+            return false;
+        }
+
+        var place = InsertionPlanner.PlaceBlocks(current, blocks, CurrentInsertPoint);
+        if (place is null)
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        BlockClipboard.MakeIdsUnique(Document, blocks);
+        ClearOutline();
+        if (!Surface.InsertBlocks(blocks))
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        var childIndex = EditCommands.ChildIndexForElementIndex(place.Value.Parent, place.Value.ElementIndex);
+        SelectSpan(new BlockSpan(place.Value.Parent, childIndex, childIndex + blocks.Count - 1), focus: true);
+        StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
+        return true;
+    }
+
+    /// <summary>Собственные блоки DITA из буфера — в точный слот; повторяющиеся id получают новые имена.</summary>
+    private bool PasteDitaBlocksAtInsertPoint(string text)
+    {
+        if (Document is null || CurrentNode is not { } current)
+        {
+            return false;
+        }
+
+        if (BlockClipboard.Parse(text) is not { } blocks)
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
+            return false;
+        }
+
+        var place = InsertionPlanner.PlaceBlocks(current, blocks, CurrentInsertPoint);
+        if (place is null)
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        var renamed = BlockClipboard.MakeIdsUnique(Document, blocks);
+        ClearOutline();
+        if (!Surface.InsertBlocks(blocks))
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        var childIndex = EditCommands.ChildIndexForElementIndex(place.Value.Parent, place.Value.ElementIndex);
+        SelectSpan(new BlockSpan(place.Value.Parent, childIndex, childIndex + blocks.Count - 1), focus: true);
+        StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count) +
+            (renamed > 0 ? Loc.T("Author_DuplicateIdsReplaced0", renamed) : "."));
+        return true;
+    }
+
+    /// <summary>Табличный текст — таблицей в точный слот (или выше по контент-модели); не текст с табуляциями.</summary>
+    private bool PasteTableAtInsertPoint(string text)
+    {
+        if (!Surface.PasteAsTable(text))
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Место для <paramref name="rest"/> после разделения <paramref name="block"/> по курсору: пробный
     /// элемент того же вида (или новый li для li>p) временно ставится туда, куда его поставит
     /// <see cref="BlockOperations.SplitBlock"/>, и <see cref="InsertionPlanner.PlaceBlocks"/> ищет место.
@@ -250,6 +389,7 @@ public sealed partial class AuthorView
             return true;
         }
 
+        StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
         return false;
     }
 

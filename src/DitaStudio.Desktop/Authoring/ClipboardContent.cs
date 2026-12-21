@@ -94,6 +94,26 @@ internal static class ClipboardContent
         return false;
     }
 
+    /// <summary>
+    /// Одно чтение всего, что лежит в буфере: HTML, картинка, текст и последние собственные блоки/ячейки «Автора».
+    /// Решение о том, что именно вставлять, принимает общий <see cref="ClipboardClassifier"/>.
+    /// </summary>
+    public static async Task<ClipboardPayload> ReadPayloadAsync(IClipboard clipboard)
+    {
+        var html = await ReadHtmlAsync(clipboard);
+        var picture = await ReadImageAsync(clipboard);
+        var hasImage = picture is not null || await HasImageAsync(clipboard);
+        var text = await clipboard.TryGetTextAsync();
+        return new ClipboardPayload(
+            Html: html,
+            Image: picture?.Bytes,
+            ImageExtension: picture?.Extension ?? ".png",
+            HasImage: hasImage,
+            Text: text,
+            OwnBlocks: BlockClipboard.LastCopiedText,
+            OwnTable: TableClipboard.LastCopied?.Text);
+    }
+
     private static async Task<ClipboardImage?> TryReadTransferAsync(IClipboard clipboard)
     {
         IAsyncDataTransfer? transfer;

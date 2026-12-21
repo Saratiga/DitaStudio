@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
+using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
@@ -946,65 +947,54 @@ public sealed class BlockEditor : TextEditor
     {
         // Без системного буфера (окно без него) — последнее, что редактор сам копировал блоками.
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        var payload = clipboard is not null
+            ? await ClipboardContent.ReadPayloadAsync(clipboard)
+            : new ClipboardPayload(
+                Text: BlockClipboard.LastCopiedText,
+                OwnBlocks: BlockClipboard.LastCopiedText);
 
         // Word и Writer кладут в буфер HTML: вставляем структуру (абзацы, списки, таблицы с объединёнными ячейками),
-        // а не строки текста; картинка из буфера сохраняется в проект.
-        if (clipboard is not null)
+        // а не строки текста; картинка из буфера сохраняется в проект. Порядок видов один — из классификатора.
+        switch (ClipboardClassifier.Kind(payload))
         {
-            if (await ClipboardContent.ReadHtmlAsync(clipboard) is { Length: > 0 } html &&
-                DitaStudio.Core.Editing.HtmlToDita.LooksLikeHtml(html))
-            {
-                var htmlRequest = new HtmlPasteEventArgs(html);
+            case ClipboardKind.Html:
+                var htmlRequest = new HtmlPasteEventArgs(payload.Html!);
                 PasteHtmlRequested?.Invoke(this, htmlRequest);
-                if (htmlRequest.Handled)
+                return;
+            case ClipboardKind.Image:
+                if (payload.Image is not { Length: > 0 } bytes)
                 {
-                    return;
+                    return; // HasImage без читаемых байтов: текст «OBJ» вставлять нельзя
                 }
-            }
 
-            if (await ClipboardContent.ReadImageAsync(clipboard) is { } picture)
-            {
-                var imageRequest = new ImagePasteEventArgs(picture.Bytes, picture.Extension);
+                var imageRequest = new ImagePasteEventArgs(bytes, payload.ImageExtension);
                 PasteImageRequested?.Invoke(this, imageRequest);
                 if (imageRequest.Handled)
                 {
                     return;
                 }
-            }
 
-            // В буфере картинка, но в тексте она выглядит как «OBJ»: текст вставлять нельзя — вместо рисунка попало бы слово.
-            if (await ClipboardContent.HasImageAsync(clipboard))
-            {
+                return; // необработанный формат не должен превращаться в текст
+            case ClipboardKind.DitaBlocks:
+                BlocksPasteRequested?.Invoke(this, EventArgs.Empty);
                 return;
-            }
-        }
+            case ClipboardKind.Table:
+                var tableRequest = new TablePasteEventArgs(payload.Text!);
+                TablePasteRequested?.Invoke(this, tableRequest);
+                if (!tableRequest.Handled)
+                {
+                    goto case ClipboardKind.Text;
+                }
 
-        var text = clipboard is null ? DitaStudio.Core.Editing.BlockClipboard.LastCopiedText : await clipboard.TryGetTextAsync();
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        // В буфере блоки, скопированные «Автором» (Ctrl+C у выделенных блоков): вставляются блоками после этого, а не текстом разметки.
-        if (DitaStudio.Core.Editing.BlockClipboard.LastCopiedText is { } blocks && text == blocks)
-        {
-            BlocksPasteRequested?.Invoke(this, EventArgs.Empty);
-            return;
-        }
-
-        if (DitaStudio.Core.Editing.TableClipboard.LooksTabular(text) || DitaStudio.Core.Editing.TableClipboard.LastCopied?.Text == text)
-        {
-            var request = new TablePasteEventArgs(text);
-            TablePasteRequested?.Invoke(this, request);
-            if (request.Handled)
-            {
                 return;
-            }
+            case ClipboardKind.Text:
+                var clean = payload.Text!.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ')
+                    .Replace(InlineContent.ChipChar.ToString(), string.Empty);
+                TextArea.Selection.ReplaceSelectionWithText(clean);
+                return;
+            default:
+                return;
         }
-
-        text = text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ')
-            .Replace(InlineContent.ChipChar.ToString(), string.Empty);
-        TextArea.Selection.ReplaceSelectionWithText(text);
     }
 
     // ------------------------------------------------------------ орфография

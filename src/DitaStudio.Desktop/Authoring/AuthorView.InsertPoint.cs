@@ -240,19 +240,32 @@ public sealed partial class AuthorView
             .Where(d => d.Display is not (DisplayKind.Inline or DisplayKind.Empty)).ToList();
         foreach (var preferred in new[] { "p", "li", "step", "dd", "entry" })
         {
-            if (allowed.Any(d => d.Name == preferred))
+            if (allowed.Any(d => d.Name == preferred) && HoldsText(preferred))
             {
                 return preferred;
             }
         }
 
-        return allowed.FirstOrDefault(d => d.IsMixed)?.Name ?? allowed.FirstOrDefault()?.Name;
+        return allowed.FirstOrDefault(d => HoldsText(d.Name))?.Name;
+    }
+
+    /// <summary>
+    /// Примет ли созданный по каталогу блок текст: сам смешанный или с обязательным смешанным потомком
+    /// (у шага текста нет прямо, он живёт в обязательном <c>cmd</c>). Для <c>fig</c> без обязательного
+    /// заголовка это false — простой текст не должен молча пропасть в пустом рисунке.
+    /// </summary>
+    private static bool HoldsText(string name)
+    {
+        var probe = DitaCatalog.Default.CreateElement(name);
+        return probe.DescendantsAndSelf().Any(n =>
+            n.Kind == NodeKind.Element && DitaCatalog.Default.Get(n.Name) is { IsMixed: true });
     }
 
     /// <summary>Ввод в точке вставки: новый блок (абзац) с этим текстом, курсор — за текстом. false — вставить нечего.</summary>
     public bool TypeAtInsertPoint(string text)
     {
-        if (_insertPoint is not { } point || DefaultBlockAt(point) is not { } element)
+        if (_insertPoint is not { } point || DefaultBlockAt(point) is not { } element ||
+            !DitaCatalog.Default.CanInsert(point.Parent, element, point.Index))
         {
             return false;
         }
@@ -272,6 +285,7 @@ public sealed partial class AuthorView
         {
             // В той же обработке, что снимок вставки: набранное входит в шаг отмены «Вставить …».
             editor.Document.Insert(0, text);
+            editor.Flush(); // текст вставляется сразу в модель, а не ждёт ухода фокуса
         }
 
         return true;
@@ -355,17 +369,19 @@ public sealed partial class AuthorView
             return;
         }
 
-        var text = SystemClipboard is { } clipboard ? await clipboard.TryGetTextAsync() : null;
-        text ??= BlockClipboard.LastCopiedText;
-        if (BlockClipboard.Parse(text) is not null && !point.Before)
+        var clipboard = SystemClipboard;
+        var payload = clipboard is not null
+            ? await ClipboardContent.ReadPayloadAsync(clipboard)
+            : new ClipboardPayload(
+                Text: BlockClipboard.LastCopiedText,
+                OwnBlocks: BlockClipboard.LastCopiedText);
+
+        if (!Equals(_insertPoint, point))
         {
-            ClearInsertPoint();
-            await PasteBlocksAsync(point.Anchor);
+            return; // черта сдвинулась, пока читали системный буфер
         }
-        else if (!string.IsNullOrWhiteSpace(text))
-        {
-            TypeAtInsertPoint(string.Join(" ", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim());
-        }
+
+        await PastePayloadAsync(payload);
     }
 
     protected override void OnTextInput(TextInputEventArgs e)

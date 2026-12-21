@@ -1,0 +1,418 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using DitaStudio.Core.Editing;
+using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
+using DitaStudio.Core.Schema;
+using DitaStudio.Desktop.Authoring;
+using Xunit;
+
+namespace DitaStudio.Desktop.Tests;
+
+public sealed class ClipboardInsertionTests
+{
+    private const string TwoParagraphs =
+        "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>";
+
+    private static (Window Window, AuthorView Author, DitaDocument Document, List<string> Undo) Show(string xml, string? projectRoot = null)
+    {
+        var document = DitaDocument.Parse(xml);
+        var author = new AuthorView();
+        if (projectRoot is not null)
+        {
+            author.Project = new DitaProject(projectRoot);
+        }
+
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (window, author, document, undo);
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlTableAndLink_AtBeforeSlot_ReplaceTheSamePlace()
+    {
+        var (window, author, document, undo) = Show(TwoParagraphs);
+        var body = document.Root.FirstElement("conbody")!;
+        var second = body.ElementChildren().ElementAt(1);
+
+        Assert.True(author.PlaceInsertPointBefore(second));
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(
+            Html: "<table><tr><td>A</td></tr></table>")));
+        Assert.Equal("table", body.ElementChildren().ElementAt(1).Name);
+        Assert.Equal("Второй.", body.ElementChildren().ElementAt(2).InnerText);
+        Assert.Single(undo);
+
+        Assert.True(author.PlaceInsertPointBefore(second));
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(
+            Html: "<p><a href=\"https://example.com\">Сайт</a></p>")));
+        var linkParagraph = body.ElementChildren().ElementAt(2);
+        Assert.Equal("p", linkParagraph.Name);
+        var xref = Assert.Single(linkParagraph.Descendants().Where(n => n.Name == "xref"));
+        Assert.Equal("https://example.com", xref.GetAttribute("href"));
+        Assert.Equal(2, undo.Count);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Tsv_DitaBlocks_PlainText_AtAfterSlot_UseTheSameClassifierOrder()
+    {
+        var (window, author, document, undo) = Show(TwoParagraphs);
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+
+        Assert.True(author.PlaceInsertPointAfter(first));
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: "A\tB\r\nC\tD")));
+        Assert.Equal("table", body.ElementChildren().ElementAt(1).Name);
+        Assert.Single(undo);
+
+        var blocks = "<note><p>Заметка.</p></note>";
+        Assert.True(author.PlaceInsertPointAfter(body.ElementChildren().First()));
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: blocks, OwnBlocks: blocks)));
+        Assert.Equal("note", body.ElementChildren().ElementAt(1).Name);
+        Assert.Equal(2, undo.Count);
+
+        Assert.True(author.PlaceInsertPointBefore(body.ElementChildren().Last()));
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: "Новый текст.")));
+        var wrapper = body.ElementChildren().ElementAt(body.ElementChildren().Count() - 2);
+        Assert.Equal("p", wrapper.Name);
+        Assert.Equal("Новый текст.", wrapper.InnerText);
+        Assert.Equal(3, undo.Count);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task CtrlV_AtInsertPoint_ReadsTheSystemClipboardAndInsertsABlock()
+    {
+        var (window, author, document, _) = Show(TwoParagraphs);
+        var body = document.Root.FirstElement("conbody")!;
+        Assert.True(author.PlaceInsertPointAfter(body.ElementChildren().First()));
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await clipboard.SetTextAsync("A\tB\r\nC\tD");
+        window.KeyPress(Key.V, RawInputModifiers.Control, PhysicalKey.V, null);
+        for (var i = 0; i < 40 && !body.ElementChildren().Any(n => n.Name == "table"); i++)
+        {
+            await Task.Delay(20);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Assert.Equal("table", body.ElementChildren().ElementAt(1).Name);
+        Assert.Equal(new[] { "p", "table", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task OtherEditorFormats_DoNotFallBackToRawText_AtInsertSlot()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        Assert.True(author.PlaceInsertPointAfter(body.ElementChildren().First()));
+        Assert.False(await author.PastePayloadAsync(new ClipboardPayload(HasImage: true, Text: "OBJ")));
+        Assert.Single(body.ElementChildren());
+        Assert.NotNull(author.CurrentInsertPoint); // отказ не потребляет черту
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task HasImageWithoutBytes_RefusesWithMessage_LeavesDocumentUndoAndSlot()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        Assert.True(author.PlaceInsertPointAfter(body.ElementChildren().First()));
+        var before = XmlSerializer.ToXml(document.Root);
+        var status = new List<string>();
+        author.StatusRequested += (_, message) => status.Add(message);
+
+        Assert.False(await author.PastePayloadAsync(new ClipboardPayload(HasImage: true, Text: "OBJ")));
+
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        Assert.NotNull(author.CurrentInsertPoint);
+        Assert.Contains("вставить нельзя", status[^1]);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlWithImage_InParagraph_AtSlot_CreatesParagraphWithImage_OneUndo()
+    {
+        var (window, author, document, undo) = Show(TwoParagraphs);
+        var body = document.Root.FirstElement("conbody")!;
+        var second = body.ElementChildren().ElementAt(1);
+        Assert.True(author.PlaceInsertPointBefore(second));
+
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(
+            Html: "<p>Текст <img src=\"pic.png\" alt=\"Схема\"> конец</p>")));
+
+        var inserted = body.ElementChildren().ElementAt(1);
+        Assert.Equal("p", inserted.Name);
+        Assert.Same(second, body.ElementChildren().ElementAt(2));
+        var image = Assert.Single(inserted.Descendants().Where(n => n.Name == "image"));
+        Assert.Equal("pic.png", image.GetAttribute("href"));
+        Assert.Contains("Текст", inserted.InnerText);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ImageBytes_AtSlot_CreatesUnnumberedImageBlock_WithFileAndOneUndo()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var second = body.ElementChildren().ElementAt(1);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointBefore(second));
+            var png = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+            Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Image: png)));
+
+            var wrapper = body.ElementChildren().ElementAt(1);
+            Assert.Equal("p", wrapper.Name);
+            var image = Assert.Single(wrapper.ElementChildren());
+            Assert.Equal("image", image.Name);
+            var href = image.GetAttribute("href")!;
+            Assert.StartsWith(AuthorView.ImagesFolder + "/", href);
+            var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(file));
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Same(second, body.ElementChildren().ElementAt(2));
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            Assert.Contains("Картинка вставлена", status[^1]);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DitaBlocks_BeforeSlot_KeepDirection_AndMakeIdsUnique_OneUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p>" +
+            "<note id=\"n\"><p>Первая заметка.</p></note><p>Последний.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var last = body.ElementChildren().Last();
+        var status = new List<string>();
+        author.StatusRequested += (_, message) => status.Add(message);
+        Assert.True(author.PlaceInsertPointBefore(last));
+        var blocks = "<note id=\"n\"><p>Вторая заметка.</p></note>";
+
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: blocks, OwnBlocks: blocks)));
+
+        Assert.Equal(new[] { "p", "note", "note", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var inserted = body.ElementChildren().ElementAt(2);
+        Assert.Equal("n-копия", inserted.GetAttribute("id"));
+        Assert.Equal("Вторая заметка.", inserted.InnerText);
+        Assert.Same(last, body.ElementChildren().ElementAt(3));
+        Assert.Single(undo);
+        Assert.Contains("повторяющихся id заменено: 1", status[^1]);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TsvTable_WhenConstrainedCatalogRejects_RefusesAtomically_WithMessage()
+    {
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("conbody", "- topic/body concept/conbody ", DisplayKind.Container, "(p|ul)*",
+                new Dictionary<string, AttributeDef>(), "Тело: абзацы и списки")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            var before = XmlSerializer.ToXml(document.Root);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointAfter(first));
+
+            Assert.False(await author.PastePayloadAsync(new ClipboardPayload(Text: "A\tB\r\nC\tD")));
+
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Single(body.ElementChildren());
+            Assert.Empty(undo);
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.Contains("вставить нельзя", status[^1]);
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlTable_WhenConstrainedCatalogRejects_RefusesAtomically_WithMessage()
+    {
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("conbody", "- topic/body concept/conbody ", DisplayKind.Container, "(p|ul)*",
+                new Dictionary<string, AttributeDef>(), "Тело: абзацы и списки")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            var before = XmlSerializer.ToXml(document.Root);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointAfter(first));
+
+            Assert.False(await author.PastePayloadAsync(new ClipboardPayload(
+                Html: "<table><tr><td>A</td></tr></table>")));
+
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Single(body.ElementChildren());
+            Assert.Empty(undo);
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.Contains("вставить нельзя", status[^1]);
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task PlainText_WhenOnlyNonTextBlockFitsSlot_RefusesAtomically_WithMessage()
+    {
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("conbody", "- topic/body concept/conbody ", DisplayKind.Container, "(p, fig)",
+                new Dictionary<string, AttributeDef>(), "Тело: абзац, затем рисунок")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            var before = XmlSerializer.ToXml(document.Root);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointAfter(first));
+
+            Assert.False(await author.PastePayloadAsync(new ClipboardPayload(Text: "Новый текст.")));
+
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Equal(new[] { "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+            Assert.Empty(undo);
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.Contains("вставить нельзя", status[^1]);
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WhitespaceOnlyText_AtSlot_IsNoOp_KeepsDocumentUndoAndSlot()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var before = XmlSerializer.ToXml(document.Root);
+        Assert.True(author.PlaceInsertPointAfter(body.ElementChildren().First()));
+
+        Assert.False(await author.PastePayloadAsync(new ClipboardPayload(Text: "   ")));
+
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        Assert.Single(body.ElementChildren());
+        Assert.Empty(undo);
+        Assert.NotNull(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PasteAsTable_IntoTextOnlyCell_KeepsCellTextBeforeTable()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"1\"><tbody>" +
+            "<row><entry>Текст ячейки</entry></row></tbody></tgroup></table></conbody></concept>");
+        var entry = document.Root.Descendants().First(n => n.Name == "entry");
+        author.CurrentNode = entry;
+
+        Assert.True(author.Surface.PasteAsTable("A\tB\r\nC\tD"));
+
+        Assert.Equal("Текст ячейки", entry.Children.First().Value);
+        var table = Assert.Single(entry.ElementChildren());
+        Assert.Equal("table", table.Name);
+        Assert.Same(table, entry.Children.Last());
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task PlainText_AtStepSlot_CreatesStepWithCommandText_OneUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Первый шаг.</cmd></step></steps></taskbody></task>");
+        var steps = document.Root.Descendants().First(n => n.Name == "steps");
+        var first = steps.ElementChildren().First();
+        Assert.True(author.PlaceInsertPointAfter(first));
+
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: "Второй шаг.")));
+
+        var created = steps.ElementChildren().ElementAt(1);
+        Assert.Equal("step", created.Name);
+        var cmd = Assert.Single(created.ElementChildren(), n => n.Name == "cmd");
+        Assert.Equal("Второй шаг.", cmd.InnerText);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlMultipleBlocks_BeforeSlot_KeepOrder_AreSelected_OneUndo()
+    {
+        var (window, author, document, undo) = Show(TwoParagraphs);
+        var body = document.Root.FirstElement("conbody")!;
+        var second = body.ElementChildren().ElementAt(1);
+        Assert.True(author.PlaceInsertPointBefore(second));
+
+        Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Html: "<p>А.</p><p><b>Б.</b></p>")));
+
+        Assert.Equal(new[] { "p", "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        Assert.Equal(new[] { "А.", "Б." }, body.ElementChildren().Skip(1).Take(2).Select(n => n.InnerText).ToArray());
+        Assert.Same(second, body.ElementChildren().ElementAt(3));
+        Assert.Equal(new[] { "А.", "Б." }, author.SelectedBlocks.Select(n => n.InnerText).ToArray());
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+}

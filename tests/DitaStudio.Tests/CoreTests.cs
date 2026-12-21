@@ -47,6 +47,7 @@ public sealed class CoreTests
     [Fact] public void IndexTermTests() => Run(CoreChecks.IndexTermTests);
     [Fact] public void SvgDocxTests() => Run(CoreChecks.SvgDocxTests);
     [Fact] public void TableClipboardTests() => Run(CoreChecks.TableClipboardTests);
+    [Fact] public void ClipboardClassifierTests() => Run(CoreChecks.ClipboardClassifierTests);
     [Fact] public void TocCssTests() => Run(CoreChecks.TocCssTests);
     [Fact] public void TableCssTests() => Run(CoreChecks.TableCssTests);
     [Fact] public void ImageCssTests() => Run(CoreChecks.ImageCssTests);
