@@ -1,4 +1,5 @@
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Schema;
 
 namespace DitaStudio.Core.Project;
 
@@ -47,7 +48,7 @@ public static class KeyDeletion
                 }
                 else if (node.Name == "keydef")
                 {
-                    node.RemoveSelf();
+                    RemoveEmptyKeydef(node);
                     removedDefinitions++;
                 }
                 else
@@ -63,5 +64,45 @@ public static class KeyDeletion
         }
 
         return new KeyDeletionResult(changed, removedTokens, removedDefinitions);
+    }
+
+    /// <summary>
+    /// Убирает опустевший keydef, поднимая вложенные map-ref в родителя на его место:
+    /// это самостоятельные определения и строки карты, терять их вместе с контейнером нельзя.
+    /// topicmeta, data и прочие метаданные удаляемого keydef остаются с ним.
+    /// </summary>
+    private static void RemoveEmptyKeydef(DitaNode node)
+    {
+        var parent = node.Parent!;
+        var index = node.IndexInParent;
+        foreach (var child in node.Children.Where(IsMapRef).ToList())
+        {
+            parent.Insert(++index, child);
+        }
+
+        node.RemoveSelf();
+    }
+
+    /// <summary>Элемент из группы DITA map.refs (включая специализации из подключённого DTD).</summary>
+    private static bool IsMapRef(DitaNode child)
+    {
+        if (child.Kind != NodeKind.Element || child.Name == "topicmeta")
+        {
+            return false;
+        }
+
+        var def = DitaCatalog.Builtin.Get(child.Name) ?? DitaCatalog.Default.Get(child.Name);
+        if (def is null)
+        {
+            return false;
+        }
+
+        if (def.Domain == "map")
+        {
+            return true;
+        }
+
+        return def.ClassAttr.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Any(token => token.StartsWith("map/", StringComparison.Ordinal));
     }
 }
