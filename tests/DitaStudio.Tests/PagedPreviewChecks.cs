@@ -45,6 +45,10 @@ internal static partial class CoreChecks
         Check(api.Contains("data-paged-cont", StringComparison.Ordinal), "ячейки-продолжения помечаются");
         Check(api.Contains("function placeTable", StringComparison.Ordinal), "таблица раскладывается по строкам своей моделью");
         Check(!api.Contains("entry.head = c", StringComparison.Ordinal), "шапка больше не назначается после попытки размещения строки");
+        Check(api.Contains("function splitRowShell", StringComparison.Ordinal), "высокая строка делится на сегменты-оболочки тех же колонок");
+        Check(api.Contains("function tableNextFragment", StringComparison.Ordinal) && api.Contains("function tableBegin", StringComparison.Ordinal), "драйвер таблицы переиспользуется вложенной таблицей");
+        Check(api.Contains("function placeNestedTable", StringComparison.Ordinal), "вложенная таблица фрагментируется рекурсивно");
+        Check(!api.Contains("Task 4 заменит", StringComparison.Ordinal), "временная последняя мера Task 3 для высокой строки заменена делением");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);

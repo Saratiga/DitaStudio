@@ -690,7 +690,7 @@ public static class PagedPreview
               if (state.fragmentCount === 0) { state.headNotes = addFootnotes(head); }
             }
             table.appendChild(state.tbody = document.createElement('tbody'));
-            host().appendChild(table);
+            (state.hostEl || host()).appendChild(table);
             state.fragment = table;
             state.start = state.next;
             state.fragmentCount++;
@@ -799,46 +799,255 @@ public static class PagedPreview
             startTableFragment(state);
           }
 
-          // Task 4 заменит это делением по содержимому. Пока — последняя мера: строка, не
-          // помещающаяся на пустом листе, ставится как есть с увеличением листа и диагностикой.
-          function placeTallTableRow(state, r) {
-            var tr = tableRow(state, r);
-            state.tbody.appendChild(tr);
-            addFootnotes(tr);
-            noteTableStart(state);
-            noteIds(tr, sheets.length);
-            markBlockStart();
-            placed++;
+          // Оболочка сегмента строки r: пустые ячейки всех её колонок (colspan сохранён, rowspan снят).
+          // Ячейки идут в порядке колонок, как в tableRow: собственные и оболочки-продолжения
+          // колонок, занятых rowspan'ом сверху. Собственные оболочки собраны в row.__pagedCells[k]
+          // в порядке model.rows[r].cells — тот же k, что у rests[k].
+          function splitRowShell(state, r) {
+            var model = state.model, row = document.createElement('tr');
+            var src = model.rows[r].tr, c;
+            row.__pagedRow = r;
+            row.__pagedSegment = r;
+            row.__pagedCells = [];
+            for (var a = 0; a < src.attributes.length; a++) { row.setAttribute(src.attributes[a].name, src.attributes[a].value); }
+            var own = model.rows[r].cells, seen = {};
+            for (c = 0; c < model.cols; c++) {
+              var rec = model.grid[r][c];
+              if (!rec) { continue; }
+              var key = rec.row + ':' + rec.col;
+              if (seen[key]) { continue; }
+              seen[key] = true;
+              var cell = rec.el.cloneNode(false);
+              cell.removeAttribute('rowspan');
+              cell.removeAttribute('id');
+              cell.__pagedRec = rec.row === r ? rec : null;
+              cell.__pagedSpan = rec;
+              cell.__pagedBaseClass = cell.className;
+              if (rec.row === r) { row.__pagedCells[own.indexOf(rec)] = cell; }
+              else { cell.setAttribute('data-paged-cont', 'cell'); }
+              row.appendChild(cell);
+            }
+            return row;
+          }
+
+          // Переносит содержимое части ячейки (cutAt) в готовую оболочку без вложенного <td>:
+          // оболочка уже несёт атрибуты исходной ячейки, класс cont переносится на неё.
+          function fillCellShell(cell, part) {
+            cell.innerHTML = '';
+            if (cell.__pagedBaseClass) { cell.className = cell.__pagedBaseClass; } else { cell.removeAttribute('class'); }
+            if (part.classList && part.classList.contains('cont')) { cell.classList.add('cont'); }
+            while (part.firstChild) { cell.appendChild(part.firstChild); }
+          }
+
+          // Подбирает максимальный префикс ячейки src в оболочке cell с учётом сносок:
+          // -1 — ячейка помещается целиком, 0 — не помещается ни один префикс, иначе длина
+          // помещающегося префикса. Пробные сноски после каждой примерки убираются.
+          function cutCellToFit(cell, src) {
+            fillCellShell(cell, src.cloneNode(true));
+            var whole = addFootnotes(cell);
+            if (fits()) { removeFootnotes(whole); return -1; }
+            removeFootnotes(whole);
+            var cuts = cutOffsets(src), best = 0;
+            if (cuts.length) {
+              var lo = 1, hi = cuts.length;
+              while (lo <= hi) {
+                var mid = (lo + hi) >> 1;
+                fillCellShell(cell, cutAt(src, cuts[mid - 1], true));
+                var trial = addFootnotes(cell);
+                var ok = fits();
+                removeFootnotes(trial);
+                if (ok) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
+              }
+            }
+            return best > 0 ? cuts[best - 1] : 0;
+          }
+
+          // Кладёт в оболочку cell максимальный помещающийся префикс src и возвращает остаток
+          // (null — ячейка поместилась целиком или поставлена последней мерой). Нет точек разреза
+          // или даже первый кусок не влезает — ячейка ставится целиком, лист увеличивается,
+          // пишется диагностика; уже поставленные сегменты строки не повторяются.
+          function restFor(cell, src) {
+            var offset = cutCellToFit(cell, src);
+            if (offset < 0) {
+              fillCellShell(cell, src.cloneNode(true));
+              addFootnotes(cell);
+              return null;
+            }
+            if (offset > 0) {
+              fillCellShell(cell, cutAt(src, offset, true));
+              addFootnotes(cell);
+              return cutAt(src, offset, false);
+            }
+            fillCellShell(cell, src.cloneNode(true));
+            addFootnotes(cell);
             growSheetToContent();
-            warnLayout('enlarged', tr);
+            warnLayout('enlarged', src);
+            return null;
+          }
+
+          // Строка r не помещается даже на пустом листе: делим её содержимое на сегменты по
+          // страницам. В каждом сегменте у каждой ячейки — максимальный префикс, помещающийся в
+          // остаток листа (restFor); высоту сегмента задаёт самая высокая ячейка, остальные
+          // получают продолжение на следующем. Если ячейка неделима/не влезает и после нарезки —
+          // она ставится целиком, лист увеличивается, пишется диагностика. Вложенная таблица
+          // ячейки (первый её блок) идёт драйвером tableBegin/tableNextFragment.
+          function placeTallTableRow(state, r) {
+            var model = state.model, recs = model.rows[r].cells, i;
+            if (state.isNested === true) {
+              // Собственный высокий ряд вложенной таблицы нельзя переносить на новый лист
+              // изнутри чужой ячейки: внешняя строка продолжится только внешним драйвером.
+              // Ставим ряд целиком и увеличиваем лист с диагностикой — без молчаливого обрезания.
+              var wholeRow = tableRow(state, r);
+              state.tbody.appendChild(wholeRow);
+              addFootnotes(wholeRow);
+              noteTableStart(state);
+              noteIds(wholeRow, sheets.length);
+              markBlockStart();
+              placed++;
+              growSheetToContent();
+              warnLayout('enlarged', wholeRow);
+              return;
+            }
+            var rests = [];
+            for (i = 0; i < recs.length; i++) { rests.push(recs[i].el); }
+            var segment = 0;
+            while (true) {
+              if (segment > 0) {
+                finalizeTableFragment(state, state.next);
+                nextSheet();
+                startTableFragment(state);
+              }
+              var row = splitRowShell(state, r);
+              state.tbody.appendChild(row);
+              var wrote = 0;
+              for (var k = 0; k < rests.length; k++) {
+                var cell = row.__pagedCells[k];
+                if (state.nested[k]) {
+                  // Прошлый сегмент оставил незаконченную вложенную таблицу: её продолжение.
+                  placeNestedTable(state, cell, k);
+                  wrote++;
+                  continue;
+                }
+                var src = rests[k];
+                if (!src) { continue; }
+                if (src.querySelector('table')) {
+                  // Вложенная таблица — первый блок ячейки: её куски строит драйвер таблицы.
+                  // Из рабочей копии ячейки таблицу убираем; хвост после неё (если есть) уйдёт
+                  // в новые сегменты, когда вложенная таблица закончится.
+                  var restClone = src.cloneNode(true);
+                  var innerEl = restClone.querySelector('table');
+                  innerEl.parentNode.removeChild(innerEl);
+                  rests[k] = restClone.textContent.trim() !== '' || restClone.querySelector('*') ? restClone : null;
+                  state.nested[k] = tableBegin(src.querySelector('table'));
+                  state.nested[k].isNested = true;
+                  placeNestedTable(state, cell, k);
+                  wrote++;
+                  continue;
+                }
+                rests[k] = restFor(cell, src);
+                wrote++;
+              }
+              if (wrote === 0) { break; }
+              noteTableStart(state);
+              noteIds(row, sheets.length);
+              markBlockStart();
+              placed++;
+              var left = 0;
+              for (i = 0; i < rests.length; i++) { if (rests[i] || state.nested[i]) { left++; } }
+              if (left === 0) { break; }
+              segment++;
+            }
+
+            // Сегменты — одна логическая строка r: finalize не должен пересчитывать их rowspan.
+            // Последнему сегменту возвращаем исходные охваты (свои rowspan и продолжения сверху).
+            var trs = Array.prototype.slice.call(state.tbody.rows), segments = [];
+            for (i = 0; i < trs.length; i++) {
+              if (trs[i].__pagedSegment !== r) { continue; }
+              segments.push(trs[i]);
+              for (var ci = 0; ci < trs[i].children.length; ci++) {
+                trs[i].children[ci].__pagedRec = null; // finalize не трогает rowspan сегментов
+              }
+            }
+            var last = segments[segments.length - 1];
+            if (last) {
+              for (i = 0; i < last.children.length; i++) {
+                var sc = last.children[i].__pagedSpan;
+                if (!sc) { continue; }
+                var span = sc.row === r ? sc.rowSpan : Math.min(sc.row + sc.rowSpan, model.rows.length) - r;
+                if (span > 1) { last.children[i].setAttribute('rowspan', String(span)); }
+              }
+            }
+          }
+
+          // Начало таблицы: модель, ширины, состояние. Ничего не ставит на лист.
+          function tableBegin(table) {
+            var model = buildTableGrid(table);
+            return { src: table, model: model, widths: tableColumnWidths(table, model),
+                     next: model.headCount, start: model.headCount,
+                     fragment: null, tbody: null, fragmentCount: 0, headNotes: [], anchored: false,
+                     nested: {}, isNested: false, hostEl: null, tallHeader: false };
+          }
+
+          // Продолжает таблицу на ТЕКУЩЕМ листе (фрагмент открывает startTableFragment):
+          // ставит строки, при заполнении листа сам зовёт breakTableFragment (закрыть фрагмент,
+          // nextSheet, новый фрагмент) и продолжает. Возвращает true только для вложенной
+          // таблицы (ctx.isNested): её фрагмент заполнился, нужен новый сегмент внешней строки;
+          // верхнеуровневая таблица доходит до конца и возвращает false. hostEl — куда ставить
+          // фрагмент (ячейка для вложенной таблицы; null — обычный host()).
+          function tableNextFragment(ctx, hostEl) {
+            ctx.hostEl = hostEl || null;
+            if (!ctx.fragment) { startTableFragment(ctx); }
+            while (ctx.next < ctx.model.rows.length) {
+              var r = ctx.next, g = ctx.model.groups[ctx.model.groupOf[r]];
+              var groupStart = g.start === r && g.end > r + 1;
+              var sheetBusy = ctx.tbody.rows.length > 0 || (!ctx.isNested && placed > 0);
+              if (groupStart) {
+                if (appendTableRows(ctx, g.end)) { ctx.next = g.end; continue; }
+                if (sheetBusy) {
+                  if (ctx.isNested) { finalizeTableFragment(ctx, ctx.next); return true; }
+                  breakTableFragment(ctx); continue; // breakTableFragment сам открывает новый лист и фрагмент
+                }
+              }
+              if (appendTableRows(ctx, r + 1)) { ctx.next = r + 1; continue; }
+              if (sheetBusy) {
+                if (ctx.isNested) { finalizeTableFragment(ctx, ctx.next); return true; }
+                breakTableFragment(ctx); continue;
+              }
+              placeTallTableRow(ctx, r);
+              ctx.next = r + 1;
+            }
+            finalizeTableFragment(ctx, ctx.next);
+            return false;
+          }
+
+          // Вложенная таблица в ячейке — тот же драйвер с hostEl = ячейка. Контекст хранится в
+          // state.nested[k] и переживает сегменты внешней строки. true — вложенная таблица
+          // закончилась (state.nested[k] очищен); false — её фрагмент заполнил лист, внешняя
+          // строка должна продолжиться новым сегментом. host()/placed внешнего листа драйвер
+          // вложенной таблицы не использует: sheetBusy для неё — только её ctx.tbody.rows.
+          function placeNestedTable(state, cellEl, k) {
+            var inner = state.nested[k];
+            if (!inner) { return true; }
+            if (!inner.model.rows.length || inner.model.cols === 0) {
+              cellEl.appendChild(inner.src.cloneNode(true));
+              state.nested[k] = null;
+              return true;
+            }
+            inner.fragment = null;
+            inner.tbody = null;
+            var more = tableNextFragment(inner, cellEl);
+            if (more) { return false; }
+            state.nested[k] = null;
+            return true;
           }
 
           // Фрагментация таблицы по строкам. Группа строк, связанная rowspan, переносится на
           // новый лист целиком, если там помещается; иначе — разрыв с ячейками-продолжениями.
-          // Строка, не влезающая и в пустой лист, уходит в placeTallTableRow.
+          // Строка, не влезающая в пустой лист, делится по содержимому ячеек (placeTallTableRow).
           function placeTable(node) {
-            var model = buildTableGrid(node);
-            if (!model.rows.length || model.cols === 0) { placeOversized(node); return; }
-            var state = { src: node, model: model, widths: tableColumnWidths(node, model),
-                          next: model.headCount, start: model.headCount,
-                          fragment: null, tbody: null, fragmentCount: 0, headNotes: [], anchored: false };
-            if (state.next >= model.rows.length) { placeOversized(node); return; } // таблица только из шапки
-            startTableFragment(state);
-            while (state.next < model.rows.length) {
-              var r = state.next, g = model.groups[model.groupOf[r]];
-              var groupStart = g.start === r && g.end > r + 1;
-              var sheetBusy = state.tbody.rows.length > 0 || placed > 0;
-              if (groupStart) {
-                if (appendTableRows(state, g.end)) { state.next = g.end; continue; }
-                if (sheetBusy) { breakTableFragment(state); continue; }
-                // Группа выше листа целиком — раскладываем её по строкам.
-              }
-              if (appendTableRows(state, r + 1)) { state.next = r + 1; continue; }
-              if (state.tbody.rows.length > 0 || placed > 0) { breakTableFragment(state); continue; }
-              placeTallTableRow(state, r);
-              state.next = r + 1;
-            }
-            finalizeTableFragment(state, state.next);
+            var ctx = tableBegin(node);
+            if (!ctx.model.rows.length || ctx.model.cols === 0 || ctx.next >= ctx.model.rows.length) { placeOversized(node); return; }
+            tableNextFragment(ctx, null);
           }
 
           // Пробует поставить блок с ужатыми картинками на лист целиком. Если даже после ужатия по полной

@@ -1773,6 +1773,102 @@ public sealed class CefPreviewTests
         Ran("LivePages_Table_AutoAndExplicitWidths_AreFixedOnFragments");
     }
 
+    /// <summary>Строка выше листа режется по содержимому ячеек: сегменты на нескольких листах,
+    /// текст всех ячеек на месте ровно по одному разу, у ячеек есть продолжения `.cont`,
+    /// без увеличения листа и геометрического обрезания.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_TallRow_IsSplitByCellContent()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var tall = "ЯЧЕЙКА_БОЛЬШАЯ_НАЧАЛО " + string.Concat(Enumerable.Repeat("очень много текста в ячейке ", 500)) + " ЯЧЕЙКА_БОЛЬШАЯ_КОНЕЦ";
+        var shortCell = "КОРОТКАЯ_ЯЧЕЙКА_НАЧАЛО " + string.Concat(Enumerable.Repeat("короткий текст ", 30)) + " КОРОТКАЯ_ЯЧЕЙКА_КОНЕЦ";
+        var body = "<table><tbody><tr><td>ЯЧЕЙКА_ВЫСОКАЯ</td><td>" + tall + "</td><td>" + shortCell + "</td></tr>" +
+                   "<tr><td>ПОСЛЕ_СТРОКИ_1</td><td>ПОСЛЕ_СТРОКИ_2</td><td>ПОСЛЕ_СТРОКИ_3</td></tr></tbody></table>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "таблица разложена");
+        Assert.True(await WaitAsync(pane, "ditaPageCount()", v => int.TryParse(v, out var n) && n >= 3), "высокая строка занимает несколько листов");
+        // Длинный текст не тащим через document.title (канал EvaluateAsync обрезает его на ~4 тыс.
+        // символов): проверяем наличие марок в самой странице коротким булевым ответом.
+        foreach (var token in new[] { "ЯЧЕЙКА_БОЛЬШАЯ_КОНЕЦ", "КОРОТКАЯ_ЯЧЕЙКА_КОНЕЦ", "ПОСЛЕ_СТРОКИ_3" })
+        {
+            Assert.Equal("true", await pane.EvaluateAsync(
+                "String(document.getElementById('pages').textContent.replace(/\\s+/g,'').indexOf(" +
+                Core.Publishing.PagedPreview.JsString(token) + ") >= 0)"));
+        }
+
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "String(document.getElementById('pages').textContent.split('ЯЧЕЙКА_ВЫСОКАЯ').length-1===1)"));
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages td.cont, #pages td .cont').length") ?? "0") >= 2,
+            "у продолжений ячеек есть пометка cont");
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table').length") ?? "0") >= 3, "таблица повторяет оболочку на листах");
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0, "высокая строка не потребовала увеличения листа: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_TallRow_IsSplitByCellContent");
+    }
+
+    /// <summary>Высокая ячейка с вложенной таблицей: вложенная таблица режется своим движком
+    /// (строки не теряются, оболочка повторяется), внешняя строка продолжается на следующем
+    /// сегменте, обрезания нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedTable_IsFragmentedRecursively()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = new System.Text.StringBuilder("<table><tbody>");
+        for (var i = 0; i < 90; i++)
+        {
+            inner.Append($"<tr><td>ВНУТРЕННЯЯ_СТРОКА_{i:000}</td><td>значение {i}</td></tr>");
+        }
+
+        inner.Append("</tbody></table>");
+        var body = "<table><tbody><tr><td>ВНЕШНЯЯ_ЯЧЕЙКА_НАЧАЛО</td><td>" + inner + "<p>ПОСЛЕ_ВНУТРЕННЕЙ</p></td></tr>" +
+                   "<tr><td>ВНЕШНЯЯ_СТРОКА_2</td><td>КОНЕЦ_ВНЕШНЕЙ</td></tr></tbody></table>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "вложенная таблица разложена");
+        var text = (await pane.EvaluateAsync("document.getElementById('pages').textContent")) ?? string.Empty;
+        foreach (var marker in new[] { "ВНУТРЕННЯЯ_СТРОКА_000", "ВНУТРЕННЯЯ_СТРОКА_045", "ВНУТРЕННЯЯ_СТРОКА_089", "ПОСЛЕ_ВНУТРЕННЕЙ", "КОНЕЦ_ВНЕШНЕЙ" })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
+        }
+
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0") >= 2,
+            "фрагменты вложенной таблицы внутри внешних фрагментов");
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0, "вложенная таблица уложена без увеличения листа: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedTable_IsFragmentedRecursively");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 
