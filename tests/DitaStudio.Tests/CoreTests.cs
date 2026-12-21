@@ -22,6 +22,7 @@ public sealed class CoreTests
     }
 
     [Fact] public void CatalogTests() => Run(CoreChecks.CatalogTests);
+    [Fact] public void InsertionPlannerTests() => Run(CoreChecks.InsertionPlannerTests);
     [Fact] public void DitaCatalogMiscTests() => Run(CoreChecks.DitaCatalogMiscTests);
     [Fact] public void ContentModelTests() => Run(CoreChecks.ContentModelTests);
     [Fact] public void ContentModelMiscTests() => Run(CoreChecks.ContentModelMiscTests);
