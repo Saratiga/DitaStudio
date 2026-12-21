@@ -34,8 +34,8 @@
           названием и номером после текущего блока, <uicontrol>Нет</uicontrol> —
           <codeph>image</codeph> без нумерации. Относительный <parmname>href</parmname>
           подставляется сам, заготовку <parmname>alt</parmname> нужно заполнить.
-          <menucascade><uicontrol>Вставка</uicontrol><uicontrol>Оформить изображение как
-          рисунок</uicontrol></menucascade> переносит уже стоящий в абзаце
+          <menucascade><uicontrol>Вставка</uicontrol><uicontrol>Рисунок с
+          нумерацией</uicontrol></menucascade> переносит уже стоящий в абзаце
           <codeph>image</codeph> в <codeph>fig</codeph>.</p>
           <p>У картинки из буфера для вложенного топика путь начинается с <codeph>../</codeph>:
           от корня проекта она лежит в <filepath>Рисунки</filepath>, а <parmname>href</parmname>
