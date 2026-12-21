@@ -885,31 +885,24 @@ public static class PagedPreview
             return null;
           }
 
-          // Строка r не помещается даже на пустом листе: делим её содержимое на сегменты по
-          // страницам. В каждом сегменте у каждой ячейки — максимальный префикс, помещающийся в
-          // остаток листа (restFor); высоту сегмента задаёт самая высокая ячейка, остальные
-          // получают продолжение на следующем. Если ячейка неделима/не влезает и после нарезки —
-          // она ставится целиком, лист увеличивается, пишется диагностика. Вложенная таблица
-          // ячейки (первый её блок) идёт драйвером tableBegin/tableNextFragment.
+          // Строка r не помещается штатно: делим её содержимое на сегменты по страницам.
+          // В каждом сегменте у каждой ячейки — максимальный префикс, помещающийся в остаток
+          // листа (restFor); высоту сегмента задаёт самая высокая ячейка, остальные получают
+          // продолжение на следующем. Если ячейка неделима/не влезает и после нарезки — она
+          // ставится целиком, лист увеличивается, пишется диагностика. Вложенная таблица ячейки
+          // (первый её блок) идёт драйвером tableBegin/tableNextFragment.
+          // Верхнеуровневая таблица сама переходит на следующие листы (finalize, nextSheet,
+          // startTableFragment) и возвращает false. Вложенная (state.isNested) ставит только
+          // ОДИН сегмент в текущий фрагмент и возвращает true, если остался остаток: новый лист
+          // и новую ячейку внешней строки может дать только внешний драйвер; остаток хранится
+          // в state.tall и продолжается следующим вызовом tableNextFragment.
           function placeTallTableRow(state, r) {
             var model = state.model, recs = model.rows[r].cells, i;
-            if (state.isNested === true) {
-              // Собственный высокий ряд вложенной таблицы нельзя переносить на новый лист
-              // изнутри чужой ячейки: внешняя строка продолжится только внешним драйвером.
-              // Ставим ряд целиком и увеличиваем лист с диагностикой — без молчаливого обрезания.
-              var wholeRow = tableRow(state, r);
-              state.tbody.appendChild(wholeRow);
-              addFootnotes(wholeRow);
-              noteTableStart(state);
-              noteIds(wholeRow, sheets.length);
-              markBlockStart();
-              placed++;
-              growSheetToContent();
-              warnLayout('enlarged', wholeRow);
-              return;
+            var previous = state.tall && state.tall.row === r ? state.tall.rests : null;
+            var rests = previous || [];
+            if (!previous) {
+              for (i = 0; i < recs.length; i++) { rests.push(recs[i].el); }
             }
-            var rests = [];
-            for (i = 0; i < recs.length; i++) { rests.push(recs[i].el); }
             var segment = 0;
             while (true) {
               if (segment > 0) {
@@ -920,7 +913,19 @@ public static class PagedPreview
               var row = splitRowShell(state, r);
               state.tbody.appendChild(row);
               var wrote = 0;
-              for (var k = 0; k < rests.length; k++) {
+              // Ячейки, в остатке которых есть ссылки на сноски, — первыми: сноска добавляет
+              // высоту внизу листа, и высокая соседняя ячейка должна подбирать префикс уже с
+              // её учётом (иначе короткий хвост со сноской уходит в последнюю меру).
+              var order = [], first = {}, oi, oj;
+              for (oi = 0; oi < rests.length; oi++) {
+                var hasNote = !!(rests[oi] && rests[oi].querySelector('a.fn-ref'));
+                var pending = state.nested[oi];
+                if (pending && pending.src && pending.src.querySelector('a.fn-ref')) { hasNote = true; }
+                if (hasNote) { first[oi] = true; order.push(oi); }
+              }
+              for (oj = 0; oj < rests.length; oj++) { if (!first[oj]) { order.push(oj); } }
+              for (var ord = 0; ord < order.length; ord++) {
+                var k = order[ord];
                 var cell = row.__pagedCells[k];
                 if (state.nested[k]) {
                   // Прошлый сегмент оставил незаконченную вложенную таблицу: её продолжение.
@@ -954,29 +959,39 @@ public static class PagedPreview
               placed++;
               var left = 0;
               for (i = 0; i < rests.length; i++) { if (rests[i] || state.nested[i]) { left++; } }
-              if (left === 0) { break; }
+              if (left === 0) {
+                // Сегменты — одна логическая строка r: finalize не должен пересчитывать их
+                // rowspan. Последнему сегменту возвращаем исходные охваты (свои rowspan и
+                // продолжения сверху).
+                var trs = Array.prototype.slice.call(state.tbody.rows), segments = [];
+                for (i = 0; i < trs.length; i++) {
+                  if (trs[i].__pagedSegment !== r) { continue; }
+                  segments.push(trs[i]);
+                  for (var ci = 0; ci < trs[i].children.length; ci++) {
+                    trs[i].children[ci].__pagedRec = null; // finalize не трогает rowspan сегментов
+                  }
+                }
+                var last = segments[segments.length - 1];
+                if (last) {
+                  for (i = 0; i < last.children.length; i++) {
+                    var sc = last.children[i].__pagedSpan;
+                    if (!sc) { continue; }
+                    var span = sc.row === r ? sc.rowSpan : Math.min(sc.row + sc.rowSpan, model.rows.length) - r;
+                    if (span > 1) { last.children[i].setAttribute('rowspan', String(span)); }
+                  }
+                }
+                state.tall = null;
+                return false;
+              }
+              if (state.isNested) {
+                // Остаток поедет в следующий сегмент внешней строки (новая ячейка на новом листе).
+                state.tall = { row: r, rests: rests };
+                return true;
+              }
               segment++;
             }
-
-            // Сегменты — одна логическая строка r: finalize не должен пересчитывать их rowspan.
-            // Последнему сегменту возвращаем исходные охваты (свои rowspan и продолжения сверху).
-            var trs = Array.prototype.slice.call(state.tbody.rows), segments = [];
-            for (i = 0; i < trs.length; i++) {
-              if (trs[i].__pagedSegment !== r) { continue; }
-              segments.push(trs[i]);
-              for (var ci = 0; ci < trs[i].children.length; ci++) {
-                trs[i].children[ci].__pagedRec = null; // finalize не трогает rowspan сегментов
-              }
-            }
-            var last = segments[segments.length - 1];
-            if (last) {
-              for (i = 0; i < last.children.length; i++) {
-                var sc = last.children[i].__pagedSpan;
-                if (!sc) { continue; }
-                var span = sc.row === r ? sc.rowSpan : Math.min(sc.row + sc.rowSpan, model.rows.length) - r;
-                if (span > 1) { last.children[i].setAttribute('rowspan', String(span)); }
-              }
-            }
+            state.tall = null;
+            return false;
           }
 
           // Начало таблицы: модель, ширины, состояние. Ничего не ставит на лист.
@@ -985,7 +1000,7 @@ public static class PagedPreview
             return { src: table, model: model, widths: tableColumnWidths(table, model),
                      next: model.headCount, start: model.headCount,
                      fragment: null, tbody: null, fragmentCount: 0, headNotes: [], anchored: false,
-                     nested: {}, isNested: false, hostEl: null, tallHeader: false };
+                     nested: {}, isNested: false, hostEl: null, tallHeader: false, tall: null };
           }
 
           // Продолжает таблицу на ТЕКУЩЕМ листе (фрагмент открывает startTableFragment):
@@ -998,6 +1013,16 @@ public static class PagedPreview
             ctx.hostEl = hostEl || null;
             if (!ctx.fragment) { startTableFragment(ctx); }
             while (ctx.next < ctx.model.rows.length) {
+              if (ctx.tall) {
+                // Продолжение высокой строки вложенной таблицы в новом фрагменте/ячейке.
+                if (placeTallTableRow(ctx, ctx.next)) {
+                  finalizeTableFragment(ctx, ctx.next);
+                  return true;
+                }
+                ctx.tall = null;
+                ctx.next++;
+                continue;
+              }
               var r = ctx.next, g = ctx.model.groups[ctx.model.groupOf[r]];
               var groupStart = g.start === r && g.end > r + 1;
               var sheetBusy = ctx.tbody.rows.length > 0 || (!ctx.isNested && placed > 0);
@@ -1012,6 +1037,14 @@ public static class PagedPreview
               if (sheetBusy) {
                 if (ctx.isNested) { finalizeTableFragment(ctx, ctx.next); return true; }
                 breakTableFragment(ctx); continue;
+              }
+              if (ctx.isNested) {
+                if (placeTallTableRow(ctx, r)) {
+                  finalizeTableFragment(ctx, ctx.next);
+                  return true;
+                }
+                ctx.next = r + 1;
+                continue;
               }
               placeTallTableRow(ctx, r);
               ctx.next = r + 1;
