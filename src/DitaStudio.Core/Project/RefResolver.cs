@@ -179,12 +179,38 @@ public static class RefResolver
     }
 
     /// <summary>Разрешает conref / conkeyref в исходный элемент.</summary>
-    public static DitaNode? ResolveConref(DitaProject project, DitaDocument sourceDoc, DitaNode node)
+    public static DitaNode? ResolveConref(DitaProject project, DitaDocument sourceDoc, DitaNode node) =>
+        ResolveConrefTarget(project, sourceDoc, node, out _);
+
+    /// <summary>
+    /// Разрешает conref / conkeyref и сообщает документ, из которого взят элемент:
+    /// он нужен, чтобы пересчитать относительные пути изображений при раскрытии.
+    /// </summary>
+    public static DitaNode? ResolveConrefTarget(
+        DitaProject project, DitaDocument sourceDoc, DitaNode node, out DitaDocument? targetDoc)
     {
+        targetDoc = null;
         var conref = node.GetAttribute("conref");
         if (!string.IsNullOrWhiteSpace(conref))
         {
             var reference = Parse(sourceDoc.FilePath ?? project.RootPath, conref!);
+            if (reference.Path is null)
+            {
+                targetDoc = sourceDoc;
+                return FindTarget(project, sourceDoc, reference);
+            }
+
+            if (!File.Exists(reference.Path))
+            {
+                return null;
+            }
+
+            targetDoc = project.TryGetDocument(reference.Path);
+            if (targetDoc is null)
+            {
+                return null;
+            }
+
             return FindTarget(project, sourceDoc, reference);
         }
 
@@ -201,18 +227,18 @@ public static class RefResolver
             return null;
         }
 
-        var target = project.TryGetDocument(keyDef.ResolvedPath);
-        if (target is null)
+        targetDoc = project.TryGetDocument(keyDef.ResolvedPath);
+        if (targetDoc is null)
         {
             return null;
         }
 
         if (parts.Length == 1)
         {
-            return target.Root;
+            return targetDoc.Root;
         }
 
-        return FindById(target.Root, parts[1]);
+        return FindById(targetDoc.Root, parts[1]);
     }
 
     /// <summary>
@@ -228,11 +254,12 @@ public static class RefResolver
             DoctypeSystemId = document.DoctypeSystemId
         };
 
-        ExpandIn(project, document, clone.Root, depth);
+        ExpandIn(project, document, clone.Root, clone, depth);
         return clone;
     }
 
-    private static void ExpandIn(DitaProject project, DitaDocument sourceDoc, DitaNode node, int depth)
+    private static void ExpandIn(DitaProject project, DitaDocument sourceDoc, DitaNode node,
+        DitaDocument recipient, int depth)
     {
         if (depth > 12)
         {
@@ -248,11 +275,18 @@ public static class RefResolver
 
             if (child.HasAttribute("conref") || child.HasAttribute("conkeyref"))
             {
-                var target = ResolveConref(project, sourceDoc, child);
+                var target = ResolveConrefTarget(project, sourceDoc, child, out var targetDoc);
                 if (target is not null)
                 {
                     var replacement = target.CloneDeep();
                     replacement.RemoveAttribute("id");
+
+                    // Сначала пересчитываем пути заимствованных картинок от targetDoc к получателю:
+                    // локальные атрибуты ниже уже написаны относительно документа-получателя.
+                    if (targetDoc?.FilePath is { } from)
+                    {
+                        RebaseImages(replacement, from, recipient.FilePath, project.RootPath);
+                    }
 
                     // Атрибуты локального элемента имеют приоритет над заимствованными.
                     foreach (var attr in child.Attributes)
@@ -266,12 +300,32 @@ public static class RefResolver
                     }
 
                     child.ReplaceWith(replacement);
-                    ExpandIn(project, sourceDoc, replacement, depth + 1);
+                    ExpandIn(project, targetDoc ?? sourceDoc, replacement, recipient, depth + 1);
                     continue;
                 }
             }
 
-            ExpandIn(project, sourceDoc, child, depth);
+            ExpandIn(project, sourceDoc, child, recipient, depth);
+        }
+    }
+
+    /// <summary>
+    /// Пересчитывает href картинок заимствованного фрагмента от документа-источника к получателю.
+    /// Вызывается для ещё не раскрытых вложенных conref — их картинки пересчитает свой вызов.
+    /// </summary>
+    private static void RebaseImages(DitaNode replacement, string from, string? to, string root)
+    {
+        if (to is null || Path.GetFullPath(from).Equals(Path.GetFullPath(to), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        foreach (var image in replacement.DescendantsAndSelf().Where(n => n.Name == "image"))
+        {
+            if (image.GetAttribute("href") is { Length: > 0 } href)
+            {
+                image.SetAttribute("href", ImagePaths.Rebase(href, from, to, root));
+            }
         }
     }
 
