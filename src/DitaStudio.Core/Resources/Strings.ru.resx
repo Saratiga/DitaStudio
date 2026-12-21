@@ -5601,6 +5601,9 @@
   <data name="Msg_Key0StillDefinedIn1" xml:space="preserve">
     <value>Ключ «{0}» всё ещё определён другим источником: {1}.</value>
   </data>
+  <data name="Msg_DeleteKeyFailed" xml:space="preserve">
+    <value>Не удалось удалить ключ «{0}»: {1}</value>
+  </data>
   <data name="Menu_InsertKey" xml:space="preserve">
     <value>Ключ…</value>
   </data>

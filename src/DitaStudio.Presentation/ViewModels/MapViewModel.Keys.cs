@@ -196,36 +196,89 @@ public partial class MapViewModel
         }
 
         var openPanes = new Dictionary<DitaDocument, IDocumentView>();
+        var closedDocuments = new List<DitaDocument>();
         foreach (var document in plan.Owners.Select(owner => owner.Document).Distinct().ToList())
         {
             var pane = _documents.Panes.Values.FirstOrDefault(candidate => ReferenceEquals(candidate.Document, document));
-            if (pane is null)
+            if (pane is not null)
             {
-                continue;
+                openPanes[document] = pane;
             }
-
-            pane.PushUndo(Loc.T("Msg_DeleteKey"));
-            openPanes[document] = pane;
+            else
+            {
+                closedDocuments.Add(document);
+            }
         }
 
-        var result = KeyDeletion.Apply(plan);
-        foreach (var document in result.ChangedDocuments)
+        // Сначала сохраняем закрытые карты. Если хоть одна не записалась, возвращаем к снимкам
+        // все уже применённые изменения (в памяти и на диске) и не трогаем открытые карты:
+        // удаление атомарно для проекта — либо ключ удалён везде, либо нигде.
+        if (closedDocuments.Count > 0)
         {
-            if (openPanes.TryGetValue(document, out var pane))
-            {
-                document.IsDirty = true;
-                pane.ReloadViews();
-            }
-            else if (document.FilePath is { } path)
+            var snapshots = closedDocuments.ToDictionary(document => document,
+                document => new KeyDeleteSnapshot(document.ToXmlString(), document.IsDirty));
+            var closedPlan = new KeyDeletionPlan(plan.Key,
+                plan.Owners.Where(owner => !openPanes.ContainsKey(owner.Document)).ToList());
+            var closedResult = KeyDeletion.Apply(closedPlan);
+            var saved = new List<DitaDocument>();
+            foreach (var document in closedResult.ChangedDocuments)
             {
                 try
                 {
-                    document.Save(path);
+                    document.Save(document.FilePath!);
+                    saved.Add(document);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"), ex.Message);
+                    // Сначала возвращаем модели всех закрытых документов (включая несохранённые
+                    // после упавшего и уже записанные), затем переписываем на диск сохранённые.
+                    foreach (var changed in closedResult.ChangedDocuments)
+                    {
+                        RestoreKeyDeleteSnapshot(changed, snapshots[changed]);
+                    }
+
+                    var rollbackErrors = new List<string>();
+                    foreach (var written in saved)
+                    {
+                        try
+                        {
+                            written.Save(written.FilePath!);
+                            written.IsDirty = snapshots[written].IsDirty;
+                        }
+                        catch (Exception rollbackEx) when (rollbackEx is IOException or UnauthorizedAccessException)
+                        {
+                            rollbackErrors.Add($"{Path.GetFileName(written.FilePath)}: {rollbackEx.Message}");
+                        }
+                    }
+
+                    project.RebuildKeySpace();
+                    _documents.RefreshAllTabTitles();
+                    _workspace.NotifyKeysChanged();
+                    RebuildTree();
+                    _shell.StatusText = Loc.T("Msg_DeleteKeyFailed", key.Key, ex.Message);
+                    var message = rollbackErrors.Count == 0
+                        ? ex.Message
+                        : ex.Message + Environment.NewLine + string.Join(Environment.NewLine, rollbackErrors);
+                    await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"), message);
+                    return;
                 }
+            }
+        }
+
+        // Закрытые карты уже на диске; открытые получают один шаг отмены на карту и остаются
+        // несохранёнными — теперь уже без риска частичного удаления.
+        if (openPanes.Count > 0)
+        {
+            var openPlan = new KeyDeletionPlan(plan.Key, plan.Owners.Where(owner => openPanes.ContainsKey(owner.Document)).ToList());
+            foreach (var pane in openPanes.Values)
+            {
+                pane.PushUndo(Loc.T("Msg_DeleteKey"));
+            }
+
+            foreach (var document in KeyDeletion.Apply(openPlan).ChangedDocuments)
+            {
+                document.IsDirty = true;
+                openPanes[document].ReloadViews();
             }
         }
 
@@ -237,5 +290,19 @@ public partial class MapViewModel
         _shell.StatusText = remaining is not null
             ? Loc.T("Msg_Key0StillDefinedIn1", key.Key, remaining.SourceMap)
             : Loc.T("Msg_Key0Deleted", key.Key);
+    }
+
+    /// <summary>XML документа и признак несохранённости до начала удаления — для отката.</summary>
+    private sealed record KeyDeleteSnapshot(string Xml, bool IsDirty);
+
+    /// <summary>Возвращает документ к снимку до удаления: дерево, DOCTYPE и признак несохранённости.</summary>
+    private static void RestoreKeyDeleteSnapshot(DitaDocument document, KeyDeleteSnapshot snapshot)
+    {
+        var parsed = DitaDocument.Parse(snapshot.Xml);
+        document.Root = parsed.Root;
+        document.DoctypeName = parsed.DoctypeName;
+        document.DoctypePublicId = parsed.DoctypePublicId;
+        document.DoctypeSystemId = parsed.DoctypeSystemId;
+        document.IsDirty = snapshot.IsDirty;
     }
 }

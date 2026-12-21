@@ -234,6 +234,98 @@ public sealed class KeyDeletionTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task DeleteKey_ClosedMapSaveFails_RollsBackAllMapsAndReportsFailure()
+    {
+        var savedMap = Path.Combine(_main, "aaa.ditamap");
+        File.WriteAllText(savedMap, "<map><title>А</title><keydef keys=\"shared\"/></map>");
+
+        var (window, vm) = await OpenAsync();
+        var failingDoc = vm.Project!.TryGetDocument(_map2)!;
+        var failingPath = failingDoc.FilePath!;
+        try
+        {
+            var pane = Assert.IsType<DocumentView>(vm.OpenDocument!(_map1));
+            Dispatcher.UIThread.RunJobs();
+
+            // Открытая карта уже несохранённо изменена и имеет собственный шаг отмены:
+            // неудавшееся удаление не должно менять её модель, dirty и историю отмены.
+            var title = pane.Document.Root.FirstElement("title")!;
+            var originalTitle = title.InnerText;
+            pane.PushUndo("Правка заголовка");
+            title.SetText("Один — правка");
+            pane.Document.IsDirty = true;
+            pane.ReloadViews();
+            Dispatcher.UIThread.RunJobs();
+
+            var savedDoc = vm.Project.TryGetDocument(savedMap)!;
+            var savedXmlBefore = savedDoc.ToXmlString();
+            var failingXmlBefore = failingDoc.ToXmlString();
+            var modelBefore = pane.Document.ToXmlString();
+            var map1Before = File.ReadAllText(_map1);
+            var map2Before = File.ReadAllText(_map2);
+            var keysBefore = vm.ProjectPanel.Keys.Select(key => key.Key).ToArray();
+            Assert.True(pane.Document.IsDirty);
+            Assert.Equal("Правка заголовка", pane.Undo.NextUndoDescription);
+
+            // Сохранение two.ditamap становится невозможным: путь документа уводим внутрь файла
+            // one.ditamap, поэтому Directory.CreateDirectory в AtomicFile падает и на Windows, и на Linux.
+            failingDoc.FilePath = Path.Combine(_map1, "cannot-save.ditamap");
+            vm.ProjectPanel.SelectedKey = vm.ProjectPanel.Keys.Single(key => key.Key == "shared");
+
+            var deleting = vm.ProjectPanel.DeleteKeyCommand.ExecuteAsync(null);
+            Dispatcher.UIThread.RunJobs();
+            ClickFirst(window, "Да");
+            Dispatcher.UIThread.RunJobs();
+            var failure = Assert.Single(window.OwnedWindows);
+            Assert.Equal(Loc.T("Msg_DeleteKey"), failure.Title);
+            Assert.Contains(failure.GetLogicalDescendants().OfType<TextBlock>(),
+                block => !string.IsNullOrWhiteSpace(block.Text));
+            ClickFirst(window, "ОК");
+            await deleting;
+            Dispatcher.UIThread.RunJobs();
+
+            // Диск: уже сохранённая aaa.ditamap возвращена к исходному XML, остальные не изменены.
+            Assert.Equal(savedXmlBefore, File.ReadAllText(savedMap));
+            Assert.Equal(map1Before, File.ReadAllText(_map1));
+            Assert.Equal(map2Before, File.ReadAllText(_map2));
+            Assert.Empty(Directory.GetFiles(_main, ".~dita-*"));
+
+            // Кэш проекта и keyspace — состояние до удаления, а не изменённая память.
+            Assert.Equal(savedXmlBefore, savedDoc.ToXmlString());
+            Assert.Equal(failingXmlBefore, failingDoc.ToXmlString());
+            Assert.Contains(savedDoc.Root.Descendants(), node => node.Name == "keydef" && node.GetAttribute("keys") == "shared");
+            Assert.Contains(failingDoc.Root.Descendants(), node => node.Name == "keydef" && node.GetAttribute("keys") == "shared");
+            Assert.True(vm.Project.Keys.ContainsKey("shared"));
+            Assert.NotNull(vm.Project.ResolveKey("shared"));
+            Assert.Equal(keysBefore, vm.ProjectPanel.Keys.Select(key => key.Key).ToArray());
+            Assert.Contains(vm.ProjectPanel.Keys, key => key.Key == "shared");
+
+            // Статус — ошибка, а не успешное удаление.
+            Assert.Contains("не удалось", vm.StatusText, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("shared", vm.StatusText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("удалён из карт", vm.StatusText, StringComparison.OrdinalIgnoreCase);
+
+            // Открытая карта не тронута: модель, dirty и собственный шаг отмены на месте.
+            Assert.Equal(modelBefore, pane.Document.ToXmlString());
+            Assert.True(pane.Document.IsDirty);
+            Assert.Equal("Правка заголовка", pane.Undo.NextUndoDescription);
+            Assert.Contains("shared other", pane.Document.Root.Descendants()
+                .Single(node => node.Name == "keydef").GetAttribute("keys"));
+
+            pane.PerformUndo();
+            Assert.Equal(originalTitle, pane.Document.Root.FirstElement("title")!.InnerText);
+            Assert.False(pane.Undo.CanUndo);
+            Assert.Contains("shared other", pane.Document.Root.Descendants()
+                .Single(node => node.Name == "keydef").GetAttribute("keys"));
+            window.Close();
+        }
+        finally
+        {
+            failingDoc.FilePath = failingPath;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task DeleteKey_WithUnparsablePendingSourceEdits_ShowsError_AndMakesNoChanges()
     {
         var (window, vm) = await OpenAsync();

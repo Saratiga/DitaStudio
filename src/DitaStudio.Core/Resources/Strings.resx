@@ -5601,6 +5601,9 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_Key0StillDefinedIn1" xml:space="preserve">
     <value>Key “{0}” is still defined by another source: {1}.</value>
   </data>
+  <data name="Msg_DeleteKeyFailed" xml:space="preserve">
+    <value>Could not delete key “{0}”: {1}</value>
+  </data>
   <data name="Menu_InsertKey" xml:space="preserve">
     <value>Key…</value>
   </data>
