@@ -23,6 +23,12 @@ internal static partial class CoreChecks
         Check(api.Contains("ditaGoToPage(anchorPages[id])", StringComparison.Ordinal), "переход к якорю к контейнеру без видимого id идёт по странице из anchorPages");
         Check(api.Contains("lastContent", StringComparison.Ordinal), "ditaSetContent пропускает неизменившееся тело");
         Check(api.Contains("sourceBlocks", StringComparison.Ordinal), "раскладка хранит верхнеуровневые блоки для инкрементального префикса");
+        Check(api.Contains("document.fonts.ready", StringComparison.Ordinal), "раскладка ждёт готовности шрифтов");
+        Check(api.Contains("function requestResources", StringComparison.Ordinal), "раскладка ждёт загрузки/ошибки всех картинок");
+        Check(api.Contains("function scheduleLayout", StringComparison.Ordinal), "пересчёт отложен и объединяет события ресурсов");
+        Check(api.Contains("window.ditaLayoutReport", StringComparison.Ordinal), "есть отчёт о раскладке для тестов");
+        Check(api.Contains("function incrementalLayout(forceFrom)", StringComparison.Ordinal), "инкрементальный путь умеет перезапуск с блока, зависящего от ресурса");
+        Check(api.Contains("loadingdone", StringComparison.Ordinal), "поздняя подгрузка шрифтов ставит пересчёт");
         Check(api.Contains("sheetPool", StringComparison.Ordinal), "листы переиспользуются из пула");
 
         var layout = new DocxLayout();

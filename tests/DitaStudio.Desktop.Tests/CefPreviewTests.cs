@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -8,6 +9,7 @@ using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Desktop.Preview;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace DitaStudio.Desktop.Tests;
 
@@ -19,6 +21,63 @@ namespace DitaStudio.Desktop.Tests;
 public sealed class CefPreviewTests
 {
     private static bool Enabled => Environment.GetEnvironmentVariable("DITASTUDIO_CEF_TESTS") == "1";
+
+    private readonly ITestOutputHelper _output;
+
+    public CefPreviewTests(ITestOutputHelper output) => _output = output;
+
+    /// <summary>Маркер ставится последней строкой теста, уже выполнившего проверки в Chromium:
+    /// без DITASTUDIO_CEF_TESTS=1 тест выходит раньше и маркера нет.</summary>
+    private void Ran(string test) => _output.WriteLine("CEF:RAN " + test);
+
+    private static async Task<bool> WaitAsync(PreviewPane pane, string expression, Func<string?, bool> done, int tries = 150)
+    {
+        for (var i = 0; i < tries; i++)
+        {
+            await Task.Delay(100);
+            Dispatcher.UIThread.RunJobs();
+            if (done(await pane.EvaluateAsync(expression)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Пустой проект с топиком «Начало», A5, формат «Страницы (живой)», готовая страница листов.</summary>
+    private static async Task<(PreviewPane Pane, Window Window)> OpenLivePagesAsync(string root)
+    {
+        var file = Path.Combine(root, "live.dita");
+        await File.WriteAllTextAsync(file, "<topic id=\"t\"><title>Тема</title><body><p>Начало</p></body></topic>");
+        var project = new DitaProject(root);
+        project.Scan();
+        project.DocxLayout.PaperSize = "A5";
+        var document = DitaDocument.Load(file);
+        var pane = new PreviewPane(project, document, () => null, new CefPdfPrinter());
+        var window = new Window { Width = 1000, Height = 800, Content = pane };
+        window.Show();
+        pane.Format = PreviewFormat.Pages;
+        await pane.RefreshAsync();
+        Assert.True(await WaitAsync(pane, "document.documentElement.getAttribute('data-pages')",
+            value => int.TryParse(value, out var ready) && ready >= 1), "страница листов загрузилась и разложена");
+        return (pane, window);
+    }
+
+    /// <summary>Геометрическое обрезание: любой видимый потомок .content должен лежать внутри его границ.
+    /// Пустая строка — обрезания нет; иначе тег/класс первых виноватых элементов.</summary>
+    private const string GeometryProbe =
+        "(function(){var bad=[];Array.prototype.forEach.call(document.querySelectorAll('.sheet .content'),function(c){" +
+        "var r=c.getBoundingClientRect();Array.prototype.forEach.call(c.querySelectorAll('*'),function(el){" +
+        "var q=el.getBoundingClientRect();if(q.width<=0||q.height<=0)return;" +
+        "if(q.right>r.right+1.5||q.bottom>r.bottom+1.5||q.left<r.left-1.5||q.top<r.top-1.5)bad.push(el.tagName+'.'+(el.className||''));" +
+        "});});return bad.length?bad.slice(0,5).join(','):'';})()";
+
+    private static async Task AssertNoClippingAsync(PreviewPane pane)
+    {
+        var bad = await pane.EvaluateAsync(GeometryProbe);
+        Assert.True(string.IsNullOrEmpty(bad), "элементы выходят за область текста листа: " + bad);
+    }
 
     [AvaloniaFact]
     public async Task PrintToPdf_WithHeaderAndFooter()
@@ -185,6 +244,21 @@ public sealed class CefPreviewTests
             return 0;
         }
 
+        async Task<bool> WaitForAsync(string expression, Func<string?, bool> done)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(100);
+                Dispatcher.UIThread.RunJobs();
+                if (done(await pane.EvaluateAsync(expression)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         var before = await WaitPagesAsync(n => n > 1);
         Assert.True(before > 1, "текст должен лечь на несколько листов; data-pages=" + _lastValue + "; файл " + pane.CurrentFile + "; " + pane.StatusText);
 
@@ -220,8 +294,10 @@ public sealed class CefPreviewTests
 
         // Бюджет: топик из 500 абзацев раскладывается на листы быстро — пересчёт после каждой правки не мешает печатать.
         var big = PagedPreview_Html(500);
-        var elapsed = await pane.EvaluateAsync("(function(){var t=performance.now();ditaSetContent(" + Core.Publishing.PagedPreview.JsString(big) + ");return Math.round(performance.now()-t);})()");
-        Assert.True(int.Parse(elapsed!) < 1500, $"раскладка 500 абзацев заняла {elapsed} мс");
+        Assert.True(pane.UpdateLiveWith(big));
+        Assert.True(await WaitForAsync("'ms:' + ditaLayoutReport().lastMs", value =>
+            value is not null && value.StartsWith("ms:", StringComparison.Ordinal) &&
+            int.TryParse(value[3..], out var ms) && ms > 0 && ms < 1500), "раскладка 500 абзацев уложилась в 1500 мс");
         Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "screenshots"));
         pane.DisposeBrowser();
         window.Close();
@@ -985,6 +1061,126 @@ public sealed class CefPreviewTests
 
         pane.DisposeBrowser();
         window.Close();
+    }
+
+    /// <summary>Первая раскладка ждёт load картинки (waitImages ≥ 1), картинка рисуется в натуральных
+    /// пропорциях, следующий текст — после неё, обрезания нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_FirstLayout_WaitsForImageLoad()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+
+        Assert.Equal("sent", await pane.EvaluateAsync(
+            "(function(){var svg='<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"300\"><rect width=\"200\" height=\"300\" fill=\"#36c\"/></svg>';" +
+            "window.__blobUrl=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));" +
+            "ditaSetContent('<p>ДО_КАРТИНКИ</p><p><img id=\"waited\" src=\"'+window.__blobUrl+'\" alt=\"картинка\"></p><p>ПОСЛЕ_КАРТИНКИ</p>');" +
+            "return 'sent';})()"));
+
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var doc = JsonDocument.Parse(value);
+            var e = doc.RootElement;
+            return e.GetProperty("layouts").GetInt32() > before && !e.GetProperty("pending").GetBoolean();
+        }), "раскладка с новой картинкой завершилась");
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("waitedImages").GetInt32() >= 1, "раскладка ждала незагруженную картинку: " + report);
+
+        var geom = await pane.EvaluateAsync(
+            "(function(){var img=document.querySelector('#pages img#waited');if(!img)return 'нет';" +
+            "var r=img.getBoundingClientRect(),c=img.closest('.content').getBoundingClientRect();" +
+            "return [img.naturalWidth,img.naturalHeight,Math.round(r.width),Math.round(r.height)," +
+            "Math.round(c.height),Math.round(r.height)<=Math.round(c.height)+1].join('|');})()");
+        var parts = (geom ?? string.Empty).Split('|');
+        Assert.Equal(6, parts.Length);
+        var naturalWidth = int.Parse(parts[0], CultureInfo.InvariantCulture);
+        var naturalHeight = int.Parse(parts[1], CultureInfo.InvariantCulture);
+        var drawnWidth = int.Parse(parts[2], CultureInfo.InvariantCulture);
+        var drawnHeight = int.Parse(parts[3], CultureInfo.InvariantCulture);
+        Assert.True(naturalWidth > 0 && naturalHeight > 0, "картинка загружена до замера: " + geom);
+        Assert.True(drawnHeight > 100 && drawnHeight <= int.Parse(parts[4], CultureInfo.InvariantCulture) + 1, "высота картинки в пределах листа: " + geom);
+        Assert.True(Math.Abs((double)drawnWidth / drawnHeight - (double)naturalWidth / naturalHeight) < 0.03, "пропорции картинки сохранены: " + geom);
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "String(document.getElementById('pages').textContent.indexOf('ДО_КАРТИНКИ') >= 0 && " +
+            "document.getElementById('pages').textContent.indexOf('ДО_КАРТИНКИ') < document.getElementById('pages').textContent.indexOf('ПОСЛЕ_КАРТИНКИ'))"));
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_FirstLayout_WaitsForImageLoad");
+    }
+
+    /// <summary>Поздний load картинок (одна операция, две картинки) пересчитывает документ, сохраняя
+    /// лист; два события, пришедшие пока пересчёт ждёт ресурсы, дают ровно один новый пересчёт.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_LateImageLoad_RelayoutsOnce_AndKeepsPage()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        static string Paragraphs(int from, int to) =>
+            string.Concat(Enumerable.Range(from, to - from + 1).Select(i =>
+                $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
+        var body = Paragraphs(1, 25) + "<p>ДО_КАРТИНКИ</p><p><img data-deferred=\"1\" alt=\"первая\"></p>" +
+                   Paragraphs(26, 50) + "<p>ДО_ВТОРОЙ</p><p><img data-deferred=\"2\" alt=\"вторая\"></p>" +
+                   Paragraphs(51, 80) + "<p>КОНЕЦ_ДОКУМЕНТА</p>";
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() >= 2;
+        }), "исходное тело разложено");
+        Assert.True(await WaitAsync(pane, "ditaPageCount()", v => int.TryParse(v, out var pages) && pages >= 3), "тело занимает несколько листов");
+        await pane.EvaluateAsync("ditaSetZoom(1)");
+        await pane.EvaluateAsync("ditaGoToPage(2)");
+        var before = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement.GetProperty("layouts").GetInt32();
+
+        Assert.Equal("2", await pane.EvaluateAsync(
+            "(function(){var imgs=document.querySelectorAll('#src img[data-deferred]');" +
+            "for(var i=0;i<imgs.length;i++){imgs[i].src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(" +
+            "'<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"300\"><rect width=\"200\" height=\"300\" fill=\"#6a3\"/></svg>');}" +
+            "return String(imgs.length);})()"));
+
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return d.RootElement.GetProperty("layouts").GetInt32() > before && !d.RootElement.GetProperty("pending").GetBoolean();
+        }), "поздняя загрузка картинок вызвала пересчёт");
+        var afterLoad = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement.GetProperty("layouts").GetInt32();
+        Assert.Equal("2", await pane.EvaluateAsync("ditaCurrentPage()"));
+        Assert.Equal("2", await pane.EvaluateAsync("document.querySelectorAll('#pages img[data-deferred]').length"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages img[data-deferred]'),function(i){return i.getBoundingClientRect().height>50;})"));
+
+        // Два события ресурсов в одном синхронном вызове: второе приходит, пока первый пересчёт ждёт ресурсы.
+        Assert.Equal("ok", await pane.EvaluateAsync(
+            "(function(){var imgs=document.querySelectorAll('#src img[data-deferred]');" +
+            "imgs[0].dispatchEvent(new Event('load'));imgs[1].dispatchEvent(new Event('load'));return 'ok';})()"));
+        Assert.True(await WaitAsync(pane, "ditaLayoutReport().layouts", v => int.TryParse(v, out var n) && n > afterLoad), "события ресурсов вызвали пересчёт");
+        Assert.True(await WaitAsync(pane, "ditaLayoutReport().pending", v => v == "false"), "пересчёт завершён");
+        await Task.Delay(700);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal((afterLoad + 1).ToString(CultureInfo.InvariantCulture), await pane.EvaluateAsync("ditaLayoutReport().layouts"));
+        Assert.Equal("2", await pane.EvaluateAsync("ditaCurrentPage()"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('КОНЕЦ_ДОКУМЕНТА').length - 1"));
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_LateImageLoad_RelayoutsOnce_AndKeepsPage");
     }
 
     private static string PagedPreview_Html(int paragraphs) =>

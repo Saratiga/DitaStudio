@@ -212,6 +212,11 @@ public static class PagedPreview
           var HEADINGS = /^H[1-6]$/;
           var sheet, content, main, stack, placed, sheets = [], footnotes, anchorPages = {};
           var zoomMode = 'fit', manualZoom = 1, lastContent = null, appliedZoom = 1;
+          // Ожидание ресурсов и отложенный пересчёт. layoutPending — запланировано ожидание/раскладка;
+          // invalidFrom: -1 — нет, -2 — весь документ, >= 0 — индекс первого верхнеуровневого блока,
+          // зависящего от изменившегося ресурса; layoutCount/lastLayoutMs — для отчёта и тестов.
+          var layoutWait = 0, layoutPending = false, layoutCount = 0, lastLayoutMs = 0;
+          var invalidFrom = -1, lastWaitedImages = 0;
           // Пул листов и снимок верхнеуровневых блоков для инкрементальной раскладки: sheetPool — переиспользуемые
           // .sheet; lastTopBlocks[i] — { html, page, fresh } блока srcMain[i]; blockPages/blockEndPage — фактические
           // страницы начала и конца блока; currentTop — раскладываемый сейчас верхнеуровневый блок (или -1).
@@ -693,7 +698,7 @@ public static class PagedPreview
           // Инкрементальная перераскладка после подмены текста: изменился ровно один верхнеуровневый блок — сохраняем
           // листы до ближайшего к нему блока, начавшего чистый лист, и раскладываем только хвост. Сноски, другое число
           // блоков, несколько правок или страница-продолжение — отказ (false) и полный пересчёт.
-          function incrementalLayout() {
+          function incrementalLayout(forceFrom) {
             var newBlocks = elementChildren(srcMain);
             if (!newBlocks.length || lastTopBlocks.length !== newBlocks.length) { return false; }
             // Значимый текст верхнего уровня (не блок) не входит в снимок блоков — с ним только полный пересчёт.
@@ -706,7 +711,12 @@ public static class PagedPreview
             for (var i = 0; i < newBlocks.length; i++) {
               if (newBlocks[i].outerHTML !== lastTopBlocks[i].html) { diffs++; k = i; }
             }
-            if (diffs !== 1) { return false; }
+            if (diffs > 1) { return false; }
+            if (forceFrom !== undefined) {
+              if (!lastTopBlocks.length || forceFrom < 0 || forceFrom >= newBlocks.length) { return false; }
+              k = Math.max(k, forceFrom);
+            }
+            if (k < 0) { return false; }
             var fromBlock = -1;
             for (var f = k; f >= 0; f--) {
               if (lastTopBlocks[f].fresh) { fromBlock = f; break; }
@@ -743,16 +753,92 @@ public static class PagedPreview
 
           window.addEventListener('resize', fit);
 
+          // События картинок в #src: load/error не всплывают, но фаза захвата на предке их видит.
+          srcMain.addEventListener('load', function (e) {
+            if (e.target && e.target.tagName === 'IMG') { resourceChanged(e.target); }
+          }, true);
+          srcMain.addEventListener('error', function (e) {
+            if (e.target && e.target.tagName === 'IMG') { resourceChanged(e.target); }
+          }, true);
+          if (document.fonts && document.fonts.addEventListener) {
+            document.fonts.addEventListener('loadingdone', function () { resourceChanged(null); });
+          }
+
+          function topBlockOf(el) {
+            while (el && el.parentNode !== srcMain) { el = el.parentNode; }
+            if (!el || el.nodeType !== 1) { return -1; }
+            return Array.prototype.indexOf.call(elementChildren(srcMain), el);
+          }
+
+          // Поздний ресурс: картинка — с её верхнеуровневого блока; шрифт/неизвестное — весь документ.
+          function resourceChanged(img) {
+            var k = img ? topBlockOf(img) : -1;
+            if (k < 0) { invalidFrom = -2; }
+            else if (invalidFrom !== -2 && (invalidFrom < 0 || k < invalidFrom)) { invalidFrom = k; }
+            if (!layoutPending) { scheduleLayout(); }
+          }
+
+          // Ждём document.fonts.ready и load|error каждой ещё не готовой картинки дерева.
+          // error тоже разрешает ожидание — сломанная картинка не вешает раскладку.
+          function requestResources() {
+            var waits = [], imgs = srcMain.querySelectorAll('img'), pending = 0;
+            if (document.fonts && document.fonts.ready) { waits.push(document.fonts.ready); }
+            for (var i = 0; i < imgs.length; i++) {
+              if (imgs[i].complete) { continue; }
+              pending++;
+              waits.push(new Promise((function (img) {
+                return function (resolve) {
+                  function done() {
+                    img.removeEventListener('load', done);
+                    img.removeEventListener('error', done);
+                    resolve();
+                  }
+                  img.addEventListener('load', done);
+                  img.addEventListener('error', done);
+                };
+              })(imgs[i])));
+            }
+            if (pending > 0) { lastWaitedImages = pending; } // проход без ожидания не затирает факт ожидания
+            return Promise.all(waits);
+          }
+
+          function layoutNow() {
+            var from = invalidFrom;
+            invalidFrom = -1;
+            var started = performance.now();
+            layoutCount++;
+            if (from === -2 || !incrementalLayout(from >= 0 ? from : undefined)) {
+              footnotes = null;
+              paginate();
+            }
+            lastLayoutMs = Math.round(performance.now() - started);
+          }
+
+          // Один проход: дождаться ресурсов, затем разложить. Пока ждём, новые события только
+          // обновляют invalidFrom (и, если нужно, ждут уже все незагруженные картинки) — это и есть
+          // объединение: сколько бы событий ни пришло до раскладки, проход будет один.
+          function scheduleLayout() {
+            layoutPending = true;
+            var generation = ++layoutWait;
+            requestResources().then(function () {
+              if (generation !== layoutWait) { return; } // более новый ditaSetContent отменил этот проход
+              layoutPending = false;
+              layoutNow();
+              if (invalidFrom !== -1) { scheduleLayout(); }
+            });
+          }
+
+          window.ditaLayoutReport = function () {
+            return { layouts: layoutCount, lastMs: lastLayoutMs, pending: layoutPending, waitedImages: lastWaitedImages };
+          };
+
           // Публичное JS-API страниц: панель предпросмотра меняет масштаб, переходит к странице или якорю, узнаёт страницу и число листов.
           window.ditaSetContent = function (html) {
             if (html === lastContent) { return; } // неизменившееся тело — без пересчёта
             lastContent = html;
+            invalidFrom = -1;
             srcMain.innerHTML = html;
-            // Инкрементальный путь не трогает карту сносок; при любых сносках (новых или из прошлой раскладки) — только
-            // полный пересчёт с обнулением карты.
-            if (incrementalLayout()) { return; }
-            footnotes = null;
-            paginate();
+            scheduleLayout();
           };
           window.ditaSetZoom = function (value) {
             if (value === 'fit') { zoomMode = 'fit'; } else { zoomMode = 'manual'; manualZoom = Number(value) || 1; }
