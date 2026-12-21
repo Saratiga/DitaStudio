@@ -4646,7 +4646,7 @@
     <value>Картинка вставлена: {0}.</value>
   </data>
   <data name="Author_ImageFolderIsNotAvailable" xml:space="preserve">
-    <value>Папка «Рисунки» недоступна: картинку некуда сохранить.</value>
+    <value>Сначала сохраните документ: без пути к нему картинку нельзя записать в «Рисунки».</value>
   </data>
   <data name="Menu_ListMarkerUsual" xml:space="preserve">
     <value>Обычный маркер</value>

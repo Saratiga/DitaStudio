@@ -405,7 +405,7 @@ public sealed partial class DocxRenderer
             yield break;
         }
 
-        var absolute = RefResolver.ResolvePath(_document.FilePath, href!);
+        var absolute = ImagePaths.Resolve(_document.FilePath, _project.RootPath, href!);
         if (absolute is null || !File.Exists(absolute))
         {
             _options.Warnings.Add(Loc.T("Core_ImageNotFound0", href));

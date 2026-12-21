@@ -84,6 +84,7 @@ public sealed class CoreTests
     [Fact] public void DitavalPropertyTests() => Run(CoreChecks.DitavalPropertyTests);
     [Fact] public void RefResolverTests() => Run(CoreChecks.RefResolverTests);
     [Fact] public void ImagePathsTests() => Run(CoreChecks.ImagePathsTests);
+    [Fact] public void ImageConsumersTests() => Run(CoreChecks.ImageConsumersTests);
     [Fact] public void RefactorTests() => Run(CoreChecks.RefactorTests);
     [Fact] public void ExtractToConrefTests() => Run(CoreChecks.ExtractToConrefTests);
     [Fact] public void PdfExporterTests() => Run(CoreChecks.PdfExporterTests);

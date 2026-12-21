@@ -4646,7 +4646,7 @@ What to do with the row «</value>
     <value>Image pasted: {0}.</value>
   </data>
   <data name="Author_ImageFolderIsNotAvailable" xml:space="preserve">
-    <value>The image folder is not available to save the picture.</value>
+    <value>Save the document first: without its path the picture cannot be written to the Images folder.</value>
   </data>
   <data name="Menu_ListMarkerUsual" xml:space="preserve">
     <value>Usual marker</value>

@@ -41,6 +41,7 @@ public sealed class PasteFromWordTests : IDisposable
     private static (Window Window, AuthorView Author, DitaDocument Document) Show(string xml, string projectRoot)
     {
         var document = DitaDocument.Parse(xml);
+        document.FilePath = Path.Combine(projectRoot, "topic.dita");
         var author = new AuthorView { Project = new DitaProject(projectRoot) };
         author.Load(document);
         var window = new Window { Width = 900, Height = 700, Content = author };

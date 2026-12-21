@@ -1,9 +1,8 @@
-using System.Globalization;
 using Avalonia.Media.Imaging;
 using DitaStudio.Core.Editing;
-using DitaStudio.Core.IO;
 using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
 using DitaStudio.Core.Schema;
 using DitaStudio.Presentation.Authoring;
 
@@ -13,7 +12,7 @@ namespace DitaStudio.Desktop.Authoring;
 public sealed partial class AuthorView
 {
     /// <summary>Папка для картинок, вставленных из буфера обмена (в корне проекта).</summary>
-    public const string ImagesFolder = "Рисунки";
+    public const string ImagesFolder = ImagePaths.FolderName;
 
     /// <summary>
     /// Вставка блоков из HTML буфера обмена (Word, Writer, браузер): абзацы, списки с вложенностью, таблицы с объединёнными
@@ -621,8 +620,10 @@ public sealed partial class AuthorView
     }
 
     /// <summary>
-    /// Сохраняет картинку в папку «Рисунки» проекта и возвращает путь для <c>href</c> (относительно проекта).
-    /// Имя — по дате и времени, чтобы не затирать уже вставленные картинки; null — проекта нет или записать не удалось.
+    /// Сохраняет картинку в папку «Рисунки» проекта через общий <see cref="ImagePaths"/> и возвращает
+    /// <c>href</c> относительно документа. Для <see cref="ImageWriteSet.DryRun"/> адрес только вычисляется
+    /// (пробное имя, без записи): предварительной проверке места достаточно формы ссылки.
+    /// null — проекта или пути документа нет либо записать не удалось.
     /// </summary>
     private string? SaveImageBytes(byte[] bytes, string extension, ImageWriteSet? writes = null)
     {
@@ -631,44 +632,33 @@ public sealed partial class AuthorView
             return null;
         }
 
-        var folder = Path.Combine(Project.RootPath, ImagesFolder);
-        var folderCreated = false;
-        try
+        if (writes is { DryRun: true })
         {
-            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            var name = "risunok-" + stamp + extension;
-            for (var attempt = 1; File.Exists(Path.Combine(folder, name)); attempt++)
-            {
-                name = "risunok-" + stamp + "-" + attempt.ToString(CultureInfo.InvariantCulture) + extension;
-            }
-
-            var href = ImagesFolder + "/" + name;
-            if (writes is { DryRun: true })
-            {
-                return href;
-            }
-
-            var fullPath = Path.Combine(folder, name);
-            folderCreated = !Directory.Exists(folder);
-            Directory.CreateDirectory(folder);
-            if (folderCreated && writes is not null)
-            {
-                writes.Directories.Add(folder);
-            }
-
-            AtomicFile.Write(fullPath, stream => stream.Write(bytes, 0, bytes.Length));
-            writes?.Add(href, fullPath);
-            return href;
+            // Предварительная проверка места не пишет на диск: годится любой будущий адрес в «Рисунки».
+            var previewDocument = Document?.FilePath;
+            return !string.IsNullOrWhiteSpace(previewDocument) && !string.IsNullOrWhiteSpace(Project.RootPath)
+                ? RefResolver.MakeRelative(previewDocument!,
+                    Path.Combine(Project.RootPath, ImagePaths.FolderName, "risunok-preview.png"))
+                : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+
+        var folder = Path.Combine(Project.RootPath, ImagePaths.FolderName);
+        var folderExisted = Directory.Exists(folder);
+        if (!folderExisted)
+        {
+            // Учитываем каталог заранее: он должен исчезнуть при отказе или исключении, как и в прежнем пути.
+            writes?.Directories.Add(folder);
+        }
+
+        var href = ImagePaths.SaveClipboardImage(Project.RootPath, Document?.FilePath, bytes, extension);
+        if (href is null)
         {
             // Каталог «Рисунки» создали сами, а файл записать не вышло — пустой каталог тоже убираем.
-            if (folderCreated && Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+            if (!folderExisted && Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
             {
                 try
                 {
                     Directory.Delete(folder);
-                    writes?.Directories.Remove(folder);
                 }
                 catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
@@ -678,6 +668,15 @@ public sealed partial class AuthorView
 
             return null;
         }
+
+        // ImageWriteSet сверяет href узлов и удаляет файл по фактическому полному пути:
+        // href теперь относителен документа, а не корня проекта.
+        if (writes is not null && ImagePaths.Resolve(Document?.FilePath, Project.RootPath, href) is { } fullPath)
+        {
+            writes.Add(href, fullPath);
+        }
+
+        return href;
     }
 
     /// <summary>

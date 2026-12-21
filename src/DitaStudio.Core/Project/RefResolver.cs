@@ -400,6 +400,21 @@ public static class RefResolver
             return;
         }
 
+        if (node.Name == "image" && attribute == "href")
+        {
+            var resolved = ImagePaths.Resolve(document.FilePath, project.RootPath, href!);
+            if (resolved is null || !File.Exists(resolved))
+            {
+                issues.Add(new ValidationIssue(
+                    IssueSeverity.Error,
+                    Loc.T("Core_TheFileForTheReference0", attribute, href, resolved ?? href),
+                    node,
+                    baseFile));
+            }
+
+            return;
+        }
+
         var reference = Parse(baseFile, href!);
         if (reference.Path is not null && !File.Exists(reference.Path))
         {

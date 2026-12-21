@@ -141,12 +141,12 @@ public sealed partial class AuthorView
     private Bitmap? TryLoadImage(DitaNode node)
     {
         var href = node.GetAttribute("href");
-        if (string.IsNullOrWhiteSpace(href) || Document?.FilePath is null || RefResolver.IsExternal(href!))
+        if (string.IsNullOrWhiteSpace(href))
         {
             return null;
         }
 
-        var path = RefResolver.ResolvePath(Document.FilePath, href!);
+        var path = ImagePaths.Resolve(Document?.FilePath, Project?.RootPath, href!);
         if (path is null || !File.Exists(path))
         {
             return null;

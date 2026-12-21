@@ -28,6 +28,7 @@ public sealed class ClipboardInsertionTests
         if (projectRoot is not null)
         {
             author.Project = new DitaProject(projectRoot);
+            document.FilePath = Path.Combine(projectRoot, "topic.dita");
         }
 
         var undo = new List<string>();

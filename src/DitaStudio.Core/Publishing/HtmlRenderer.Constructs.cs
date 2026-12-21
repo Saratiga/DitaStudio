@@ -208,7 +208,7 @@ public sealed partial class HtmlRenderer
         var src = href!;
         if (!RefResolver.IsExternal(href!) && _document.FilePath is not null)
         {
-            var abs = RefResolver.ResolvePath(_document.FilePath, href!);
+            var abs = ImagePaths.Resolve(_document.FilePath, _project.RootPath, href!);
             if (abs is not null)
             {
                 if (_options.MarkMissingImages && !File.Exists(abs))
