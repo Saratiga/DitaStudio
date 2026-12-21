@@ -403,6 +403,11 @@ public static class RefResolver
         if (node.Name == "image" && attribute == "href")
         {
             var resolved = ImagePaths.Resolve(document.FilePath, project.RootPath, href!);
+            if (resolved is null && IsNonLocalImageUri(href!))
+            {
+                return; // data:, file: и прочие абсолютные URI не проверяем как отсутствующий файл
+            }
+
             if (resolved is null || !File.Exists(resolved))
             {
                 issues.Add(new ValidationIssue(
@@ -446,4 +451,14 @@ public static class RefResolver
                 baseFile));
         }
     }
+
+    /// <summary>
+    /// Источник картинки — URI нелокальной схемы (<c>data:</c>, <c>file:</c>, <c>urn:</c> и т. п.),
+    /// а не путь файловой системы. Абсолютный локальный путь (например <c>C:\...</c>) сюда не относится:
+    /// для отсутствующего файла по нему проверка по-прежнему сообщает об ошибке.
+    /// </summary>
+    private static bool IsNonLocalImageUri(string href) =>
+        href.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+        href.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+        (!System.IO.Path.IsPathRooted(href) && Uri.TryCreate(href, UriKind.Absolute, out _));
 }

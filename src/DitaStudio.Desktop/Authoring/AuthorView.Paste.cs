@@ -32,6 +32,13 @@ public sealed partial class AuthorView
         // Сначала только разбор без записи на диск и проверка места: отказ не должен оставлять файлы картинок.
         var previewWrites = new ImageWriteSet { DryRun = true };
         var preview = HtmlToDita.Convert(html, src => SaveImageSource(src, previewWrites), options);
+        if (previewWrites.SaveFailed)
+        {
+            // Картинку из HTML нужно сохранить, а пути документа (или проекта) нет — молча её не теряем.
+            StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
+            return false;
+        }
+
         if (preview.Count == 0)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
@@ -56,6 +63,13 @@ public sealed partial class AuthorView
         try
         {
             var blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
+            if (writes.SaveFailed)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
+                return false;
+            }
+
             if (blocks.Count == 0)
             {
                 writes.Rollback(Document);
@@ -328,6 +342,13 @@ public sealed partial class AuthorView
         // Сначала — только разбор и проверка места: картинки из HTML пока не сохраняются на диск.
         var previewWrites = new ImageWriteSet { DryRun = true };
         var preview = HtmlToDita.Convert(html, src => SaveImageSource(src, previewWrites), options);
+        if (previewWrites.SaveFailed)
+        {
+            // Картинку из HTML нужно сохранить, а пути документа (или проекта) нет — молча её не теряем.
+            StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
+            return false;
+        }
+
         if (preview.Count == 0)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
@@ -346,6 +367,13 @@ public sealed partial class AuthorView
         try
         {
             blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
+            if (writes.SaveFailed)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
+                return false;
+            }
+
             if (blocks.Count == 0)
             {
                 writes.Rollback(Document);
@@ -629,6 +657,11 @@ public sealed partial class AuthorView
     {
         if (Project is null || bytes.Length == 0)
         {
+            if (writes is not null)
+            {
+                writes.SaveFailed = true;
+            }
+
             return null;
         }
 
@@ -636,10 +669,14 @@ public sealed partial class AuthorView
         {
             // Предварительная проверка места не пишет на диск: годится любой будущий адрес в «Рисунки».
             var previewDocument = Document?.FilePath;
-            return !string.IsNullOrWhiteSpace(previewDocument) && !string.IsNullOrWhiteSpace(Project.RootPath)
-                ? RefResolver.MakeRelative(previewDocument!,
-                    Path.Combine(Project.RootPath, ImagePaths.FolderName, "risunok-preview.png"))
-                : null;
+            if (string.IsNullOrWhiteSpace(previewDocument) || string.IsNullOrWhiteSpace(Project.RootPath))
+            {
+                writes.SaveFailed = true;
+                return null;
+            }
+
+            return RefResolver.MakeRelative(previewDocument!,
+                Path.Combine(Project.RootPath, ImagePaths.FolderName, "risunok-preview.png"));
         }
 
         var folder = Path.Combine(Project.RootPath, ImagePaths.FolderName);
@@ -653,6 +690,11 @@ public sealed partial class AuthorView
         var href = ImagePaths.SaveClipboardImage(Project.RootPath, Document?.FilePath, bytes, extension);
         if (href is null)
         {
+            if (writes is not null)
+            {
+                writes.SaveFailed = true;
+            }
+
             // Каталог «Рисунки» создали сами, а файл записать не вышло — пустой каталог тоже убираем.
             if (!folderExisted && Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
             {
@@ -690,6 +732,13 @@ public sealed partial class AuthorView
         private readonly List<ImageWrite> _writes = new();
 
         public bool DryRun { get; init; }
+
+        /// <summary>
+        /// Картинку из HTML нужно было сохранить, но <see cref="SaveImageBytes"/> вернул null:
+        /// нет проекта или пути документа, недопустимое расширение либо запись не удалась.
+        /// Такую вставку нельзя завершать молча с потерей картинки.
+        /// </summary>
+        public bool SaveFailed { get; set; }
 
         public List<string> Directories { get; } = new();
 

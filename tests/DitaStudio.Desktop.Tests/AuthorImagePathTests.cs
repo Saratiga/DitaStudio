@@ -6,6 +6,7 @@ using Avalonia.VisualTree;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Desktop.Authoring;
 using Xunit;
 
@@ -48,10 +49,17 @@ public sealed class AuthorImagePathTests : IDisposable
         var img = document.Root.Descendants().First(n => n.Name == "image");
         var href = img.GetAttribute("href")!;
         Assert.StartsWith("../Рисунки/", href);
-        Assert.True(File.Exists(ImagePaths.Resolve(_doc, _root, href)), href);
-        var html = new DitaStudio.Core.Publishing.HtmlRenderer(new DitaProject(_root),
-            new DitaStudio.Core.Publishing.RenderOptions { MarkMissingImages = true }).RenderTopic(document, document.Root);
+        var full = ImagePaths.Resolve(_doc, _root, href);
+        Assert.True(full is not null && File.Exists(full), href);
+        var expectedSrc = Path.GetFullPath(full!).Replace('\\', '/');
+        var html = new HtmlRenderer(new DitaProject(_root), new RenderOptions
+        {
+            MarkMissingImages = true,
+            ImageSource = absolute => absolute.Replace('\\', '/')
+        }).RenderTopic(document, document.Root);
         Assert.DoesNotContain("Картинка не найдена", html);
+        Assert.Contains("src=\"" + expectedSrc + "\"", html);
+        Assert.DoesNotContain("src=\"Рисунки/", html);
         window.Close();
     }
 
@@ -72,7 +80,17 @@ public sealed class AuthorImagePathTests : IDisposable
         var image = document.Root.Descendants().First(n => n.Name == "image");
         var href = image.GetAttribute("href")!;
         Assert.StartsWith("../Рисунки/", href);
-        Assert.True(File.Exists(ImagePaths.Resolve(_doc, _root, href)), href);
+        var full = ImagePaths.Resolve(_doc, _root, href);
+        Assert.True(full is not null && File.Exists(full), href);
+        var expectedSrc = Path.GetFullPath(full!).Replace('\\', '/');
+        var html = new HtmlRenderer(new DitaProject(_root), new RenderOptions
+        {
+            MarkMissingImages = true,
+            ImageSource = absolute => absolute.Replace('\\', '/')
+        }).RenderTopic(document, document.Root);
+        Assert.DoesNotContain("Картинка не найдена", html);
+        Assert.Contains("src=\"" + expectedSrc + "\"", html);
+        Assert.DoesNotContain("src=\"Рисунки/", html);
         window.Close();
     }
 
@@ -89,6 +107,15 @@ public sealed class AuthorImagePathTests : IDisposable
         window.Show();
         Dispatcher.UIThread.RunJobs();
         Assert.Single(author.GetVisualDescendants().OfType<ResizableImage>());
+        var expectedSrc = Path.GetFullPath(Path.Combine(_root, "Рисунки", "old.png")).Replace('\\', '/');
+        var html = new HtmlRenderer(new DitaProject(_root), new RenderOptions
+        {
+            MarkMissingImages = true,
+            ImageSource = absolute => absolute.Replace('\\', '/')
+        }).RenderTopic(document, document.Root);
+        Assert.DoesNotContain("Картинка не найдена", html);
+        Assert.Contains("src=\"" + expectedSrc + "\"", html);
+        Assert.DoesNotContain("src=\"Рисунки/old.png\"", html);
         window.Close();
     }
 
@@ -161,6 +188,84 @@ public sealed class AuthorImagePathTests : IDisposable
         Assert.False(await author.PastePayloadAsync(new ClipboardPayload(Image: Png, HasImage: true)));
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, "Рисунки")));
         Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "image");
+        Assert.Contains(messages, m => m.Contains("сохраните документ", StringComparison.OrdinalIgnoreCase));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlOnlyImage_AtInsertPoint_WithoutSavedDocument_RefusesWithMessage()
+    {
+        var document = DitaDocument.Parse("<concept id=\"t\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+        var author = new AuthorView { Project = new DitaProject(_root) };
+        var messages = new List<string>();
+        author.StatusRequested += (_, text) => messages.Add(text);
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(author.PlaceInsertPointAfter(document.Root.Descendants().First(n => n.Name == "p")));
+        var before = XmlSerializer.ToXml(document.Root);
+        var data = Convert.ToBase64String(Png);
+
+        Assert.False(await author.PastePayloadAsync(new ClipboardPayload(
+            Html: $"<p><img src=\"data:image/png;base64,{data}\" alt=\"Схема\"></p>")));
+
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "image");
+        Assert.Empty(Directory.GetFiles(Path.Combine(_root, "Рисунки")));
+        Assert.Contains(messages, m => m.Contains("сохраните документ", StringComparison.OrdinalIgnoreCase));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlMixedTextAndImage_AtInsertPoint_WithoutSavedDocument_RefusesInsteadOfDroppingImage()
+    {
+        var document = DitaDocument.Parse("<concept id=\"t\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+        var author = new AuthorView { Project = new DitaProject(_root) };
+        var messages = new List<string>();
+        author.StatusRequested += (_, text) => messages.Add(text);
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(author.PlaceInsertPointAfter(document.Root.Descendants().First(n => n.Name == "p")));
+        var before = XmlSerializer.ToXml(document.Root);
+        var data = Convert.ToBase64String(Png);
+
+        Assert.False(await author.PastePayloadAsync(new ClipboardPayload(
+            Html: $"<p>Текст <img src=\"data:image/png;base64,{data}\"> конец</p>")));
+
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "image");
+        Assert.Single(document.Root.FirstElement("conbody")!.ElementChildren());
+        Assert.Empty(Directory.GetFiles(Path.Combine(_root, "Рисунки")));
+        Assert.Contains(messages, m => m.Contains("сохраните документ", StringComparison.OrdinalIgnoreCase));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void LegacyHtmlWithImage_WithoutSavedDocument_RefusesInsteadOfDroppingImage()
+    {
+        var document = DitaDocument.Parse("<concept id=\"t\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>");
+        var author = new AuthorView { Project = new DitaProject(_root) };
+        var messages = new List<string>();
+        author.StatusRequested += (_, text) => messages.Add(text);
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var paragraph = document.Root.Descendants().First(n => n.Name == "p");
+        author.EditorFor(paragraph)!.FocusEditor(paragraph.InnerText.Length);
+        Dispatcher.UIThread.RunJobs();
+        var before = XmlSerializer.ToXml(document.Root);
+        var data = Convert.ToBase64String(Png);
+
+        Assert.False(author.PasteHtml($"<p>Текст <img src=\"data:image/png;base64,{data}\"> конец</p>"));
+
+        author.FlushPendingEdits();
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "image");
+        Assert.Empty(Directory.GetFiles(Path.Combine(_root, "Рисунки")));
         Assert.Contains(messages, m => m.Contains("сохраните документ", StringComparison.OrdinalIgnoreCase));
         window.Close();
     }
