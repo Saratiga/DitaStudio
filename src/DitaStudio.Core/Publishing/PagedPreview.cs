@@ -367,8 +367,6 @@ public static class PagedPreview
               parent.appendChild(w);
               stack[i].el = w;
               parent = w;
-              // Шапка таблицы повторяется на каждом листе, как при печати.
-              if (stack[i].head) { w.appendChild(stack[i].head.cloneNode(true)); }
             }
           }
 
@@ -676,15 +674,21 @@ public static class PagedPreview
           }
 
           // Новый фрагмент на текущем листе: <table> с фиксированными ширинами, шапкой (если
-          // была явная thead — она снята ДО раскладки в model.thead) и пустым tbody.
+          // была явная thead — она снята ДО раскладки в model.thead) и пустым tbody. Шапка
+          // строится только здесь: копия model.thead целиком; повтор (fragmentCount > 0) —
+          // презентационный: data-paged-repeat, aria-hidden и ни одного id из исходной шапки.
           function startTableFragment(state) {
             var table = tableShell(state.src, state.widths);
             state.headNotes = [];
-            if (state.model.thead) {
+            if (state.model.thead && !state.tallHeader) {
               var head = state.model.thead.cloneNode(true);
               if (state.fragmentCount > 0) {
+                // Повтор — только представление: не попадает в доступное дерево и не дублирует id.
                 head.setAttribute('data-paged-repeat', 'head');
                 head.setAttribute('aria-hidden', 'true');
+                head.removeAttribute('id');
+                var ided = head.querySelectorAll('[id]');
+                for (var h = 0; h < ided.length; h++) { ided[h].removeAttribute('id'); }
               }
               table.appendChild(head);
               if (state.fragmentCount === 0) { state.headNotes = addFootnotes(head); }
@@ -781,20 +785,35 @@ public static class PagedPreview
             }
           }
 
-          // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом. Фрагмент без
-          // строк тела (на листе осталась только шапка) убирается и не считается фрагментом:
-          // следующий станет первым — без пометки повтора шапки и с записью якорей таблицы.
+          // Фрагмент без строк тела (на листе осталась только шапка) убирается и не считается
+          // фрагментом: следующий станет первым — без пометки повтора шапки и с записью якорей таблицы.
+          function dropEmptyTableFragment(state) {
+            if (!state.fragment || !state.tbody || state.tbody.rows.length > 0) { return; }
+            state.fragment.parentNode.removeChild(state.fragment);
+            removeFootnotes(state.headNotes || []);
+            state.headNotes = [];
+            state.fragment = null; state.tbody = null;
+            if (state.fragmentCount > 0) { state.fragmentCount--; }
+          }
+
+          // Есть ли на листе содержимое, кроме этого фрагмента таблицы: шапка не влезла в
+          // остаток занятого листа — таблицу можно перенести целиком на новый лист. Пустые
+          // оболочки-контейнеры высоты не дают, поэтому чистый лист честно считается пустым.
+          function sheetHasOtherContent(state) {
+            var table = state.fragment, parent = table && table.parentNode;
+            if (!parent) { return false; }
+            var next = table.nextSibling;
+            parent.removeChild(table);
+            var other = main.getBoundingClientRect().height > 0.5;
+            parent.insertBefore(table, next);
+            return other;
+          }
+
+          // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом.
           function breakTableFragment(state) {
             if (!state.fragment) { return; }
-            if (state.tbody.rows.length === 0) {
-              state.fragment.parentNode.removeChild(state.fragment);
-              removeFootnotes(state.headNotes || []);
-              state.headNotes = [];
-              state.fragment = null; state.tbody = null;
-              if (state.fragmentCount > 0) { state.fragmentCount--; }
-            } else {
-              finalizeTableFragment(state, state.next);
-            }
+            if (state.tbody.rows.length === 0) { dropEmptyTableFragment(state); }
+            else { finalizeTableFragment(state, state.next); }
             nextSheet();
             startTableFragment(state);
           }
@@ -1000,7 +1019,7 @@ public static class PagedPreview
             return { src: table, model: model, widths: tableColumnWidths(table, model),
                      next: model.headCount, start: model.headCount,
                      fragment: null, tbody: null, fragmentCount: 0, headNotes: [], anchored: false,
-                     nested: {}, isNested: false, hostEl: null, tallHeader: false, tall: null };
+                     nested: {}, isNested: false, hostEl: null, tallHeader: false, headerMoved: false, tall: null };
           }
 
           // Продолжает таблицу на ТЕКУЩЕМ листе (фрагмент открывает startTableFragment):
@@ -1012,6 +1031,35 @@ public static class PagedPreview
           function tableNextFragment(ctx, hostEl) {
             ctx.hostEl = hostEl || null;
             if (!ctx.fragment) { startTableFragment(ctx); }
+            // Шапка не влезла в остаток листа. Если лист уже занят другим содержимым — таблица
+            // целиком переезжает на новый лист (шапка не режется). Если и на пустом листе шапка
+            // не помещается — её нельзя физически повторить целиком: снимаем thead и раскладываем
+            // её строки общим ходом (placeTallTableRow), повтор отключаем, факт — в диагностике.
+            for (;;) {
+              if (ctx.tallHeader || !ctx.model.thead || ctx.tbody.rows.length > 0 || fits()) { break; }
+              if (ctx.isNested) {
+                if (ctx.headerMoved) { break; }
+                // Вложенная таблица новый лист сама не открывает: её пустой фрагмент (одна
+                // шапка) убираем и возвращаем ход внешней строке — новый сегмент начнётся с
+                // нового листа; там шапка снова проверяется и, если уместится, повторяется.
+                dropEmptyTableFragment(ctx);
+                ctx.headerMoved = true;
+                return true;
+              }
+              if (ctx.headerMoved || !sheetHasOtherContent(ctx)) { break; }
+              ctx.headerMoved = true;
+              breakTableFragment(ctx); // сам уберёт пустой фрагмент и откроет новый лист с шапкой
+            }
+            if (!ctx.tallHeader && ctx.model.thead && ctx.tbody.rows.length === 0 && !fits()) {
+              var onlyHead = ctx.fragment.querySelector(':scope > thead');
+              if (onlyHead) { onlyHead.parentNode.removeChild(onlyHead); }
+              removeFootnotes(ctx.headNotes || []);
+              ctx.headNotes = [];
+              ctx.tallHeader = true;
+              ctx.next = 0;
+              ctx.start = 0;
+              warnLayout('header-split', ctx.model.thead);
+            }
             while (ctx.next < ctx.model.rows.length) {
               if (ctx.tall) {
                 // Продолжение высокой строки вложенной таблицы в новом фрагменте/ячейке.
@@ -1127,7 +1175,7 @@ public static class PagedPreview
             if (tag === 'TABLE') { placeTable(node); return; }
 
             if (CONTAINERS.test(tag) && hasBlockChild(node)) {
-              var entry = { src: node, el: null, head: null, done: 0 };
+              var entry = { src: node, el: null, done: 0 };
               var w = shallow(node, entry);
               parent.appendChild(w);
               entry.el = w;

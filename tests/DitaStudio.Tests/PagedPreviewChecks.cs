@@ -49,6 +49,15 @@ internal static partial class CoreChecks
         Check(api.Contains("function tableNextFragment", StringComparison.Ordinal) && api.Contains("function tableBegin", StringComparison.Ordinal), "драйвер таблицы переиспользуется вложенной таблицей");
         Check(api.Contains("function placeNestedTable", StringComparison.Ordinal), "вложенная таблица фрагментируется рекурсивно");
         Check(!api.Contains("Task 4 заменит", StringComparison.Ordinal), "временная последняя мера Task 3 для высокой строки заменена делением");
+        Check(!api.Contains("stack[i].head", StringComparison.Ordinal), "старый повтор шапки из startSheet удалён");
+        Check(!api.Contains("entry.head", StringComparison.Ordinal) && !api.Contains("head: null", StringComparison.Ordinal),
+            "шапка больше не назначается и не хранится в stack-записи");
+        Check(api.Contains("data-paged-repeat", StringComparison.Ordinal) && api.Contains("aria-hidden", StringComparison.Ordinal),
+            "клоны шапки презентационные");
+        Check(api.Contains("tallHeader", StringComparison.Ordinal), "шапка выше листа фрагментируется, а не обрезается");
+        Check(api.Contains("model.thead.cloneNode(true)", StringComparison.Ordinal) ||
+              api.Contains("state.model.thead.cloneNode(true)", StringComparison.Ordinal),
+            "шапка клонируется целиком из снятого до раскладки model.thead");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);
