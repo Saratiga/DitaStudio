@@ -30,6 +30,30 @@ internal static partial class CoreChecks
             Check(ImagePaths.SaveClipboardImage(root, null, png, ".png") is null,
                 "без FilePath документа картинка не записывается и не даёт неразрешимую ссылку");
 
+            var plainExtHref = ImagePaths.SaveClipboardImage(root, doc, png, "png");
+            Check(plainExtHref is not null && plainExtHref.StartsWith("../Рисунки/risunok-") && plainExtHref.EndsWith(".png"),
+                "расширение без точки png нормализуется в .png: " + plainExtHref);
+            var plainExtFull = ImagePaths.Resolve(doc, root, plainExtHref!);
+            Check(plainExtFull is not null && File.Exists(plainExtFull) && File.ReadAllBytes(plainExtFull).SequenceEqual(png),
+                "файл с расширением png записан и находится по полученному href");
+
+            var filesBefore = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            var badExtensions = new[]
+            {
+                ".png/../../outside",
+                ".png\\..\\..\\outside",
+                "../outside",
+                ".png:stream",
+                Path.Combine(root, "absolute.png")
+            };
+            var badResults = badExtensions.Select(ext => ImagePaths.SaveClipboardImage(root, doc, png, ext)).ToList();
+            Check(badResults.All(r => r is null),
+                "недопустимое расширение отклоняется: " + string.Join(" | ", badResults));
+            var filesAfter = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+            Check(filesAfter.SequenceEqual(filesBefore), "недопустимое расширение не создаёт файлов вне папки Рисунки");
+
             var old = Path.Combine(root, "old.png");
             File.WriteAllBytes(old, png);
             var compactDoc = Path.Combine(concepts, "old-topic.dita");
@@ -61,9 +85,18 @@ internal static partial class CoreChecks
             var deepDir = Directory.CreateDirectory(Path.Combine(concepts, "deep")).FullName;
             var deepDoc = Path.Combine(deepDir, "topic.dita");
             File.WriteAllText(deepDoc, "<concept id=\"d\"><title>D</title><conbody/></concept>");
+            Directory.CreateDirectory(Path.Combine(root, ImagePaths.FolderName));
+            File.WriteAllBytes(Path.Combine(root, ImagePaths.FolderName, "a.png"), png);
             var toTarget = ImagePaths.Rebase("../Рисунки/a.png", source, deepDoc, root);
             Check(toTarget == "../../Рисунки/a.png",
                 "Rebase пересчитывает путь из reuse/source.dita в concepts/deep/topic.dita: " + toTarget);
+            Check(ImagePaths.Rebase("missing.png", source, deepDoc, root) == "missing.png",
+                "Rebase не пересчитывает отсутствующий относительный href");
+            Check(ImagePaths.Rebase("Рисунки/missing.png", source, deepDoc, root) == "Рисунки/missing.png",
+                "Rebase не пересчитывает отсутствующий относительный href с fallback-путём");
+            var legacyRebase = ImagePaths.Rebase("old.png", compactDoc, deepDoc, root);
+            Check(legacyRebase == "../../old.png",
+                "Rebase находит существующий старый путь от корня проекта: " + legacyRebase);
 
             File.WriteAllBytes(Path.Combine(root, ImagePaths.FolderName, "from-source.png"), png);
             File.WriteAllText(source,
@@ -105,6 +138,8 @@ internal static partial class CoreChecks
                 "<concept id=\"mid\"><title>M</title><conbody><p id=\"borrowed\"><image conref=\"../a/b/leaf.dita#leaf/leaf-image\"/><image href=\"../../Рисунки/mid.png\"/></p></conbody></concept>");
             File.WriteAllText(recipientDoc,
                 "<concept id=\"r\"><title>R</title><conbody><p conref=\"mid/middle.dita#mid/borrowed\"/></conbody></concept>");
+            File.WriteAllBytes(Path.Combine(root, ImagePaths.FolderName, "leaf.png"), png);
+            File.WriteAllBytes(Path.Combine(root, ImagePaths.FolderName, "mid.png"), png);
             File.WriteAllText(Path.Combine(root, "guide.ditamap"),
                 "<map><title>K</title><keydef keys=\"src-image\" href=\"reuse/source.dita\"/><topicref href=\"concepts/deep/topic.dita\"/><topicref href=\"reuse/source.dita\"/><topicref href=\"chain/recipient.dita\"/></map>");
 

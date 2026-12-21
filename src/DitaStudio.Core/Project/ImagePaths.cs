@@ -22,17 +22,17 @@ public static class ImagePaths
             return null;
         }
 
+        var ext = NormalizeExtension(extension);
+        if (ext is null)
+        {
+            // Недопустимое расширение не должно выводить запись за пределы папки «Рисунки».
+            return null;
+        }
+
         try
         {
-            var folder = Path.Combine(projectRoot, FolderName);
+            var folder = Path.GetFullPath(Path.Combine(projectRoot, FolderName));
             Directory.CreateDirectory(folder);
-            var ext = string.IsNullOrWhiteSpace(extension) ? ".png" : extension.Trim();
-            if (!ext.StartsWith('.'))
-            {
-                ext = "." + ext;
-            }
-
-            ext = ext.ToLowerInvariant();
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             var name = "risunok-" + stamp + ext;
             for (var attempt = 1; File.Exists(Path.Combine(folder, name)); attempt++)
@@ -40,7 +40,13 @@ public static class ImagePaths
                 name = "risunok-" + stamp + "-" + attempt.ToString(CultureInfo.InvariantCulture) + ext;
             }
 
-            var full = Path.Combine(folder, name);
+            var full = Path.GetFullPath(Path.Combine(folder, name));
+            if (!string.Equals(Path.GetDirectoryName(full), folder, StringComparison.OrdinalIgnoreCase))
+            {
+                // Дополнительная проверка: запись разрешена только прямо в папку «Рисунки».
+                return null;
+            }
+
             AtomicFile.Write(full, stream => stream.Write(bytes, 0, bytes.Length));
             return RefResolver.MakeRelative(documentPath, full);
         }
@@ -49,6 +55,27 @@ public static class ImagePaths
             // Ошибка записи не должна ронять вставку: вызывающий получит null и сообщит пользователю.
             return null;
         }
+    }
+
+    /// <summary>
+    /// Оставляет одно безопасное расширение: буквы/цифры (1–16) с необязательной ведущей точкой.
+    /// Пустое значение даёт .png; разделители пути, «..», двоеточие (ADS), точки внутри и прочее — null.
+    /// </summary>
+    private static string? NormalizeExtension(string? extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension))
+        {
+            return ".png";
+        }
+
+        var trimmed = extension.Trim();
+        var body = trimmed.StartsWith('.') ? trimmed[1..] : trimmed;
+        if (body.Length is < 1 or > 16 || !body.All(char.IsAsciiLetterOrDigit))
+        {
+            return null;
+        }
+
+        return "." + body.ToLowerInvariant();
     }
 
     /// <summary>Сначала штатный путь от документа; затем — старый путь от корня проекта, только если файл там есть.</summary>
@@ -104,8 +131,8 @@ public static class ImagePaths
     }
 
     /// <summary>
-    /// Пересчитывает относительный href изображения из документа-источника в документ-получатель.
-    /// Внешние ссылки, data: и абсолютные пути/URI остаются как есть.
+    /// Пересчитывает относительный href существующего изображения из документа-источника в документ-получатель.
+    /// Внешние ссылки, data:, абсолютные пути/URI и отсутствующие относительные href остаются как есть.
     /// </summary>
     public static string Rebase(string href, string fromDocumentPath, string toDocumentPath, string projectRoot)
     {
@@ -119,7 +146,9 @@ public static class ImagePaths
         }
 
         var source = Resolve(fromDocumentPath, projectRoot, href);
-        return source is null ? href : RefResolver.MakeRelative(toDocumentPath, source);
+        return source is null || !File.Exists(source)
+            ? href
+            : RefResolver.MakeRelative(toDocumentPath, source);
     }
 
     private static bool Inside(string root, string path)
