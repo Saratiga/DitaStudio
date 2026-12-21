@@ -238,7 +238,7 @@ public sealed class KeyDialogForm
     {
         NameBox.Text = existing.Key;
         DescriptionBox.Text = existing.Description ?? string.Empty;
-        var initialKind = DetectKind(existing);
+        var initialKind = KeyDefinitionEditor.KindOf(existing);
         SelectKind(initialKind);
         switch (initialKind)
         {
@@ -247,7 +247,8 @@ public sealed class KeyDialogForm
                 break;
             case KeyKind.Topic:
                 _topicPath.Text = existing.Href ?? string.Empty;
-                _linkText.Text = existing.KeyText ?? string.Empty;
+                // «Текст ссылки» топика — это navtitle (как и в CreateKeydef для Topic), а не keyword/KeyText.
+                _linkText.Text = existing.Source.FirstElement("topicmeta")?.FirstElement("navtitle")?.InnerText.Trim() ?? string.Empty;
                 break;
             case KeyKind.External:
                 _url.Text = existing.Href ?? string.Empty;
@@ -297,26 +298,6 @@ public sealed class KeyDialogForm
         row.Children.Add(browse);
         row.Children.Add(target);
         return row;
-    }
-
-    private static KeyKind DetectKind(KeyDefinition key)
-    {
-        if (string.IsNullOrEmpty(key.Href))
-        {
-            return KeyKind.Text;
-        }
-
-        if (key.Scope == "external")
-        {
-            return KeyKind.External;
-        }
-
-        if (key.Format is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp")
-        {
-            return KeyKind.Image;
-        }
-
-        return KeyKind.Topic; // глоссарий без format неотличим — редактируется как «Ссылка на топик»
     }
 
     private static FileFilter[] KeyImageFilters => new[]

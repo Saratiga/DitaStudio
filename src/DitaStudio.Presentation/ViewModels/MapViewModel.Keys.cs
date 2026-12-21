@@ -38,8 +38,13 @@ public partial class MapViewModel
         }
 
         pane.CommitPendingEdits();
+        project.RebuildKeySpace();
 
-        var target = SelectedNode?.Item.Node ?? pane.Document.Root;
+        var selected = SelectedNode?.Item.Node;
+        // Несохранённая правка исходника могла заменить дерево модели — старый выбранный узел уже не в документе.
+        var target = selected is not null && pane.Document.Root.DescendantsAndSelf().Contains(selected)
+            ? selected
+            : pane.Document.Root;
         var insertionParent = IsMapRoot(target, pane) ? target : target.Parent ?? target;
         if (KeyDefinitionEditor.FindConflict(project, result.Keys, insertionParent: insertionParent) is not null)
         {
@@ -96,6 +101,18 @@ public partial class MapViewModel
         }
 
         pane.CommitPendingEdits();
+        project.RebuildKeySpace();
+        if (project.Keys.TryGetValue(key.Key, out var current) && !ReferenceEquals(current.Source, key.Source))
+        {
+            // Несохранённая правка исходника могла заменить дерево модели — правим актуальный keydef.
+            key = current;
+            if (key.Source.Name != "keydef")
+            {
+                _shell.StatusText = Loc.T("Msg_KeyNotAKeydef");
+                return;
+            }
+        }
+
         if (KeyDefinitionEditor.FindConflict(project, result.Keys, key.Source, key.Key) is not null)
         {
             await _ui.Dialogs.MessageAsync(Loc.T("Key_EditTitle"), Loc.T("Key_NameTaken", result.Keys));
@@ -104,8 +121,7 @@ public partial class MapViewModel
 
         pane.PushUndo(Loc.T("Msg_EditKey"));
 
-        KeyDefinitionEditor.ApplyEdit(key.Source, key.SourceMap, key.Key, result.Keys,
-            result.Kind, result.Href, result.Text, result.Description);
+        KeyDefinitionEditor.ApplyDialogEdit(key, result.Keys, result.Kind, result.Href, result.Text, result.Description);
 
         AfterMapEdit(pane);
         project.RebuildKeySpace();

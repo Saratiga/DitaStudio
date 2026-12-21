@@ -128,4 +128,33 @@ public sealed class KeyDialogFormTests : IDisposable
         Assert.Equal("topic", result!.Keys);
         Assert.Equal("topic.dita", result.Href);
     }
+
+    [AvaloniaFact]
+    public void ExistingTopicKey_WithPeerScopeAndKeyword_LoadsNavTitle_AndRenameKeepsSemantics()
+    {
+        File.WriteAllText(Path.Combine(_root, "map.ditamap"), """
+            <map><title>К</title>
+            <keydef keys="a b" href="topic.dita" scope="peer" format="dita">
+              <topicmeta>
+                <navtitle>Заголовок ссылки</navtitle>
+                <shortdesc>Описание</shortdesc>
+                <keywords><keyword>Текст ключа</keyword></keywords>
+              </topicmeta>
+            </keydef>
+            </map>
+            """);
+        var project = new DitaProject(_root);
+        project.Scan();
+        var existing = project.ResolveKey("a")!;
+        var form = new KeyDialogForm(project, existing, (_, _, _) => Task.FromResult<string?>(null));
+
+        Assert.Equal("Заголовок ссылки", Named<TextBox>(form.Root, "LinkTextBox").Text);
+        Named<TextBox>(form.Root, "KeyNameBox").Text = "renamed";
+        Assert.True(form.TryBuild(out var result));
+        Assert.Equal("renamed", result!.Keys);
+        Assert.Equal(KeyKind.Topic, result.Kind);
+        Assert.Equal("topic.dita", result.Href);
+        Assert.Equal("Заголовок ссылки", result.Text);
+        Assert.Equal("Описание", result.Description);
+    }
 }

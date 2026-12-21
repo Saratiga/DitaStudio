@@ -19,6 +19,27 @@ public static class KeyDefinitionEditor
                && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
+    /// <summary>Тип ключа, с которым keydef открывается в диалоге правки (по его атрибутам).</summary>
+    public static KeyKind KindOf(KeyDefinition key)
+    {
+        if (string.IsNullOrEmpty(key.Href))
+        {
+            return KeyKind.Text;
+        }
+
+        if (key.Scope == "external")
+        {
+            return KeyKind.External;
+        }
+
+        if (key.Format is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp")
+        {
+            return KeyKind.Image;
+        }
+
+        return KeyKind.Topic;
+    }
+
     /// <summary>Все узлы карт текущего проекта, в @keys которых есть точный токен.</summary>
     public static IReadOnlyList<KeyOwner> FindOwners(DitaProject project, string key)
     {
@@ -107,6 +128,102 @@ public static class KeyDefinitionEditor
         }
 
         MergeTopicMeta(node, desired.FirstElement("topicmeta"));
+    }
+
+    /// <summary>
+    /// Правка существующего keydef из диалога. Если тип ключа не менялся, меняются только
+    /// реально изменённые поля: имя — свой токен @keys, href — при смене значения, navtitle
+    /// («Заголовок ссылки» топика), keyword (текст/внешняя ссылка) и shortdesc — только если
+    /// пользователь изменил соответствующее значение. scope/format, прочие атрибуты, неизвестные
+    /// метаданные и второй из листьев navtitle/keyword сохраняются. Смена типа собирает keydef
+    /// заново по правилам типа (<see cref="ApplyEdit"/>).
+    /// </summary>
+    public static void ApplyDialogEdit(KeyDefinition key, string newKey, KeyKind kind,
+        string? href, string? text, string? description)
+    {
+        var normalized = KeyNames.Normalize(newKey);
+        if (normalized.Length == 0)
+        {
+            throw new ArgumentException("Имя ключа пустое после нормализации.", nameof(newKey));
+        }
+
+        if (kind != KindOf(key))
+        {
+            ApplyEdit(key.Source, key.SourceMap, key.Key, normalized, kind, href, text, description);
+            return;
+        }
+
+        var node = key.Source;
+        RenameToken(node, key.Key, normalized);
+        var desired = KeyDefinition.CreateKeydef(kind, normalized, href, text, key.SourceMap, description);
+        var desiredMeta = desired.FirstElement("topicmeta");
+        if (kind != KeyKind.Text && !SameText(key.Href, href))
+        {
+            node.SetAttribute("href", desired.GetAttribute("href"));
+            if (kind == KeyKind.Image)
+            {
+                node.SetAttribute("format", desired.GetAttribute("format"));
+            }
+        }
+
+        // Для топика «текст ссылки» — navtitle; совпадение с keyword тоже считаем неизменённым
+        // (так его показывали прежние версии диалога), чтобы переименование не переписывало navtitle.
+        var textChanged = kind switch
+        {
+            KeyKind.Topic => !SameText(NavTitleOf(node), text) && !SameText(key.KeyText, text),
+            KeyKind.Text or KeyKind.External => !SameText(key.KeyText, text),
+            _ => false
+        };
+        var descriptionChanged = !SameText(key.Description, description);
+        if (!textChanged && !descriptionChanged)
+        {
+            return;
+        }
+
+        var meta = EnsureTopicMeta(node);
+        if (textChanged)
+        {
+            if (kind == KeyKind.Topic)
+            {
+                MergeLeaf(meta, desiredMeta, "navtitle");
+            }
+            else
+            {
+                MergeKeyword(meta, desiredMeta);
+            }
+        }
+
+        if (descriptionChanged)
+        {
+            MergeLeaf(meta, desiredMeta, "shortdesc");
+        }
+
+        if (meta.Children.Count == 0 && meta.Attributes.Count == 0)
+        {
+            meta.RemoveSelf();
+        }
+    }
+
+    private static bool SameText(string? left, string? right) =>
+        string.Equals((left ?? string.Empty).Trim(), (right ?? string.Empty).Trim(), StringComparison.Ordinal);
+
+    private static string? NavTitleOf(DitaNode node)
+    {
+        var title = node.FirstElement("topicmeta")?.FirstElement("navtitle")?.InnerText.Trim();
+        return string.IsNullOrEmpty(title) ? null : title;
+    }
+
+    private static DitaNode EnsureTopicMeta(DitaNode node)
+    {
+        var meta = node.FirstElement("topicmeta");
+        if (meta is not null)
+        {
+            return meta;
+        }
+
+        meta = DitaNode.Element("topicmeta");
+        node.Insert(0, meta);
+        return meta;
     }
 
     private static void MergeTopicMeta(DitaNode node, DitaNode? desired)
