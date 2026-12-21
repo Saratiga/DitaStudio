@@ -111,7 +111,8 @@ internal static partial class CoreChecks
         Check(InsertionPlanner.DefaultTextBlock(emptyListSlot) == "li",
             "в слот списка без текстового блока выбирается допустимый li, а не p");
         var firstOfList = InsertionPlanner.InsertDefaultBlock(emptyListSlot);
-        Check(firstOfList?.Name == "li" && firstOfList.Parent == ul && ul.ElementChildren().First() == firstOfList,
+        Check(firstOfList?.Name == "li" && firstOfList.Parent == ul &&
+              ReferenceEquals(ul.ElementChildren().ElementAt(emptyListSlot.Index), firstOfList),
             "InsertDefaultBlock создаёт выбранный li точно в слоте");
 
         Check(InsertionPlanner.NextListItem(nested) is { } next &&
