@@ -29,6 +29,12 @@ internal static partial class CoreChecks
         Check(api.Contains("window.ditaLayoutReport", StringComparison.Ordinal), "есть отчёт о раскладке для тестов");
         Check(api.Contains("function incrementalLayout(forceFrom)", StringComparison.Ordinal), "инкрементальный путь умеет перезапуск с блока, зависящего от ресурса");
         Check(api.Contains("loadingdone", StringComparison.Ordinal), "поздняя подгрузка шрифтов ставит пересчёт");
+        Check(api.Contains("function placeOversized", StringComparison.Ordinal), "неделимый блок не ставится вслепую: последняя мера увеличивает лист и пишет диагностику");
+        Check(!api.Contains("function placeWhole", StringComparison.Ordinal), "placeWhole без проверки высоты удалён");
+        Check(api.Contains("function cutOffsets", StringComparison.Ordinal) && api.Contains("function cutAt", StringComparison.Ordinal), "текстовые блоки режутся по смещениям текста с сохранением разметки");
+        Check(api.Contains("function fitImages", StringComparison.Ordinal), "картинки ужимаются по полезной области с сохранением пропорций");
+        Check(api.Contains("function growSheetToContent", StringComparison.Ordinal) && api.Contains("layoutWarnings", StringComparison.Ordinal), "увеличение листа и диагностика");
+        Check(api.Contains("white-space:pre-wrap", StringComparison.Ordinal), "длинные строки pre переносятся, а не режутся краем");
         Check(api.Contains("sheetPool", StringComparison.Ordinal), "листы переиспользуются из пула");
 
         var layout = new DocxLayout();

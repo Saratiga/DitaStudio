@@ -68,6 +68,7 @@ public sealed class PreviewPane : UserControl
     // Живое обновление: уведомления копятся, сборка идёт по одной, новые правки во время сборки — повторный пересчёт.
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private bool _notifyPending;
+    private string _layoutWarning = string.Empty;
     private bool _refreshing;
     private bool _refreshAgain;
 
@@ -368,6 +369,7 @@ public sealed class PreviewPane : UserControl
             var path = Path.Combine(dir, PreviewFileBaseName(_document.FilePath) + "-pages.html");
             await File.WriteAllTextAsync(path, html, Encoding.UTF8);
             _status.Text = string.Empty;
+            _layoutWarning = string.Empty;
             _pagedFile = path;
             CurrentFile = path;
             Show(path);
@@ -673,17 +675,24 @@ public sealed class PreviewPane : UserControl
         _pageQuerying = true;
         try
         {
-            var value = await EvaluateAsync("ditaCurrentPage() + '|' + ditaPageCount()");
+            var value = await EvaluateAsync("ditaCurrentPage() + '|' + ditaPageCount() + '|' + (window.ditaLayoutReport ? ditaLayoutReport().overflow.length : 0)");
             if (value is null)
             {
                 return;
             }
 
             var parts = value.Split('|');
-            if (parts.Length == 2)
+            if (parts.Length >= 2)
             {
                 _pageBox.Text = parts[0];
                 _pageTotal.Text = " / " + parts[1];
+                var warnings = parts.Length == 3 && int.TryParse(parts[2], out var count) ? count : 0;
+                var warning = warnings > 0 ? Loc.T("Preview_LivePagesEnlargedSheet", warnings) : string.Empty;
+                if (_status.Text == _layoutWarning)
+                {
+                    _status.Text = warning; // не затираем ошибку сборки/печати, показываем только свою диагностику
+                }
+                _layoutWarning = warning;
             }
         }
         finally

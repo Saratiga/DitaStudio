@@ -4459,6 +4459,9 @@
   <data name="Preview_PagesLive" xml:space="preserve">
     <value>Страницы (живой)</value>
   </data>
+  <data name="Preview_LivePagesEnlargedSheet" xml:space="preserve">
+    <value>Часть содержимого не поместилась на лист: лист увеличен под неё (элементов: {0}).</value>
+  </data>
   <data name="Preview_PDFPrintingError" xml:space="preserve">
     <value>Ошибка печати в PDF: </value>
   </data>

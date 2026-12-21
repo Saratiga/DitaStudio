@@ -131,6 +131,9 @@ public static class PagedPreview
           .Append(".sheet .fnarea .fn-num{vertical-align:super;font-size:.75em;margin-right:2pt;}\n")
           // Продолжение абзаца или пункта, разрезанного между листами: без отступа сверху и без второго маркера.
           .Append(".sheet .cont{margin-top:0 !important;text-indent:0;}\n.sheet li.cont{list-style:none;}\n")
+          // Длинные строки pre и длинные слова переносятся только в области текста, а не режутся краем листа.
+          .Append(".sheet main pre,.sheet main .codeblock,.sheet main .screen,.sheet main .msgblock,.sheet main .pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible;}\n")
+          .Append(".sheet main p,.sheet main li,.sheet main dd,.sheet main dt,.sheet main h1,.sheet main h2,.sheet main h3,.sheet main h4,.sheet main h5,.sheet main h6,.sheet main figcaption{overflow-wrap:anywhere;}\n")
           .Append(".sheet a.fn-ref{vertical-align:super;font-size:.7em;line-height:0;color:inherit;text-decoration:none;}\n")
           .Append(".sheet .content>main>:first-child,.sheet .content>main>:first-child>:first-child{margin-top:0;}\n")
           // Колонтитул: три места — слева, по центру, справа; текст и картинка — каждый на своём месте (как в Word).
@@ -376,33 +379,40 @@ public static class PagedPreview
             return r;
           }
 
-          // Блок с текстом, который можно разрезать между листами по словам (как абзац в Word); таблицы, рисунки, код — нет.
-          var SPLITTABLE = /^(P|LI|DD|DT|BLOCKQUOTE|H[1-6]|DIV)$/;
-          function splittable(el) {
-            if (el.nodeType !== 1 || !SPLITTABLE.test(el.tagName)) { return false; }
-            if (el.tagName === 'DIV' && el.querySelector('div,p,ul,ol,dl,table,figure,pre')) { return false; }
-            return !el.querySelector('table,figure,pre,img,svg') && wordCount(el) > 1;
+          // Где можно резать текстовый блок: смещения в его textContent. Для PRE — концы строк,
+          // иначе — концы слов; если слово одно (длинный идентификатор/URL) — между символами.
+          function cutOffsets(el) {
+            var text = el.textContent, out = [], i, re, m;
+            if (el.tagName === 'PRE' && text.indexOf('\n') >= 0) {
+              for (i = 0; i < text.length; i++) {
+                if (text.charAt(i) === '\n' && i + 1 < text.length) { out.push(i + 1); }
+              }
+              if (out.length) { return out; }
+            }
+            re = /\s+/g;
+            while ((m = re.exec(text))) {
+              if (m.index > 0 && re.lastIndex < text.length) { out.push(re.lastIndex); }
+            }
+            if (!out.length) {
+              for (i = 1; i < text.length; i++) { out.push(i); }
+            }
+            return out;
           }
 
-          function wordCount(el) { var m = el.textContent.match(/\S+/g); return m ? m.length : 0; }
-
-          // Место начала n-го слова (с нуля) в клоне: текстовый узел и смещение.
-          function wordStart(root, n) {
+          // Текстовый узел и смещение в клоне блока для смещения в исходном textContent.
+          function textPosition(root, offset) {
             var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), node, seen = 0;
             while ((node = walker.nextNode())) {
-              var re = /\S+/g, m;
-              while ((m = re.exec(node.data))) {
-                if (seen === n) { return { node: node, offset: m.index }; }
-                seen++;
-              }
+              if (seen + node.data.length >= offset) { return { node: node, offset: offset - seen }; }
+              seen += node.data.length;
             }
             return null;
           }
 
-          // Первые n слов блока (head) или всё после них (tail); оформление (b, a, span) режется вместе с текстом.
-          function cutClone(el, n, head) {
-            var c = el.cloneNode(true);
-            var at = wordStart(c, n);
+          // Первые offset символов (head) или всё после них (tail). Range сохраняет разметку
+          // (b, a, span, li, ul), открытые на границе; у продолжения нет id и есть класс cont.
+          function cutAt(el, offset, head) {
+            var c = el.cloneNode(true), at = textPosition(c, offset);
             if (!at) { return head ? c : null; }
             var r = document.createRange();
             if (head) { r.setStart(at.node, at.offset); r.setEnd(c, c.childNodes.length); }
@@ -412,35 +422,106 @@ public static class PagedPreview
             return c;
           }
 
-          // Ставит на лист столько слов блока, сколько помещается; возвращает остаток (null — блок поставлен целиком, сам блок — ничего не влезло).
+          // Любой текстовый блок (p, li, pre, подпись, dd, h1..h6, div с текстом…) режется, кроме
+          // атомарных элементов и табличных частей: таблицы — отдельной моделью (placeTable).
+          function splittable(el) {
+            if (el.nodeType !== 1) { return false; }
+            if (/^(IMG|SVG|CANVAS|VIDEO|AUDIO|IFRAME|OBJECT|EMBED|HR|BR|TABLE|THEAD|TBODY|TFOOT|TR|TD|TH|COLGROUP|COL|INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) { return false; }
+            if (el.querySelector('table')) { return false; }
+            return cutOffsets(el).length > 0;
+          }
+
+          // Ставит на лист столько единиц (слов/строк/символов) блока, сколько помещается;
+          // возвращает остаток (null — блок поставлен целиком, сам блок — ничего не влезло).
           function placeHead(el) {
-            var total = wordCount(el), parent = host(), lo = 1, hi = total - 1, best = 0;
-            var minWords = Math.min(total - 1, 6); // одна-две строки в низу листа не оставляем
+            var cuts = cutOffsets(el), parent = host(), lo = 1, hi = cuts.length, best = 0;
+            var minUnits = Math.min(cuts.length, 4); // одну-две строки внизу листа не оставляем
             while (lo <= hi) {
-              var mid = (lo + hi) >> 1, part = cutClone(el, mid, true);
+              var mid = (lo + hi) >> 1, part = cutAt(el, cuts[mid - 1], true);
               parent.appendChild(part);
               var notes = addFootnotes(part), ok = fits();
               removeFootnotes(notes);
               parent.removeChild(part);
               if (ok) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
             }
-            if (best < minWords && !(placed === 0 && best > 0)) { return el; }
-            var headPart = cutClone(el, best, true);
+            if (best === 0 || (best < minUnits && !(placed === 0 && best > 0))) { return el; }
+            var headPart = cutAt(el, cuts[best - 1], true);
             parent.appendChild(headPart);
             addFootnotes(headPart);
             placed++;
             markBlockStart();
             noteIds(headPart, sheets.length);
-            return cutClone(el, best, false);
+            return cutAt(el, cuts[best - 1], false);
           }
 
-          function placeWhole(node) {
+          // Диагностика последней меры: что пришлось ставить с увеличением листа.
+          var layoutWarnings = [];
+          function warnLayout(kind, el) {
+            layoutWarnings.push({ kind: kind, tag: el.tagName, cls: String(el.className || '').slice(0, 60),
+              text: String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) });
+          }
+
+          // Последняя мера: блок не делится и не уменьшается. Ставим как есть, увеличивая лист;
+          // молчаливое обрезание запрещено, факт виден в ditaLayoutReport().overflow.
+          function placeOversized(node) {
             var single = node.cloneNode(true);
             host().appendChild(single);
             addFootnotes(single);
             placed++;
             markBlockStart();
             noteIds(single, sheets.length);
+            growSheetToContent();
+            warnLayout('enlarged', node);
+          }
+
+          // Лист (и область текста) растягивается на фактический перелив, чтобы содержимое
+          // осталось видимым; колонтитул снизу остаётся внутри листа.
+          function growSheetToContent() {
+            var need = content.scrollHeight;
+            if (need <= content.clientHeight + 0.5) { return; }
+            var delta = need - content.clientHeight;
+            content.style.height = (content.clientHeight + delta) + 'px';
+            sheet.style.height = (sheet.offsetHeight + delta) + 'px';
+          }
+
+          // Картинка (или блок с картинками) выше/шире полезной области: копия с явной шириной
+          // и height:auto масштабируется с сохранением пропорций до maxWidth × maxHeight.
+          function fitImages(node, maxWidth, maxHeight) {
+            var isImg = node.tagName === 'IMG';
+            var imgs = isImg ? [node] : Array.prototype.slice.call(node.querySelectorAll('img'));
+            if (!imgs.length) { return node; }
+            var copy = null;
+            for (var i = 0; i < imgs.length; i++) {
+              var r = imgs[i].getBoundingClientRect();
+              if (!r.width || !r.height || (r.width <= maxWidth && r.height <= maxHeight)) { continue; }
+              if (!copy) { copy = node.cloneNode(true); }
+              var target = isImg ? copy : copy.querySelectorAll('img')[i];
+              var k = Math.min(maxWidth / r.width, maxHeight / r.height, 1);
+              target.style.width = Math.floor(r.width * k) + 'px';
+              target.style.height = 'auto';
+              target.style.maxWidth = maxWidth + 'px';
+              target.style.maxHeight = maxHeight + 'px';
+            }
+            return copy || node;
+          }
+
+          // Пробует поставить блок с ужатыми картинками на лист целиком. Если даже после ужатия по полной
+          // области поля и строки вокруг дают перелив, уменьшает картинку по фактическому переливу и пробует снова.
+          // Возвращает null, если блок поставлен, иначе — последнюю уменьшенную копию для дальнейшей нарезки.
+          function tryPlaceFitted(node, parent) {
+            for (var tries = 0; tries < 8; tries++) {
+              var fit = node.cloneNode(true);
+              parent.appendChild(fit);
+              var notes = addFootnotes(fit);
+              if (fits()) { placed++; markBlockStart(); noteIds(fit, sheets.length); return null; }
+              var over = content.scrollHeight - content.clientHeight;
+              var smaller = over > 0 ? fitImages(fit, content.clientWidth, Math.max(1, content.clientHeight - over - 1)) : fit;
+              removeFootnotes(notes);
+              parent.removeChild(fit);
+              if (smaller === fit) { return node; }
+              node = smaller;
+            }
+            return node;
           }
 
           function place(node) {
@@ -471,11 +552,46 @@ public static class PagedPreview
               return;
             }
 
-            // Длинный абзац не обрезается краем листа: часть — на этом листе, остаток — на следующих.
+            // Слишком большая картинка / блок с ней ужимается по полезной области (ширина и высота);
+            // дальше режем уже уменьшенную копию, чтобы стили не потерялись в cutAt.
+            var fitted = fitImages(node, content.clientWidth, content.clientHeight);
+            if (fitted !== node) {
+              node = fitted;
+              if (placed > 0) {
+                var fit = node.cloneNode(true);
+                parent.appendChild(fit);
+                var fitNotes = addFootnotes(fit);
+                if (fits()) { placed++; markBlockStart(); noteIds(fit, sheets.length); return; }
+                removeFootnotes(fitNotes);
+                parent.removeChild(fit);
+                nextSheet();
+                parent = host();
+              }
+              var remained = tryPlaceFitted(node, parent);
+              if (remained === null) { return; }
+              node = remained;
+            }
+
+            // Любой текстовый блок не обрезается краем листа: часть — на этом листе, остаток — на следующих.
             if (splittable(node)) {
               var rest = placeHead(node);
               while (rest) {
-                if (rest === node && placed === 0) { placeWhole(node); break; } // даже первое слово не влезает в пустой лист
+                if (rest === node && placed === 0) { placeOversized(node); break; } // даже первая единица не влезает в пустой лист
+                if (rest === node) {
+                  // В остаток листа не влезло ничего — на новый лист. Там блок может поместиться целиком
+                  // (placeHead не режет, если в остаток влезло меньше minUnits), поэтому сначала пробуем весь.
+                  nextSheet();
+                  var freshWhole = rest.cloneNode(true);
+                  host().appendChild(freshWhole);
+                  var freshNotes = addFootnotes(freshWhole);
+                  if (fits()) { placed++; markBlockStart(); noteIds(freshWhole, sheets.length); break; }
+                  removeFootnotes(freshNotes);
+                  host().removeChild(freshWhole);
+                  var freshMore = placeHead(rest);
+                  if (freshMore === rest) { placeOversized(rest); break; }
+                  rest = freshMore;
+                  continue;
+                }
                 nextSheet();
                 var whole = rest.cloneNode(true);
                 host().appendChild(whole);
@@ -484,19 +600,32 @@ public static class PagedPreview
                 removeFootnotes(wholeNotes);
                 host().removeChild(whole);
                 var more = placeHead(rest);
-                if (more === rest) { placeWhole(rest); break; }
+                if (more === rest) { placeOversized(rest); break; }                // на пустом листе не влезает и единица
                 rest = more;
               }
               return;
             }
 
             if (placed > 0) { nextSheet(); }
-            placeWhole(node);
+            var single = node.cloneNode(true);
+            parent = host();
+            parent.appendChild(single);
+            var singleNotes = addFootnotes(single);
+            if (fits()) { placed++; markBlockStart(); noteIds(single, sheets.length); return; }
+            removeFootnotes(singleNotes);
+            parent.removeChild(single);
+            placeOversized(node); // не помещается даже на пустом листе и неделим
           }
 
           // Заголовок не остаётся один внизу листа — переносится вместе с началом следующего блока (и внутри разделов, списков, заметок).
           function keepsWithNext(heading, next) {
-            var test = splittable(next) ? cutClone(next, Math.min(wordCount(next) - 1, 12), true) : next.cloneNode(true);
+            var test;
+            if (splittable(next)) {
+              var cuts = cutOffsets(next);
+              test = cutAt(next, cuts[Math.min(cuts.length, 12) - 1], true);
+            } else {
+              test = next.cloneNode(true);
+            }
             var h = heading.cloneNode(true), p = host();
             p.appendChild(h); p.appendChild(test);
             var ok = fits();
@@ -805,6 +934,7 @@ public static class PagedPreview
           function layoutNow() {
             var from = invalidFrom;
             invalidFrom = -1;
+            layoutWarnings = [];
             var started = performance.now();
             layoutCount++;
             if (from === -2 || !incrementalLayout(from >= 0 ? from : undefined)) {
@@ -828,7 +958,8 @@ public static class PagedPreview
           }
 
           window.ditaLayoutReport = function () {
-            return { layouts: layoutCount, lastMs: lastLayoutMs, pending: layoutPending, waitedImages: lastWaitedImages };
+            return { layouts: layoutCount, lastMs: lastLayoutMs, pending: layoutPending, waitedImages: lastWaitedImages,
+              overflow: layoutWarnings.slice() };
           };
 
           // Публичное JS-API страниц: панель предпросмотра меняет масштаб, переходит к странице или якорю, узнаёт страницу и число листов.

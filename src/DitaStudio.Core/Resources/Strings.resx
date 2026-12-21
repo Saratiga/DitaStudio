@@ -4459,6 +4459,9 @@ What to do with the row «</value>
   <data name="Preview_PagesLive" xml:space="preserve">
     <value>Pages (live)</value>
   </data>
+  <data name="Preview_LivePagesEnlargedSheet" xml:space="preserve">
+    <value>Some content did not fit the page: the sheet was enlarged to fit it (items: {0}).</value>
+  </data>
   <data name="Preview_PDFPrintingError" xml:space="preserve">
     <value>PDF printing error: </value>
   </data>

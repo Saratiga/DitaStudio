@@ -1313,6 +1313,156 @@ public sealed class CefPreviewTests
         Ran("LivePages_EarlierEditWithLaterImageLoad_ShowsEditedText");
     }
 
+    /// <summary>pre, подпись figure и одно длинное слово делятся между листами: весь текст на месте,
+    /// у разрезанных блоков есть продолжение, ни один видимый элемент не выходит за .content.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_PreFigcaptionAndLongWord_AreSplit_WithoutClipping()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var code = string.Concat(Enumerable.Range(1, 90).Select(i => $"СТРОКА_КОДА_{i:000} значение {i}\n")).TrimEnd();
+        var caption = "ПОДПИСЬ_НАЧАЛО " + string.Concat(Enumerable.Repeat("слово подписи ", 400)) + "ПОДПИСЬ_КОНЕЦ";
+        var word = "НЕРАЗРЫВНОЕ_" + new string('Ж', 900) + "_СЛОВО";
+        var body = "<p>НАЧАЛО_ТЕЛА " + string.Concat(Enumerable.Repeat("вводный текст ", 40)) + "</p>" +
+                   "<pre>КОД_НАЧАЛО\n" + code + "\nКОД_КОНЕЦ</pre>" +
+                   "<figure><figcaption class=\"fig-title\">" + caption + "</figcaption></figure>" +
+                   "<p class=\"long-word\">" + word + "</p><p>КОНЕЦ_ДОКУМЕНТА</p>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "документ разложен");
+        Assert.True(await WaitAsync(pane, "ditaPageCount()", v => int.TryParse(v, out var n) && n >= 3), "длинное содержимое занимает несколько листов");
+
+        // Длинный textContent не возвращаем через заголовок (он ограничен по длине):
+        // проверяем наличие каждого фрагмента в самой странице.
+        foreach (var token in new[] { "КОД_НАЧАЛО", "КОД_КОНЕЦ", "ПОДПИСЬ_КОНЕЦ", word, "КОНЕЦ_ДОКУМЕНТА" })
+        {
+            Assert.Equal("true", await pane.EvaluateAsync(
+                "String(document.getElementById('pages').textContent.replace(/\\s+/g,'').indexOf(" +
+                Core.Publishing.PagedPreview.JsString(token) + ") >= 0)"));
+        }
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages pre').length") ?? "0") >= 2, "pre разрезан на несколько листов");
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages .cont').length") ?? "0") >= 2, "у разрезанных блоков есть продолжения");
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0, "нормальный текст не потребовал увеличения листа: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_PreFigcaptionAndLongWord_AreSplit_WithoutClipping");
+    }
+
+    /// <summary>Картинка выше листа масштабируется с сохранением пропорций до полезной высоты;
+    /// следующий за ней текст на месте, обрезания и предупреждений нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_OversizedImage_IsScaledToContentBox()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"4000\"><rect width=\"300\" height=\"4000\" fill=\"#36c\"/></svg>";
+        var uri = "data:image/svg+xml;charset=utf-8," + Uri.EscapeDataString(svg);
+        var body = "<p>ДО_КАРТИНКИ</p><p><img src=\"" + uri + "\" alt=\"высокая\"></p><p>ПОСЛЕ_КАРТИНКИ</p>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "тело с высокой картинкой разложено");
+
+        var geom = await pane.EvaluateAsync(
+            "(function(){var img=document.querySelector('#pages img');if(!img)return 'нет';" +
+            "var r=img.getBoundingClientRect(),c=img.closest('.content').getBoundingClientRect();" +
+            "return [r.width,r.height,c.height,img.naturalWidth,img.naturalHeight].join('|');})()");
+        var parts = (geom ?? string.Empty).Split('|');
+        Assert.Equal(5, parts.Length);
+        static double D(string s) => double.Parse(s, CultureInfo.InvariantCulture);
+        var drawnWidth = D(parts[0]);
+        var drawnHeight = D(parts[1]);
+        var contentHeight = D(parts[2]);
+        Assert.True(drawnHeight > 100 && drawnHeight <= contentHeight + 1, "высокая картинка ужата до полезной высоты: " + geom);
+        Assert.True(drawnWidth > 0 && Math.Abs(drawnWidth / drawnHeight - D(parts[3]) / D(parts[4])) < 0.02, "пропорции картинки сохранены: " + geom);
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "String(document.getElementById('pages').textContent.indexOf('ДО_КАРТИНКИ') < document.getElementById('pages').textContent.indexOf('ПОСЛЕ_КАРТИНКИ'))"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ПОСЛЕ_КАРТИНКИ').length - 1"));
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0, "ужатая картинка не считается переполнением: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_OversizedImage_IsScaledToContentBox");
+    }
+
+    /// <summary>Неделимый блок выше листа — последняя мера: лист увеличивается, содержимое не
+    /// обрезается, ditaLayoutReport().overflow содержит запись об enlarged, строка состояния предупреждает.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_UnbreakableBlock_EnlargesSheet_AndReports()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var baseHeight = double.Parse(await pane.EvaluateAsync("document.querySelector('.sheet').offsetHeight") ?? "0", CultureInfo.InvariantCulture);
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(
+            "<p>ДО_ВЫСОКОГО</p><div class=\"oversize\" style=\"height:400mm\"></div><p>ПОСЛЕ_ВЫСОКОГО</p>"));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "документ разложен");
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        var overflow = report.GetProperty("overflow");
+        Assert.True(overflow.GetArrayLength() >= 1 && overflow[0].GetProperty("kind").GetString() == "enlarged",
+            "диагностика сообщает об увеличении листа: " + report);
+        Assert.Equal("DIV", overflow[0].GetProperty("tag").GetString());
+        var height = double.Parse(await pane.EvaluateAsync("document.querySelector('#pages .oversize').closest('.sheet').offsetHeight") ?? "0", CultureInfo.InvariantCulture);
+        // 400 мм — это ~1512 px при 96 dpi; полезная область A5 ~643 px, поэтому рост листа ~869 px.
+        Assert.True(height > baseHeight + 800, $"лист вырос под блок 400 мм ({baseHeight} → {height})");
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ПОСЛЕ_ВЫСОКОГО').length - 1"));
+        await AssertNoClippingAsync(pane);
+        Assert.True(await WaitStatusAsync(pane, s => s.Contains('1')), "строка состояния сообщает об увеличении листа: " + pane.StatusText);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_UnbreakableBlock_EnlargesSheet_AndReports");
+    }
+
+    private static async Task<bool> WaitStatusAsync(PreviewPane pane, Func<string, bool> done, int tries = 60)
+    {
+        for (var i = 0; i < tries; i++)
+        {
+            await Task.Delay(100);
+            Dispatcher.UIThread.RunJobs();
+            if (done(pane.StatusText))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 
