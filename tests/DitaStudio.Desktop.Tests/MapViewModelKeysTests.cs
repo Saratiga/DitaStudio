@@ -56,7 +56,7 @@ public sealed class MapViewModelKeysTests : IDisposable
             </map>
             """);
         File.WriteAllText(Path.Combine(_root, "topic.dita"),
-            "<concept id=\"t\"><title>Т</title><conbody><p>Текст</p></conbody></concept>");
+            "<concept id=\"t\"><title>Т</title><conbody><p id=\"body\">Текст <keyword keyref=\"a\"/> и <ph conkeyref=\"a/body\"/>.</p></conbody></concept>");
 
         var pdf = new NullPdfPrinter();
         var services = new UiServices(
@@ -620,29 +620,61 @@ public sealed class MapViewModelKeysTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task DeleteKey_WhenClosedCachedMapIsDirty_ReloadsDiskBeforeDeleting()
+    public async Task DeleteKey_AfterDiscardedReload_CountsReferencesWithFreshDefinitionBeforeConfirm()
     {
         var project = _workspace.Project!;
         var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
         Dispatcher.UIThread.RunJobs();
-        var cached = project.TryGetDocument(_mapPath)!;
-        Assert.Same(pane.Document, cached);
-        var key = project.ResolveKey("a")!;
+        var stale = project.ResolveKey("a")!;
+        pane.Document.Root.FirstElement("title")!.SetText("Несохранённая правка");
+        pane.Document.IsDirty = true;
+        pane.ReloadViews();
         _dialogs.AskResult = AskResult.No;
         await _documents.CloseTabAsync(_documents.Tabs.Single(tab => ReferenceEquals(tab.Pane, pane)));
 
-        // Имитируем всё ещё dirty-кэш закрытой карты (например, оставшийся от прерванного пути отказа).
-        cached.Root.FirstElement("title")!.SetText("Правка только в кэше");
-        cached.IsDirty = true;
+        // Закрытие с «Нет» перечитало карту и пересобрало keyspace: выбранный ранее keydef устарел.
+        var fresh = project.ResolveKey("a")!;
+        Assert.NotSame(stale, fresh);
+        _dialogs.ConfirmResult = false;
+
+        await _map.DeleteKeyAsync(stale);
+
+        var confirmation = Assert.Single(_dialogs.Confirmations);
+        Assert.Equal(Loc.T("Msg_DeleteKeyConfirm", "a", 1, 2, 1, 1), confirmation.Message);
+        Assert.Empty(_dialogs.Messages);
+        Assert.NotNull(project.ResolveKey("a"));
+        Assert.Contains("a b", File.ReadAllText(_mapPath));
+    }
+
+    [AvaloniaFact]
+    public async Task DeleteKey_WhenClosedCachedMapHasLegitimatelyDirtyEdits_RefusesWithoutDiscardingOrSaving()
+    {
+        var project = _workspace.Project!;
+        var mapDoc = project.TryGetDocument(_mapPath)!;
+        Assert.False(mapDoc.IsDirty);
+        // Как после «Заменить всё» по закрытой карте: правка законно ждёт сохранения, вкладки нет.
+        var replacement = project.ReplaceAll("Описание", "Описание — правка");
+        var changed = Assert.Single(replacement.ChangedFiles);
+        Assert.Equal(Path.GetFullPath(_mapPath), Path.GetFullPath(changed.FullPath));
+        Assert.True(mapDoc.IsDirty);
+        var modelBefore = mapDoc.ToXmlString();
+        var diskBefore = File.ReadAllText(_mapPath);
+        Assert.Contains("Описание — правка", modelBefore);
+        Assert.DoesNotContain("Описание — правка", diskBefore);
+        var key = project.ResolveKey("a")!;
         _dialogs.ConfirmResult = true;
+
         await _map.DeleteKeyAsync(key);
 
-        var disk = DitaDocument.Parse(File.ReadAllText(_mapPath));
-        Assert.Equal("К", disk.Root.FirstElement("title")!.InnerText);
-        Assert.DoesNotContain("Правка только в кэше", File.ReadAllText(_mapPath));
-        Assert.DoesNotContain(disk.Root.DescendantsAndSelf(),
-            node => (node.GetAttribute("keys") ?? string.Empty).Split(' ').Contains("a"));
-        Assert.Empty(_dialogs.Messages);
+        Assert.Empty(_dialogs.Confirmations);
+        var message = Assert.Single(_dialogs.Messages);
+        Assert.Equal(Loc.T("Msg_DeleteKey"), message.Title);
+        Assert.Equal(Loc.T("Msg_DeleteKeyDirtyClosedMaps", project.Maps.Single().RelativePath), message.Message);
+        Assert.False(string.IsNullOrWhiteSpace(message.Message));
+        Assert.Equal(diskBefore, File.ReadAllText(_mapPath));
+        Assert.Equal(modelBefore, mapDoc.ToXmlString());
+        Assert.True(mapDoc.IsDirty);
+        Assert.NotNull(project.ResolveKey("a"));
     }
 
     private sealed class ShellState : IShellState
@@ -687,6 +719,8 @@ public sealed class MapViewModelKeysTests : IDisposable
 
         public List<(string Title, string Message)> Messages { get; } = new();
 
+        public List<(string Title, string Message)> Confirmations { get; } = new();
+
         public Task<KeyCreateResult?> CreateKeyAsync(DitaProject project, KeyDefinition? existing = null)
         {
             CreateKeyCalls++;
@@ -700,7 +734,11 @@ public sealed class MapViewModelKeysTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(ConfirmResult);
+        public Task<bool> ConfirmAsync(string title, string message)
+        {
+            Confirmations.Add((title, message));
+            return Task.FromResult(ConfirmResult);
+        }
 
         public Task<AskResult> AskAsync(string title, string message, AskButtons buttons, AskIcon icon = AskIcon.Question) =>
             Task.FromResult(AskResult);

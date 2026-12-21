@@ -199,7 +199,19 @@ public partial class MapViewModel
             }
         }
 
-        if (!await ReloadDiscardedClosedMapsAsync(project))
+        // Перестройка keyspace (например, при закрытии вкладки с отказом от правок) заменяет
+        // объекты KeyDefinition. Для плана, подсчёта ссылок и подтверждения нужен keydef из
+        // актуального индекса, а не сохранённый вызывающим кодом прежний снимок.
+        project.RebuildKeySpace();
+        if (!project.Keys.TryGetValue(key.Key, out var current))
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotFoundInProjectMaps", key.Key);
+            return;
+        }
+
+        key = current;
+
+        if (!await RejectDirtyClosedMapsAsync(project))
         {
             return;
         }
@@ -330,13 +342,14 @@ public partial class MapViewModel
     private sealed record KeyDeleteSnapshot(string Xml, bool IsDirty);
 
     /// <summary>
-    /// У закрытой карты в кэше проекта могли остаться несохранённые правки (вкладку закрыли
-    /// с «Нет», если очистка кэша не сработала). Удаление не имеет права записывать их на диск:
-    /// перечитываем такую карту с диска, а при ошибке чтения отказываемся от удаления.
+    /// У закрытой карты могут остаться законные несохранённые правки (например, «Заменить всё»
+    /// меняет модель без вкладки). Отказ от правок при закрытии вкладки уже перечитал или сбросил
+    /// кэш, поэтому всё, что осталось dirty без открытой вкладки, молча перечитывать нельзя:
+    /// удаление отказывается работать до сохранения таких карт.
     /// </summary>
-    private async Task<bool> ReloadDiscardedClosedMapsAsync(DitaProject project)
+    private async Task<bool> RejectDirtyClosedMapsAsync(DitaProject project)
     {
-        var reloaded = false;
+        var dirty = new List<string>();
         foreach (var file in project.Maps.ToList())
         {
             var document = project.TryGetDocument(file.FullPath);
@@ -350,25 +363,17 @@ public partial class MapViewModel
                 continue;
             }
 
-            try
-            {
-                document.Reload();
-                reloaded = true;
-            }
-            catch (Exception ex)
-            {
-                await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"), ex.Message);
-                return false;
-            }
+            dirty.Add(file.RelativePath);
         }
 
-        if (reloaded)
+        if (dirty.Count == 0)
         {
-            project.RebuildKeySpace();
-            _workspace.NotifyKeysChanged();
+            return true;
         }
 
-        return true;
+        await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"),
+            Loc.T("Msg_DeleteKeyDirtyClosedMaps", string.Join(", ", dirty)));
+        return false;
     }
 
     /// <summary>Возвращает документ к снимку до удаления: дерево, DOCTYPE и признак несохранённости.</summary>

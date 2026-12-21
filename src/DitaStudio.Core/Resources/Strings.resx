@@ -5604,6 +5604,9 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_DeleteKeyFailed" xml:space="preserve">
     <value>Could not delete key “{0}”: {1}</value>
   </data>
+  <data name="Msg_DeleteKeyDirtyClosedMaps" xml:space="preserve">
+    <value>Key deletion was cancelled: closed maps have unsaved changes ({0}). Save them or close those maps and discard their edits, then retry deletion.</value>
+  </data>
   <data name="Menu_InsertKey" xml:space="preserve">
     <value>Key…</value>
   </data>

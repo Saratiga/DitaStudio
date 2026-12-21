@@ -5604,6 +5604,9 @@
   <data name="Msg_DeleteKeyFailed" xml:space="preserve">
     <value>Не удалось удалить ключ «{0}»: {1}</value>
   </data>
+  <data name="Msg_DeleteKeyDirtyClosedMaps" xml:space="preserve">
+    <value>Удаление ключа отменено: в закрытых картах есть несохранённые изменения ({0}). Сохраните их или закройте эти карты с отказом от правок, затем повторите удаление.</value>
+  </data>
   <data name="Menu_InsertKey" xml:space="preserve">
     <value>Ключ…</value>
   </data>
