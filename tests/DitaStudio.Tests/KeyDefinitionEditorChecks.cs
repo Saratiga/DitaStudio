@@ -1,5 +1,6 @@
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
+using DitaStudio.Core.Schema;
 
 namespace DitaStudio.Tests;
 
@@ -84,6 +85,21 @@ internal static partial class CoreChecks
                 "описание обновлено в существующем shortdesc");
             Check(multi.FirstElement("topicmeta")!.FirstElement("keywords")!.FirstElement("keyword")!.InnerText == "Новый текст",
                 "текст ключа обновлён в существующем keyword");
+            var multiMeta = multi.FirstElement("topicmeta")!;
+            Check(multiMeta.ElementChildren().Select(n => n.Name)
+                    .SequenceEqual(new[] { "shortdesc", "keywords", "othermeta" }),
+                "новый keywords поставлен перед othermeta по модели topicmeta");
+            var topicMetaModel = DitaCatalog.Builtin.Get("topicmeta")!.Automaton;
+            Check(topicMetaModel.Validate(DitaCatalog.ChildNames(multiMeta), out _, out _),
+                "topicmeta multi с добавленным keywords валиден по модели DITA");
+
+            KeyDefinitionEditor.ApplyEdit(multi, mapPath, "мой_ключ", "мой_ключ",
+                KeyKind.Topic, "topic.dita", "Заголовок", "Описание");
+            Check(multiMeta.ElementChildren().Select(n => n.Name)
+                    .SequenceEqual(new[] { "navtitle", "shortdesc", "othermeta" }),
+                "новый navtitle поставлен перед shortdesc и othermeta по модели topicmeta");
+            Check(topicMetaModel.Validate(DitaCatalog.ChildNames(multiMeta), out _, out _),
+                "topicmeta multi с добавленным navtitle валиден по модели DITA");
 
             KeyDefinitionEditor.ApplyEdit(alpha, mapPath, "alpha", "alpha",
                 KeyKind.Text, null, "Текст", "Описание");

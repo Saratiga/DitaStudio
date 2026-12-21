@@ -1,4 +1,5 @@
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Schema;
 
 namespace DitaStudio.Core.Project;
 
@@ -131,6 +132,41 @@ public static class KeyDefinitionEditor
         }
     }
 
+    /// <summary>Вставляет новый лист topicmeta в позицию, допустимую упорядоченной моделью DITA.</summary>
+    private static void InsertInOrder(DitaNode meta, DitaNode child)
+    {
+        var names = DitaCatalog.ChildNames(meta);
+        for (var elementIndex = 0; elementIndex <= names.Count; elementIndex++)
+        {
+            if (!DitaCatalog.Builtin.CanInsert(meta, child.Name, elementIndex))
+            {
+                continue;
+            }
+
+            var seen = 0;
+            for (var i = 0; i < meta.Children.Count; i++)
+            {
+                if (meta.Children[i].Kind != NodeKind.Element)
+                {
+                    continue;
+                }
+
+                if (seen == elementIndex)
+                {
+                    meta.Insert(i, child);
+                    return;
+                }
+
+                seen++;
+            }
+
+            meta.Add(child);
+            return;
+        }
+
+        meta.Add(child);
+    }
+
     private static void MergeLeaf(DitaNode meta, DitaNode? desired, string name)
     {
         var target = meta.FirstElement(name);
@@ -144,7 +180,7 @@ public static class KeyDefinitionEditor
         if (target is null)
         {
             target = DitaNode.Element(name);
-            meta.Add(target);
+            InsertInOrder(meta, target);
         }
 
         target.SetText(source.InnerText.Trim());
@@ -169,7 +205,7 @@ public static class KeyDefinitionEditor
         if (keywords is null)
         {
             keywords = DitaNode.Element("keywords");
-            meta.Add(keywords);
+            InsertInOrder(meta, keywords);
         }
 
         if (target is null)
