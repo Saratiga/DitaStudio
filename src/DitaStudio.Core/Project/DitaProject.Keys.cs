@@ -252,6 +252,29 @@ public sealed partial class DitaProject
         return false;
     }
 
+    /// <summary>Имена keyscope от корня к узлу включительно — по первому имени с каждого уровня.</summary>
+    public IReadOnlyList<string> KeyScopeChainOf(DitaNode node)
+    {
+        var names = new List<string>();
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            var scope = current.GetAttribute("keyscope");
+            if (string.IsNullOrWhiteSpace(scope))
+            {
+                continue;
+            }
+
+            var first = scope!.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (first is not null)
+            {
+                names.Add(first);
+            }
+        }
+
+        names.Reverse();
+        return names;
+    }
+
     // ------------------------------------------------- проекты-источники ключей
 
     /// <summary>Подключает проект-источник ключей и пересканирует источники.</summary>

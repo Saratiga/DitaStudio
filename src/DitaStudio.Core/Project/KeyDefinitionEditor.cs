@@ -1,0 +1,183 @@
+using DitaStudio.Core.Model;
+
+namespace DitaStudio.Core.Project;
+
+/// <summary>Владелец одного имени в атрибуте keys карты текущего проекта.</summary>
+public sealed record KeyOwner(DitaDocument Document, DitaNode Node, string Key);
+
+/// <summary>Поиск определений, проверка коллизий и изменение keydef без пересоздания узла.</summary>
+public static class KeyDefinitionEditor
+{
+    public static bool IsInProject(DitaProject project, string path)
+    {
+        var root = Path.GetFullPath(project.RootPath)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var relative = Path.GetRelativePath(root, Path.GetFullPath(path));
+        return !Path.IsPathRooted(relative)
+               && relative != ".."
+               && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    /// <summary>Все узлы карт текущего проекта, в @keys которых есть точный токен.</summary>
+    public static IReadOnlyList<KeyOwner> FindOwners(DitaProject project, string key)
+    {
+        var result = new List<KeyOwner>();
+        foreach (var file in project.Maps.ToList())
+        {
+            var doc = project.TryGetDocument(file.FullPath);
+            if (doc is null)
+            {
+                continue;
+            }
+
+            foreach (var node in doc.Root.DescendantsAndSelf())
+            {
+                if (node.Kind == NodeKind.Element
+                    && KeyNames.Tokens(node.GetAttribute("keys")).Contains(key, StringComparer.Ordinal))
+                {
+                    result.Add(new KeyOwner(doc, node, key));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Первое видимое определение с таким именем. Для изменения передайте заменяемый узел и его
+    /// прежнее имя (тот же keydef с тем же именем конфликтом не считается); для создания в
+    /// конкретном месте — родителя будущего узла, чтобы учесть его keyscope и родительские области.
+    /// </summary>
+    public static KeyDefinition? FindConflict(DitaProject project, string normalizedName,
+        DitaNode? replacingNode = null, string? replacingKey = null, DitaNode? insertionParent = null)
+    {
+        var location = replacingNode ?? insertionParent;
+        IReadOnlyList<string> chain = location is null
+            ? Array.Empty<string>()
+            : project.KeyScopeChainOf(location);
+        var existing = project.ResolveKey(normalizedName, chain);
+        if (existing is not null && replacingNode is not null
+            && ReferenceEquals(existing.Source, replacingNode)
+            && string.Equals(existing.Key, replacingKey, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return existing;
+    }
+
+    /// <summary>Меняет только выбранный токен в @keys, не трогая остальные имена и атрибуты узла.</summary>
+    public static bool RenameToken(DitaNode node, string oldKey, string newKey)
+    {
+        if (string.Equals(oldKey, newKey, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var keys = node.GetAttribute("keys");
+        if (keys is null || !KeyNames.Tokens(keys).Contains(oldKey, StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        node.SetAttribute("keys", KeyNames.ReplaceToken(keys, oldKey, newKey));
+        return true;
+    }
+
+    /// <summary>
+    /// Применяет результат диалога к тому же keydef: имя меняет только свой токен, поля типа
+    /// обновляют href/scope/format, navtitle/shortdesc/keyword — соответствующие листья topicmeta.
+    /// keyscope, id, linktext, othermeta и прочие данные не удаляются.
+    /// </summary>
+    public static void ApplyEdit(DitaNode node, string mapPath, string oldKey, string newKey,
+        KeyKind kind, string? href, string? text, string? description)
+    {
+        var normalized = KeyNames.Normalize(newKey);
+        if (normalized.Length == 0)
+        {
+            throw new ArgumentException("Имя ключа пустое после нормализации.", nameof(newKey));
+        }
+
+        RenameToken(node, oldKey, normalized);
+        var desired = KeyDefinition.CreateKeydef(kind, normalized, href, text, mapPath, description);
+        foreach (var attribute in new[] { "href", "scope", "format" })
+        {
+            node.SetAttribute(attribute, desired.GetAttribute(attribute));
+        }
+
+        MergeTopicMeta(node, desired.FirstElement("topicmeta"));
+    }
+
+    private static void MergeTopicMeta(DitaNode node, DitaNode? desired)
+    {
+        var meta = node.FirstElement("topicmeta");
+        if (meta is null)
+        {
+            if (desired is null)
+            {
+                return;
+            }
+
+            meta = DitaNode.Element("topicmeta");
+            node.Insert(0, meta);
+        }
+
+        MergeLeaf(meta, desired, "navtitle");
+        MergeLeaf(meta, desired, "shortdesc");
+        MergeKeyword(meta, desired);
+        if (meta.Children.Count == 0 && meta.Attributes.Count == 0)
+        {
+            meta.RemoveSelf();
+        }
+    }
+
+    private static void MergeLeaf(DitaNode meta, DitaNode? desired, string name)
+    {
+        var target = meta.FirstElement(name);
+        var source = desired?.FirstElement(name);
+        if (source is null)
+        {
+            target?.RemoveSelf();
+            return;
+        }
+
+        if (target is null)
+        {
+            target = DitaNode.Element(name);
+            meta.Add(target);
+        }
+
+        target.SetText(source.InnerText.Trim());
+    }
+
+    private static void MergeKeyword(DitaNode meta, DitaNode? desired)
+    {
+        var keywords = meta.FirstElement("keywords");
+        var target = keywords?.FirstElement("keyword");
+        var source = desired?.FirstElement("keywords")?.FirstElement("keyword");
+        if (source is null)
+        {
+            target?.RemoveSelf();
+            if (keywords is { Children.Count: 0, Attributes.Count: 0 })
+            {
+                keywords.RemoveSelf();
+            }
+
+            return;
+        }
+
+        if (keywords is null)
+        {
+            keywords = DitaNode.Element("keywords");
+            meta.Add(keywords);
+        }
+
+        if (target is null)
+        {
+            target = DitaNode.Element("keyword");
+            keywords.Add(target);
+        }
+
+        target.SetText(source.InnerText);
+    }
+}
