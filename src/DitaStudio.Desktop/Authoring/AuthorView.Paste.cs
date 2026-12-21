@@ -208,7 +208,7 @@ public sealed partial class AuthorView
                 pasted = PasteDitaBlocksAtInsertPoint(payload.Text!);
                 break;
             case ClipboardKind.Table:
-                pasted = PasteTableAtInsertPoint(payload.Text!);
+                pasted = PasteTableAtInsertPoint(payload);
                 break;
             case ClipboardKind.Text:
                 var text = string.Join(" ", payload.Text!.Replace(InlineContent.ChipChar.ToString(), string.Empty)
@@ -240,30 +240,63 @@ public sealed partial class AuthorView
             return false;
         }
 
-        var blocks = HtmlToDita.Convert(html, SaveImageSource, new HtmlToDitaOptions(FlattenLists: true));
-        if (blocks.Count == 0)
+        var options = new HtmlToDitaOptions(FlattenLists: true);
+
+        // Сначала — только разбор и проверка места: картинки из HTML пока не сохраняются на диск.
+        var previewWrites = new ImageWriteSet { DryRun = true };
+        var preview = HtmlToDita.Convert(html, src => SaveImageSource(src, previewWrites), options);
+        if (preview.Count == 0)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
             return false;
         }
 
-        var place = InsertionPlanner.PlaceBlocks(current, blocks, CurrentInsertPoint);
-        if (place is null)
+        if (InsertionPlanner.PlaceBlocks(current, preview, CurrentInsertPoint) is null)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
             return false;
         }
 
-        BlockClipboard.MakeIdsUnique(Document, blocks);
-        ClearOutline();
-        if (!Surface.InsertBlocks(blocks))
+        var writes = new ImageWriteSet();
+        BlockPlacement placement;
+        IReadOnlyList<DitaNode> blocks;
+        try
         {
-            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
-            return false;
+            blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
+            if (blocks.Count == 0)
+            {
+                writes.Rollback();
+                StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
+                return false;
+            }
+
+            // Если сохранить часть картинок не удалось, набор блоков мог измениться: проверяем его снова.
+            if (InsertionPlanner.PlaceBlocks(current, blocks, CurrentInsertPoint) is not { } actual)
+            {
+                writes.Rollback();
+                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                return false;
+            }
+
+            placement = actual;
+            BlockClipboard.MakeIdsUnique(Document, blocks);
+            ClearOutline();
+            if (!Surface.InsertBlocks(blocks))
+            {
+                writes.Rollback();
+                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                return false;
+            }
+        }
+        catch
+        {
+            // До успешной вставки блоков сохранённые этой попыткой файлы — осиротевшие: убираем их.
+            writes.Rollback();
+            throw;
         }
 
-        var childIndex = EditCommands.ChildIndexForElementIndex(place.Value.Parent, place.Value.ElementIndex);
-        SelectSpan(new BlockSpan(place.Value.Parent, childIndex, childIndex + blocks.Count - 1), focus: true);
+        var childIndex = EditCommands.ChildIndexForElementIndex(placement.Parent, placement.ElementIndex);
+        SelectSpan(new BlockSpan(placement.Parent, childIndex, childIndex + blocks.Count - 1), focus: true);
         StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
         return true;
     }
@@ -304,10 +337,33 @@ public sealed partial class AuthorView
         return true;
     }
 
-    /// <summary>Табличный текст — таблицей в точный слот (или выше по контент-модели); не текст с табуляциями.</summary>
-    private bool PasteTableAtInsertPoint(string text)
+    /// <summary>
+    /// Табличный текст — таблицей в точный слот (или выше по контент-модели); не текст с табуляциями.
+    /// Своя таблица «Автора» вставляет запомненные строки с разметкой ячеек, в том числе одну ячейку без табуляций
+    /// и перевода строки: классификатор не должен превращать прежде работавшую вставку в отказ.
+    /// </summary>
+    private bool PasteTableAtInsertPoint(ClipboardPayload payload)
     {
-        if (!Surface.PasteAsTable(text))
+        var text = payload.Text!;
+        IReadOnlyList<IReadOnlyList<PastedCell>>? rows = null;
+        if (TableClipboard.LastCopied is { } owned && owned.Text == text && owned.Rows.Count > 0)
+        {
+            rows = owned.Rows;
+        }
+        else if (TableClipboard.Parse(text) is { } parsed)
+        {
+            rows = parsed;
+        }
+        else if (payload.OwnTable == text)
+        {
+            // Своя таблица без запомненных строк (например, готовый payload): одна ячейка остаётся ячейкой.
+            rows = new List<IReadOnlyList<PastedCell>>
+            {
+                new List<PastedCell> { new(text) }
+            };
+        }
+
+        if (rows is null || !Surface.PasteAsTableRows(rows))
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
             return false;
@@ -375,8 +431,17 @@ public sealed partial class AuthorView
             return false;
         }
 
-        if (SaveImageBytes(png, extension) is not { Length: > 0 } href)
+        // Сначала проверяем место: при отказе файл в «Рисунках» не создаётся вовсе.
+        if (!Surface.CanInsertUnnumberedImage())
         {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        var writes = new ImageWriteSet();
+        if (SaveImageBytes(png, extension, writes) is not { Length: > 0 } href)
+        {
+            writes.Rollback();
             StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
             return false;
         }
@@ -389,6 +454,8 @@ public sealed partial class AuthorView
             return true;
         }
 
+        // Место проверили заранее; сюда попадаем только при неожиданном отказе — файл не оставляем.
+        writes.Rollback();
         StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
         return false;
     }
@@ -404,14 +471,20 @@ public sealed partial class AuthorView
         return Path.IsPathRooted(src) ? src : null;
     }
     /// <summary>Картинка из HTML буфера: <c>data:</c>-адрес превращается в файл в «Рисунки», обычный путь остаётся как есть.</summary>
-    private string? SaveImageSource(string src)
+    private string? SaveImageSource(string src) => SaveImageSource(src, writes: null);
+
+    /// <summary>
+    /// То же с записью созданных файлов в <paramref name="writes"/>; при <see cref="ImageWriteSet.DryRun"/>
+    /// адреса только вычисляются, а каталог и файлы не создаются — для предварительной проверки места.
+    /// </summary>
+    private string? SaveImageSource(string src, ImageWriteSet? writes)
     {
         // Word в HTML ссылается на временный файл (file:///C:/…png) — копируем его в «Рисунки» проекта, как и data:-адрес.
         if (LocalPathOf(src) is { } local && File.Exists(local))
         {
             try
             {
-                return SaveImageBytes(File.ReadAllBytes(local), Path.GetExtension(local).ToLowerInvariant() is { Length: > 0 } ext ? ext : ".png");
+                return SaveImageBytes(File.ReadAllBytes(local), Path.GetExtension(local).ToLowerInvariant() is { Length: > 0 } ext ? ext : ".png", writes);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -442,7 +515,7 @@ public sealed partial class AuthorView
             : ".png";
         try
         {
-            return SaveImageBytes(Convert.FromBase64String(src[(comma + 1)..]), extension);
+            return SaveImageBytes(Convert.FromBase64String(src[(comma + 1)..]), extension, writes);
         }
         catch (FormatException)
         {
@@ -454,17 +527,17 @@ public sealed partial class AuthorView
     /// Сохраняет картинку в папку «Рисунки» проекта и возвращает путь для <c>href</c> (относительно проекта).
     /// Имя — по дате и времени, чтобы не затирать уже вставленные картинки; null — проекта нет или записать не удалось.
     /// </summary>
-    private string? SaveImageBytes(byte[] bytes, string extension)
+    private string? SaveImageBytes(byte[] bytes, string extension, ImageWriteSet? writes = null)
     {
         if (Project is null || bytes.Length == 0)
         {
             return null;
         }
 
+        var folder = Path.Combine(Project.RootPath, ImagesFolder);
+        var folderCreated = false;
         try
         {
-            var folder = Path.Combine(Project.RootPath, ImagesFolder);
-            Directory.CreateDirectory(folder);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             var name = "risunok-" + stamp + extension;
             for (var attempt = 1; File.Exists(Path.Combine(folder, name)); attempt++)
@@ -472,12 +545,91 @@ public sealed partial class AuthorView
                 name = "risunok-" + stamp + "-" + attempt.ToString(CultureInfo.InvariantCulture) + extension;
             }
 
-            AtomicFile.Write(Path.Combine(folder, name), stream => stream.Write(bytes, 0, bytes.Length));
-            return ImagesFolder + "/" + name;
+            var href = ImagesFolder + "/" + name;
+            if (writes is { DryRun: true })
+            {
+                return href;
+            }
+
+            var fullPath = Path.Combine(folder, name);
+            folderCreated = !Directory.Exists(folder);
+            Directory.CreateDirectory(folder);
+            if (folderCreated && writes is not null)
+            {
+                writes.Directories.Add(folder);
+            }
+
+            AtomicFile.Write(fullPath, stream => stream.Write(bytes, 0, bytes.Length));
+            writes?.Files.Add(fullPath);
+            return href;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
+            // Каталог «Рисунки» создали сами, а файл записать не вышло — пустой каталог тоже убираем.
+            if (folderCreated && Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                try
+                {
+                    Directory.Delete(folder);
+                    writes?.Directories.Remove(folder);
+                }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    // Уберёт откат вставки или пользователь; маска ошибок — чтобы не подменить причину отказа.
+                }
+            }
+
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Созданные одной попыткой вставки файлы и каталоги «Рисунки». <see cref="DryRun"/> только вычисляет адреса
+    /// для предварительной проверки места; при отказе <see cref="Rollback"/> удаляет только созданное этой попыткой.
+    /// </summary>
+    private sealed class ImageWriteSet
+    {
+        public bool DryRun { get; init; }
+
+        public List<string> Files { get; } = new();
+
+        public List<string> Directories { get; } = new();
+
+        public void Rollback()
+        {
+            for (var i = Files.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    if (File.Exists(Files[i]))
+                    {
+                        File.Delete(Files[i]);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    // Не удалось убрать созданный файл — не маскируем исходную ошибку вставки.
+                }
+            }
+
+            Files.Clear();
+            for (var i = Directories.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    var directory = Directories[i];
+                    if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+                    {
+                        Directory.Delete(directory);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    // В каталоге уже что-то есть или он занят — не трогаем чужое содержимое.
+                }
+            }
+
+            Directories.Clear();
         }
     }
 }

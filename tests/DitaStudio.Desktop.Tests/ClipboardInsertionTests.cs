@@ -55,7 +55,7 @@ public sealed class ClipboardInsertionTests
             Html: "<p><a href=\"https://example.com\">Сайт</a></p>")));
         var linkParagraph = body.ElementChildren().ElementAt(2);
         Assert.Equal("p", linkParagraph.Name);
-        var xref = Assert.Single(linkParagraph.Descendants().Where(n => n.Name == "xref"));
+        var xref = Assert.Single(linkParagraph.Descendants(), n => n.Name == "xref");
         Assert.Equal("https://example.com", xref.GetAttribute("href"));
         Assert.Equal(2, undo.Count);
         window.Close();
@@ -155,7 +155,7 @@ public sealed class ClipboardInsertionTests
         var inserted = body.ElementChildren().ElementAt(1);
         Assert.Equal("p", inserted.Name);
         Assert.Same(second, body.ElementChildren().ElementAt(2));
-        var image = Assert.Single(inserted.Descendants().Where(n => n.Name == "image"));
+        var image = Assert.Single(inserted.Descendants(), n => n.Name == "image");
         Assert.Equal("pic.png", image.GetAttribute("href"));
         Assert.Contains("Текст", inserted.InnerText);
         Assert.Single(undo);
@@ -190,6 +190,7 @@ public sealed class ClipboardInsertionTests
             var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(File.Exists(file));
             Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories)));
             Assert.Same(second, body.ElementChildren().ElementAt(2));
             Assert.Single(undo);
             Assert.Null(author.CurrentInsertPoint);
@@ -414,5 +415,313 @@ public sealed class ClipboardInsertionTests
         Assert.Single(undo);
         Assert.Null(author.CurrentInsertPoint);
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task OwnSingleCellTable_AtSlot_UsesRememberedRowsAndKeepsRichContent()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\" colnum=\"1\"/><colspec colname=\"c2\" colnum=\"2\"/><tbody>" +
+            "<row><entry><p><b>Жирный</b> текст</p></entry><entry>Два</entry></row></tbody></tgroup></table>" +
+            "<p>Последний.</p></conbody></concept>");
+        try
+        {
+            var body = document.Root.FirstElement("conbody")!;
+            var originalTable = body.FirstElement("table")!;
+            Assert.True(author.SelectCellRange(originalTable, new CellRange(0, 0, 0, 0)));
+            var copied = author.Surface.CopySelectedCells(cut: false);
+            Assert.NotNull(copied);
+            Assert.Equal("Жирный текст", copied);
+            author.ClearCellSelection();
+            var first = body.ElementChildren().First();
+            Assert.True(author.PlaceInsertPointAfter(first));
+
+            Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: copied, OwnTable: copied)));
+
+            Assert.Equal(new[] { "p", "table", "table", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+            var created = body.ElementChildren().ElementAt(1);
+            Assert.NotSame(originalTable, created);
+            Assert.Same(originalTable, body.ElementChildren().ElementAt(2));
+            var pastedCell = Assert.Single(created.Descendants(), n => n.Name == "entry");
+            Assert.Equal("Жирный текст", pastedCell.InnerText);
+            Assert.Contains(pastedCell.Descendants(), n => n.Name == "p");
+            Assert.Contains(pastedCell.Descendants(), n => n.Name == "b" && n.InnerText == "Жирный");
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            window.Close();
+        }
+        finally
+        {
+            TableClipboard.LastCopied = null;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task OwnMultiCellRows_WithoutTabsInText_AtSlot_PreserveRichRows()
+    {
+        var richParagraph = DitaNode.Element("p");
+        var bold = DitaNode.Element("b");
+        bold.Add(DitaNode.Text("Жирный"));
+        richParagraph.Add(bold);
+        richParagraph.Add(DitaNode.Text(" текст"));
+        var rows = new List<IReadOnlyList<PastedCell>>
+        {
+            new List<PastedCell>
+            {
+                new("Жирный текст", new[] { richParagraph }),
+                new("Вторая ячейка")
+            },
+            new List<PastedCell>
+            {
+                new("Третья ячейка"),
+                new("Четвёртая ячейка")
+            }
+        };
+        const string text = "ячейки без табуляций";
+        TableClipboard.LastCopied = new CopiedCells(rows, text);
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs);
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            Assert.True(author.PlaceInsertPointAfter(first));
+
+            Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: text, OwnTable: text)));
+
+            var created = body.ElementChildren().ElementAt(1);
+            Assert.Equal("table", created.Name);
+            var pastedRows = created.Descendants().Where(n => n.Name == "row").ToList();
+            Assert.Equal(2, pastedRows.Count);
+            var entries = pastedRows.Select(r => r.ElementChildren().ToList()).ToList();
+            Assert.Equal("Жирный текст", entries[0][0].InnerText);
+            Assert.Equal("Вторая ячейка", entries[0][1].InnerText);
+            Assert.Equal("Третья ячейка", entries[1][0].InnerText);
+            Assert.Equal("Четвёртая ячейка", entries[1][1].InnerText);
+            Assert.Contains(entries[0][0].Descendants(), n => n.Name == "b" && n.InnerText == "Жирный");
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            window.Close();
+        }
+        finally
+        {
+            TableClipboard.LastCopied = null;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task OwnTable_WithoutRememberedRows_StillPastesOneCellAtSlot()
+    {
+        TableClipboard.LastCopied = null;
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs);
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            Assert.True(author.PlaceInsertPointAfter(first));
+            const string text = "Одна ячейка";
+
+            Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Text: text, OwnTable: text)));
+
+            var created = body.ElementChildren().ElementAt(1);
+            Assert.Equal("table", created.Name);
+            var cell = Assert.Single(created.Descendants(), n => n.Name == "entry");
+            Assert.Equal(text, cell.InnerText);
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            window.Close();
+        }
+        finally
+        {
+            TableClipboard.LastCopied = null;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CtrlV_SingleCellCopy_AtSlot_PastesOwnTableWithFormatting()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\" colnum=\"1\"/><colspec colname=\"c2\" colnum=\"2\"/><tbody>" +
+            "<row><entry><p><b>Жирный</b> текст</p></entry><entry>Два</entry></row></tbody></tgroup></table>" +
+            "<p>Последний.</p></conbody></concept>");
+        try
+        {
+            var body = document.Root.FirstElement("conbody")!;
+            var originalTable = body.FirstElement("table")!;
+            Assert.True(author.SelectCellRange(originalTable, new CellRange(0, 0, 0, 0)));
+            var copied = author.Surface.CopySelectedCells(cut: false);
+            Assert.NotNull(copied);
+            author.ClearCellSelection();
+            Assert.True(author.PlaceInsertPointAfter(body.ElementChildren().First()));
+            var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+            await clipboard.SetTextAsync(copied!);
+
+            window.KeyPress(Key.V, RawInputModifiers.Control, PhysicalKey.V, null);
+            for (var i = 0; i < 40 && body.ElementChildren().Count() == 3; i++)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            Assert.Equal(4, body.ElementChildren().Count());
+            var created = body.ElementChildren().ElementAt(1);
+            Assert.Equal("table", created.Name);
+            Assert.Same(originalTable, body.ElementChildren().ElementAt(2));
+            var cell = Assert.Single(created.Descendants(), n => n.Name == "entry");
+            Assert.Equal("Жирный текст", cell.InnerText);
+            Assert.Contains(cell.Descendants(), n => n.Name == "b" && n.InnerText == "Жирный");
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            window.Close();
+        }
+        finally
+        {
+            TableClipboard.LastCopied = null;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RefusedHtmlWithDataImage_LeavesExistingMediaUnchanged()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        var media = Path.Combine(root, AuthorView.ImagesFolder);
+        Directory.CreateDirectory(media);
+        var keep = Path.Combine(media, "keep.png");
+        var keepBytes = new byte[] { 1, 2, 3, 4 };
+        File.WriteAllBytes(keep, keepBytes);
+        var keepTime = File.GetLastWriteTimeUtc(keep);
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("conbody", "- topic/body concept/conbody ", DisplayKind.Container, "(p|ul)*",
+                new Dictionary<string, AttributeDef>(), "Тело: абзацы и списки")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>", root);
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            var before = XmlSerializer.ToXml(document.Root);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointAfter(first));
+            var png = Convert.ToBase64String(Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+            var html = $"<p>Картинка <img src=\"data:image/png;base64,{png}\"></p><table><tr><td>A</td></tr></table>";
+
+            Assert.False(await author.PastePayloadAsync(new ClipboardPayload(Html: html)));
+
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Single(body.ElementChildren());
+            Assert.Empty(undo);
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.Contains("вставить нельзя", status[^1]);
+            Assert.Equal(keepBytes, File.ReadAllBytes(keep));
+            Assert.Equal(keepTime, File.GetLastWriteTimeUtc(keep));
+            Assert.Equal(new[] { keep }, Directory.GetFiles(media, "*", SearchOption.AllDirectories));
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RefusedDirectImageAtStepSlot_LeavesNoMediaFolderOrFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Первый шаг.</cmd></step></steps></taskbody></task>", root);
+            var steps = document.Root.Descendants().First(n => n.Name == "steps");
+            var first = steps.ElementChildren().First();
+            var before = XmlSerializer.ToXml(document.Root);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointAfter(first));
+            var png = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+            Assert.False(await author.PastePayloadAsync(new ClipboardPayload(Image: png)));
+
+            Assert.False(Directory.Exists(Path.Combine(root, AuthorView.ImagesFolder)));
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.Contains("вставить нельзя", status[^1]);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task HtmlDataUriImage_AtSlot_WritesExactlyOneFileAndInsertsImage()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var second = body.ElementChildren().ElementAt(1);
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            Assert.True(author.PlaceInsertPointBefore(second));
+            var png = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+            var html = $"<p>Текст <img src=\"data:image/png;base64,{Convert.ToBase64String(png)}\"> конец</p>";
+
+            Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Html: html)));
+
+            var inserted = body.ElementChildren().ElementAt(1);
+            Assert.Equal("p", inserted.Name);
+            Assert.Same(second, body.ElementChildren().ElementAt(2));
+            var image = Assert.Single(inserted.Descendants(), n => n.Name == "image");
+            var href = image.GetAttribute("href")!;
+            Assert.StartsWith(AuthorView.ImagesFolder + "/", href);
+            var files = Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories);
+            var file = Assert.Single(files);
+            Assert.Equal(Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar)), file);
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            Assert.Contains("Вставлено блоков: 1", status[^1]);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
     }
 }

@@ -357,6 +357,27 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     }
 
     /// <summary>
+    /// Можно ли вставить изображение без нумерации в текущее место — той же проверкой, что и
+    /// <see cref="InsertUnnumberedImage"/>, но без изменения документа и без снимка отмены.
+    /// Нужна до сохранения файла картинки: при отказе в проекте не должно оставаться лишнего файла.
+    /// </summary>
+    public bool CanInsertUnnumberedImage()
+    {
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        // Условие вставки в строку совпадает с InsertUnnumberedImage; при активной черте её нет.
+        if (CurrentInsertPoint is null && FormattingAtCursor() is not null)
+        {
+            return true;
+        }
+
+        return TryPlaceInlineBlock("image", out _, out _);
+    }
+
+    /// <summary>
     /// Вставляет изображение без нумерации: у курсора в тексте — в строку, иначе — абзацем в выбранную точку вставки
     /// или после текущего блока, а если там нельзя — в конец ближайшего допустимого предка. false — места нет.
     /// </summary>

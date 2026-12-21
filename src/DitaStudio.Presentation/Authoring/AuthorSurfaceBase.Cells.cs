@@ -171,11 +171,22 @@ public abstract partial class AuthorSurfaceBase
 
     /// <summary>
     /// Вставляет текст из Excel/Word (табуляции, строки) таблицей после текущего блока — когда курсор не в таблице. Null — в тексте
-    /// одна ячейка или таблицу сюда не поставить.
+    /// одна ячейка или таблицу сюда не поставить. Если текст совпадает с последним скопированным «Автором»,
+    /// берутся запомненные строки: так сохраняется разметка собственных ячеек (в том числе одной).
     /// </summary>
     public bool PasteAsTable(string? text)
     {
-        if (TableClipboard.Parse(text) is not { } rows || Document is null || CurrentNode is null)
+        var rows = TableClipboard.LastCopied is { } last && last.Text == text ? last.Rows : TableClipboard.Parse(text);
+        return PasteAsTableRows(rows);
+    }
+
+    /// <summary>
+    /// Вставляет таблицей готовые строки ячеек: текст из буфера или разметку собственных скопированных ячеек.
+    /// При активной черте таблица идёт в точный слот; без черты — прежним правилом (в ячейке после её текста).
+    /// </summary>
+    public bool PasteAsTableRows(IReadOnlyList<IReadOnlyList<PastedCell>>? rows)
+    {
+        if (rows is null || rows.Count == 0 || rows.Any(r => r.Count == 0) || Document is null || CurrentNode is null)
         {
             return false;
         }
