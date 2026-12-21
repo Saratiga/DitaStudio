@@ -714,7 +714,7 @@ public static class PagedPreview
             if (diffs > 1) { return false; }
             if (forceFrom !== undefined) {
               if (!lastTopBlocks.length || forceFrom < 0 || forceFrom >= newBlocks.length) { return false; }
-              k = Math.max(k, forceFrom);
+              k = k < 0 ? forceFrom : Math.min(k, forceFrom); // ранний из правки и ресурса — не терять правку
             }
             if (k < 0) { return false; }
             var fromBlock = -1;
@@ -808,7 +808,6 @@ public static class PagedPreview
             var started = performance.now();
             layoutCount++;
             if (from === -2 || !incrementalLayout(from >= 0 ? from : undefined)) {
-              footnotes = null;
               paginate();
             }
             lastLayoutMs = Math.round(performance.now() - started);
@@ -837,6 +836,7 @@ public static class PagedPreview
             if (html === lastContent) { return; } // неизменившееся тело — без пересчёта
             lastContent = html;
             invalidFrom = -1;
+            footnotes = null; // новый текст — карта сносок извлечётся заново из .footnotes; поздний ресурс её не теряет
             srcMain.innerHTML = html;
             scheduleLayout();
           };

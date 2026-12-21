@@ -1183,6 +1183,136 @@ public sealed class CefPreviewTests
         Ran("LivePages_LateImageLoad_RelayoutsOnce_AndKeepsPage");
     }
 
+    /// <summary>Поздняя загрузка картинки и событие шрифтов запускают полную перераскладку документа
+    /// со сносками: текст сноски не теряется и остаётся внизу листа со ссылкой на неё.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_LateResourceLoad_KeepsFootnoteText()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        var body =
+            "<p>Абзац со сноской <a class=\"fn-ref\" href=\"#fn1\" id=\"fnref1\">[1]</a> в тексте.</p>" +
+            "<p class=\"page-break-before\">ВТОРОЙ_ЛИСТ_СО_СНОСКОЙ</p>" +
+            string.Concat(Enumerable.Repeat("<p>Текст второго листа. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>", 6)) +
+            "<p><img data-late=\"1\" alt=\"поздняя картинка\"></p>" +
+            "<p>ПОСЛЕ_ПОЗДНЕЙ_КАРТИНКИ</p>" +
+            "<div class=\"footnotes\"><h2>Сноски</h2><ol><li id=\"fn1\">СНОСКА_ДЛЯ_РЕГРЕССИИ — текст сноски. <a href=\"#fnref1\">&#8617;</a></li></ol></div>";
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "тело со сноской разложено");
+        Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea li').length"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "(function(){var s=document.querySelector('#pages .sheet');" +
+            "return String(!!s && !!s.querySelector('a.fn-ref') && !!s.querySelector('.fnarea') && " +
+            "s.querySelector('.fnarea').textContent.indexOf('СНОСКА_ДЛЯ_РЕГРЕССИИ') >= 0);})()"));
+
+        var afterFirst = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.Equal("ok", await pane.EvaluateAsync(
+            "(function(){var img=document.querySelector('#src img[data-late]');" +
+            "img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(" +
+            "'<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"300\"><rect width=\"200\" height=\"300\" fill=\"#6a3\"/></svg>');" +
+            "return 'ok';})()"));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > afterFirst;
+        }), "поздняя загрузка картинки пересчитала документ");
+        Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea li').length"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "(function(){var s=document.querySelector('#pages .sheet');" +
+            "return String(!!s && !!s.querySelector('a.fn-ref') && !!s.querySelector('.fnarea') && " +
+            "s.querySelector('.fnarea').textContent.indexOf('СНОСКА_ДЛЯ_РЕГРЕССИИ') >= 0);})()"));
+
+        var afterImage = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.Equal("ok", await pane.EvaluateAsync("(document.fonts.dispatchEvent(new Event('loadingdone')), 'ok')"));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > afterImage;
+        }), "позднее событие шрифтов пересчитало документ");
+        Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea li').length"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "(function(){var s=document.querySelector('#pages .sheet');" +
+            "return String(!!s && !!s.querySelector('a.fn-ref') && !!s.querySelector('.fnarea') && " +
+            "s.querySelector('.fnarea').textContent.indexOf('СНОСКА_ДЛЯ_РЕГРЕССИИ') >= 0);})()"));
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_LateResourceLoad_KeepsFootnoteText");
+    }
+
+    /// <summary>Правка раннего блока и поздний load картинки из более позднего блока: пересчёт начинается
+    /// с более раннего из двух блоков, поэтому на сохранённых листах нет старого текста.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_EarlierEditWithLaterImageLoad_ShowsEditedText()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        static string Words() => string.Concat(Enumerable.Repeat("слово ", 30));
+        string Body(string early) =>
+            "<p>ПЕРВЫЙ_ЛИСТ. " + Words() + "</p>" +
+            "<p class=\"page-break-before\">" + early + " " + Words() + "</p>" +
+            "<p>Второй абзац второго листа. " + Words() + "</p>" +
+            "<p class=\"page-break-before\">ТРЕТИЙ_ЛИСТ. " + Words() + "</p>" +
+            "<p>Абзац перед картинкой на третьем листе. " + Words() + "</p>" +
+            "<p><img data-reload=\"1\" alt=\"картинка\"></p>" +
+            "<p>ПОСЛЕ_КАРТИНКИ. " + Words() + "</p>";
+        var first = Body("СТАРЫЙ_ТЕКСТ_РАННЕГО_БЛОКА");
+        var changed = Body("НОВЫЙ_ТЕКСТ_РАННЕГО_БЛОКА");
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(first));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "исходное тело разложено");
+        Assert.True(await WaitAsync(pane, "ditaPageCount()", v => int.TryParse(v, out var pages) && pages >= 3), "тело занимает три листа");
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "String(document.getElementById('pages').innerText.indexOf('СТАРЫЙ_ТЕКСТ_РАННЕГО_БЛОКА') >= 0)"));
+        Assert.Equal("false", await pane.EvaluateAsync(
+            "String(document.getElementById('pages').innerText.indexOf('НОВЫЙ_ТЕКСТ_РАННЕГО_БЛОКА') >= 0)"));
+
+        var beforeEdit = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        // Правка и поздний load картинки из более позднего блока приходят в одном синхронном вызове:
+        // картинка уже успела «загрузиться» из нового DOM, пока раскладка ждёт ресурсы (микрозадачу).
+        Assert.Equal("ok", await pane.EvaluateAsync(
+            "(function(){ditaSetContent(" + Core.Publishing.PagedPreview.JsString(changed) + ");" +
+            "var pending=ditaLayoutReport().pending;" +
+            "document.querySelector('#src img[data-reload]').dispatchEvent(new Event('load'));" +
+            "return pending ? 'ok' : 'not-pending';})()"));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > beforeEdit;
+        }), "правка с перезагрузкой картинки разложена");
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').innerText.split('НОВЫЙ_ТЕКСТ_РАННЕГО_БЛОКА').length - 1"));
+        Assert.Equal("0", await pane.EvaluateAsync("document.getElementById('pages').innerText.split('СТАРЫЙ_ТЕКСТ_РАННЕГО_БЛОКА').length - 1"));
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_EarlierEditWithLaterImageLoad_ShowsEditedText");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 
