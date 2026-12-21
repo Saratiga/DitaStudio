@@ -2694,7 +2694,7 @@ public sealed class AuthorViewTests
         }
 
         ClickBelow(table);
-        var point = Assert.IsType<AuthorView.InsertPoint>(author.CurrentInsertPoint);
+        var point = Assert.IsType<InsertPoint>(author.CurrentInsertPoint);
         Assert.Same(table, point.Anchor);
         Assert.Same(conbody, point.Parent);
         Assert.Equal(2, point.Index);

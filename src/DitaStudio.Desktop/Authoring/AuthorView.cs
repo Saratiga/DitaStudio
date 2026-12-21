@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
+using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
@@ -880,11 +881,11 @@ public sealed partial class AuthorView : UserControl
 
         protected override void BeforeStructuralEdit(string description) => _view.BeforeStructuralEdit?.Invoke(_view, description);
 
-        protected override (DitaNode Parent, int Index)? InsertSlotOverride() =>
-            _view.CurrentInsertPoint is { Before: true } point ? (point.Parent, point.Index) : null;
+        public override InsertPoint? CurrentInsertPoint => _view.CurrentInsertPoint;
 
         protected override void AfterStructuralEdit(DitaNode? focus, DitaNode? parent, IReadOnlyList<DitaNode> changed)
         {
+            _view.ClearInsertPoint();
             _view.DocumentModified?.Invoke(_view, EventArgs.Empty);
             var top = parent;
             while (top?.Parent is not null)
@@ -1111,6 +1112,13 @@ public sealed partial class AuthorView : UserControl
 
         public override bool InsertInlineNode(DitaNode node)
         {
+            // Черта между блоками: фразовый узел идёт в новый допустимый текстовый блок ровно в её слоте,
+            // а не в редактор абзаца-якоря.
+            if (_view.CurrentInsertPoint is not null)
+            {
+                return TryInsertInlineAtInsertPoint(node);
+            }
+
             if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor)
             {
                 return false;

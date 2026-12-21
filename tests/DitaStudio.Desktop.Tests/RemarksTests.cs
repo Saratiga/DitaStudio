@@ -222,7 +222,7 @@ public sealed class RemarksTests
         window.MouseDown(click, MouseButton.Left, RawInputModifiers.None);
         window.MouseUp(click, MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
-        var point = Assert.IsType<AuthorView.InsertPoint>(author.CurrentInsertPoint);
+        var point = Assert.IsType<InsertPoint>(author.CurrentInsertPoint);
         Assert.True(point.Before);
         Assert.Same(conbody, point.Parent);
         Assert.Equal(0, point.Index);

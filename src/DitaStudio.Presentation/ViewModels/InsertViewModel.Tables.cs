@@ -31,20 +31,13 @@ public partial class InsertViewModel
             return;
         }
 
-        pane.PushUndo(Loc.T("Msg_InsertTable"));
         var table = TableNodeBuilder.Build(options);
-
-        var parent = node.Parent;
-        var index = EditCommands.ElementIndexOf(parent, node) + 1;
-        if (!DitaCatalog.Default.CanInsert(parent, "table", index))
+        if (!pane.Author.InsertBlock(table))
         {
             _shell.StatusText = Loc.T("Msg_ATableCannotBeInsertedHere");
             return;
         }
 
-        parent.Insert(EditCommands.ChildIndexForElementIndex(parent, index), table);
-        pane.Document.IsDirty = true;
-        pane.Author.Rebuild();
         _docs.RefreshAllTabTitles();
         _hooks.RefreshOutline?.Invoke();
     }

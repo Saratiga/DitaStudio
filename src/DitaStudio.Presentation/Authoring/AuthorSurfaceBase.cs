@@ -20,6 +20,9 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     public abstract DitaNode? CurrentNode { get; protected set; }
 
+    /// <summary>Место между блоками (черта), выбранное в оболочке, или null — вставка идёт от курсора.</summary>
+    public virtual InsertPoint? CurrentInsertPoint => null;
+
     public bool ShowElementTags { get; set; } = true;
 
     /// <summary>Перед правкой — снимок для отмены (<paramref name="description"/> — её название).</summary>
@@ -107,17 +110,21 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         // Фразовый элемент (сноска, термин, картинка) — в строку у курсора, а не блоком после абзаца.
-        if (TryInsertInline(CurrentNode, name))
+        // При выбранной черте вставка идёт только в её точный слот — без подмены абзацем-якорем.
+        if (CurrentInsertPoint is null && TryInsertInline(CurrentNode, name))
         {
             return true;
         }
 
+        var place = InsertionPlanner.PlaceBlock(CurrentNode, name, CurrentInsertPoint);
+        if (place is not { } p)
+        {
+            return false;
+        }
+
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Author_Insert0", name));
-
-        // Черта «перед блоком» (первый блок раздела, абзац под заголовком): блок — на её место, если он там допустим.
-        var created = InsertSlotOverride() is var (slotParent, slotIndex) ? EditCommands.InsertInto(slotParent, name, slotIndex) : null;
-        created ??= PlaceBlock(CurrentNode, name);
+        var created = EditCommands.InsertInto(p.Parent, name, p.ElementIndex);
         if (created is null)
         {
             return false;
@@ -127,36 +134,118 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return true;
     }
 
-    /// <summary>Место для нового блока, выбранное в оболочке (черта перед блоком); null — вставка после текущего блока.</summary>
-    protected virtual (DitaNode Parent, int Index)? InsertSlotOverride() => null;
-
-    /// <summary>Ставит новый блочный элемент после <paramref name="current"/>, а если там нельзя — в конец
-    /// ближайшего родителя, куда он допустим. null — нигде нельзя.</summary>
-    private static DitaNode? PlaceBlock(DitaNode current, string name)
+    public bool InsertElementAt(DitaNode parent, int elementIndex, string name, bool allowInsideListItem = false)
     {
-        var created = EditCommands.InsertAfter(current, name);
-        if (created is null && current.Parent is not null)
+        if (Document is null || CurrentNode is null)
         {
-            created = EditCommands.Append(current, name);
+            return false;
         }
 
-        var ancestor = current.Parent;
-        while (created is null && ancestor is not null)
+        var slot = new InsertPoint(CurrentNode, parent, elementIndex);
+        var place = InsertionPlanner.PlaceBlock(CurrentNode, name, slot,
+            allowInsideListItem ? ParagraphPlacement.InsideListItem : ParagraphPlacement.Default);
+        if (place is not { } p)
         {
-            created = EditCommands.InsertAfter(ancestor, name) ?? EditCommands.Append(ancestor, name);
-            ancestor = ancestor.Parent;
+            return false;
         }
 
-        return created;
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Author_Insert0", name));
+        var created = EditCommands.InsertInto(p.Parent, name, p.ElementIndex);
+        if (created is null)
+        {
+            return false;
+        }
+
+        Changed(FirstEditable(created), created.Parent);
+        return true;
+    }
+
+    public bool InsertBlock(DitaNode block)
+    {
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        if (InsertionPlanner.PlaceBlocks(CurrentNode, new[] { block }, CurrentInsertPoint) is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Author_Insert0", block.Name));
+        var inserted = InsertionPlanner.InsertBlocks(CurrentNode, new[] { block }, CurrentInsertPoint);
+        if (inserted is null)
+        {
+            return false;
+        }
+
+        Changed(FirstEditable(block), block.Parent);
+        return true;
+    }
+
+    public bool InsertBlocks(IReadOnlyList<DitaNode> blocks)
+    {
+        if (Document is null || CurrentNode is null || blocks.Count == 0)
+        {
+            return false;
+        }
+
+        if (InsertionPlanner.PlaceBlocks(CurrentNode, blocks, CurrentInsertPoint) is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_PasteBlocks0", blocks.Count));
+        if (InsertionPlanner.InsertBlocks(CurrentNode, blocks, CurrentInsertPoint) is null)
+        {
+            return false;
+        }
+
+        Changed(FirstEditable(blocks[0]), blocks[0].Parent);
+        return true;
+    }
+
+    /// <summary>
+    /// Вставляет готовый фразовый узел (xref, keyword, image) в новый допустимый текстовый блок
+    /// ровно в выбранную черту. false — черты нет, блока нет или узел в нём недопустим.
+    /// </summary>
+    protected bool TryInsertInlineAtInsertPoint(DitaNode node)
+    {
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is not { } point ||
+            InsertionPlanner.DefaultTextBlock(point) is not { } name)
+        {
+            return false;
+        }
+
+        var probe = DitaNode.Element(name);
+        if (!DitaCatalog.Default.CanInsert(probe, node.Name, probe.ElementChildren().Count()))
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Author_Insert0", node.Name));
+        var block = InsertionPlanner.InsertDefaultBlock(point);
+        if (block is null)
+        {
+            return false;
+        }
+
+        block.Add(node);
+        Changed(FirstEditable(block), block.Parent);
+        return true;
     }
 
     /// <summary>Заготовка названия нового рисунка — сразу видна и выделена для замены.</summary>
     public static string FigureTitlePlaceholder => Loc.T("Msg_FigureTitle");
 
     /// <summary>
-    /// Вставляет рисунок: блок <c>fig</c> с названием и изображением после текущего блока (подпись
-    /// «Рисунок N. Название» получается при публикации). false — сюда рисунок не поставить, тогда
-    /// вызывающий может вставить изображение в строку.
+    /// Вставляет рисунок: блок <c>fig</c> с названием и изображением в точное место вставки или после
+    /// текущего блока (подпись «Рисунок N. Название» получается при публикации). false — сюда рисунок
+    /// не поставить, тогда вызывающий может вставить изображение в строку.
     /// </summary>
     public bool InsertFigure(DitaNode image)
     {
@@ -166,14 +255,14 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         // Заранее: если fig нигде не допустим, отмена и перерисовка не нужны.
-        if (!CanPlaceBlock(CurrentNode, "fig"))
+        if (InsertionPlanner.PlaceBlock(CurrentNode, "fig", CurrentInsertPoint) is null)
         {
             return false;
         }
 
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Msg_InsertFigure"));
-        var figure = PlaceBlock(CurrentNode, "fig");
+        var figure = InsertionPlanner.InsertBlock(CurrentNode, "fig", CurrentInsertPoint);
         if (figure is null)
         {
             return false;
@@ -197,48 +286,31 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
         // В строку — только когда курсор действительно в тексте (FormattingAtCursor() непуст);
         // иначе InsertInlineNode вернул бы true и для выбранного блока без курсора в тексте.
-        if (FormattingAtCursor() is not null && InsertInlineNode(image))
+        // При выбранной черте вставка идёт только в её точный слот.
+        if (CurrentInsertPoint is null && FormattingAtCursor() is not null && InsertInlineNode(image))
         {
             return true;
         }
 
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Author_Insert0", "image"));
-
-        DitaNode? created = null;
-        if (InsertSlotOverride() is var (slotParent, slotIndex) && slotParent is not null)
-        {
-            created = EditCommands.InsertInto(slotParent, "p", slotIndex);
-        }
-
-        created ??= PlaceBlock(CurrentNode, "p");
+        var created = CurrentInsertPoint is { } point
+            ? InsertionPlanner.InsertDefaultBlock(point)
+            : InsertionPlanner.InsertBlock(CurrentNode, "p");
         if (created is null)
         {
             return false;
         }
 
-        if (created.FirstElement("image") is null)
+        if (!DitaCatalog.Default.CanInsert(created, "image", created.ElementChildren().Count()))
         {
-            created.Add(image);
+            created.RemoveSelf();
+            return false;
         }
 
+        created.Add(image);
         Changed(created, created.Parent);
         return true;
-    }
-
-    private static bool CanPlaceBlock(DitaNode current, string name)
-    {
-        var catalog = DitaCatalog.Default;
-        for (var node = current; node.Parent is { } parent; node = parent)
-        {
-            var index = parent.ElementChildren().TakeWhile(child => !ReferenceEquals(child, node)).Count() + 1;
-            if (catalog.CanInsert(parent, name, index) || catalog.CanInsert(parent, name, parent.ElementChildren().Count()))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static void FillFigure(DitaNode figure, DitaNode image)

@@ -15,16 +15,10 @@ namespace DitaStudio.Desktop.Authoring;
 
 // «Точка вставки» между блоками (как в Oxygen): щелчок по свободному месту под блоком ставит туда курсор-черту.
 // Ввод текста создаёт там новый блок (обычно абзац), Enter — меню допустимых элементов, Ctrl+V — вставка,
-// палитра и кнопки вставки ставят блок сюда же: текущим узлом становится блок над чертой, а вставка блока
-// идёт «после текущего». Курсор в тексте блока, Esc и стрелки убирают черту.
+// палитра и кнопки вставки ставят объект ровно в этот слот (в общий InsertPoint ядра), а если он там
+// недопустим — ищут место у предков. Курсор в тексте блока, Esc и стрелки убирают черту.
 public sealed partial class AuthorView
 {
-    /// <summary>
-    /// Место между блоками: новый блок встанет в <paramref name="Parent"/> на позицию <paramref name="Index"/> — сразу после
-    /// <paramref name="Anchor"/>, а при <paramref name="Before"/> — перед ним (первый блок раздела, ячейки, абзац сразу после заголовка).
-    /// </summary>
-    public sealed record InsertPoint(DitaNode Anchor, DitaNode Parent, int Index, bool Before = false);
-
     private InsertPoint? _insertPoint;
     private Border? _insertMarker;
     private DispatcherTimer? _insertBlink;

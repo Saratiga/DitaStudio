@@ -31,6 +31,9 @@ public interface IDocumentView
 
     IAuthorSurface Author { get; }
 
+    /// <summary>Место между блоками (черта), выбранное в «Авторе», или null.</summary>
+    InsertPoint? CurrentInsertPoint => Author.CurrentInsertPoint;
+
     /// <summary>Изменился признак несохранённости.</summary>
     event EventHandler? DirtyChanged;
 
@@ -108,12 +111,27 @@ public interface IAuthorSurface
     /// <summary>Элемент под курсором.</summary>
     DitaNode? CurrentNode { get; }
 
+    /// <summary>Место между блоками (черта), выбранное в «Авторе», или null — тогда вставка идёт от курсора.</summary>
+    InsertPoint? CurrentInsertPoint => null;
+
     bool ShowElementTags { get; set; }
 
     /// <summary>Перестраивает визуальное дерево из модели.</summary>
     void Rebuild();
 
     bool InsertElement(string name);
+
+    /// <summary>Вставляет блок в точное место вставки (черту) или после текущего блока. false — места нет.</summary>
+    bool InsertBlock(DitaNode block) => false;
+
+    /// <summary>Вставляет несколько блоков одним шагом отмены в точное место вставки или после текущего блока. false — места нет.</summary>
+    bool InsertBlocks(IReadOnlyList<DitaNode> blocks) => false;
+
+    /// <summary>
+    /// Вставляет блок в указанное место: <paramref name="parent"/> и <paramref name="elementIndex"/> — индекс среди дочерних
+    /// элементов. <paramref name="allowInsideListItem"/> разрешает абзацу остаться внутри пункта списка.
+    /// </summary>
+    bool InsertElementAt(DitaNode parent, int elementIndex, string name, bool allowInsideListItem = false) => false;
 
     /// <summary>Вставляет фразовый узел в позицию курсора внутри текстового блока.</summary>
     bool InsertInlineNode(DitaNode node);
