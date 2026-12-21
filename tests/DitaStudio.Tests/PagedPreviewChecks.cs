@@ -62,8 +62,11 @@ internal static partial class CoreChecks
               api.Contains("!fits() && headerIsFresh(ctx)", StringComparison.Ordinal),
             "снятие шапки (tallHeader) и сброс next/start — только пока строки ещё не размещены");
         Check(api.Contains("function headerFitsSheet(state)", StringComparison.Ordinal) &&
-              api.Contains("headerIsFresh(ctx) && !headerFitsSheet(ctx)", StringComparison.Ordinal),
-            "вложенная шапка: header-split только если она не помещается на пустом листе");
+              api.Contains("headerIsFresh(ctx) && (ctx.headerMoved || !headerFitsSheet(ctx))", StringComparison.Ordinal),
+            "вложенная шапка: header-split если она не помещается на пустом листе; повторная неудача на новом листе ограничена");
+        Check(api.Contains("parseFloat(cs.marginTop)", StringComparison.Ordinal) &&
+              api.Contains("parseFloat(cs.marginBottom)", StringComparison.Ordinal),
+            "прогноз высоты шапки на пустом листе учитывает внешние отступы предков (margin таблиц публикации)");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);

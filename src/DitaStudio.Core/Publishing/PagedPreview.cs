@@ -817,7 +817,9 @@ public static class PagedPreview
           }
 
           // Помещается ли шапка таблицы на ПУСТОМ листе: высота самой таблицы-фрагмента (в ней
-          // только thead и пустой tbody) плюс внешние отступы, отступы/рамки ячейки-хозяина и
+          // только thead и пустой tbody), её внешние отступы и внешние отступы всех предков
+          // (у таблиц публикации margin: 1.2em 0 — его учитывает fits()/scrollHeight, значит,
+          // должен учитывать и прогноз пустого листа), отступы/рамки ячеек-хозяев, обёрток и
           // повторяемые шапки таблиц-предков, которые на каждом фрагменте тоже занимают лист.
           function headerFitsSheet(state) {
             var table = state.fragment;
@@ -827,14 +829,18 @@ public static class PagedPreview
             h += (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
             for (var p = table.parentNode; p && p !== content; p = p.parentNode) {
               if (p.nodeType !== 1) { continue; }
+              var cs = window.getComputedStyle(p);
+              h += (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
               if (p.tagName === 'TD' || p.tagName === 'TH') {
-                var cs = window.getComputedStyle(p);
                 h += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
                      (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
               } else if (p.tagName === 'TABLE') {
                 for (var i = 0; i < p.children.length; i++) {
                   if (p.children[i].tagName === 'THEAD') { h += p.children[i].getBoundingClientRect().height; }
                 }
+              } else {
+                h += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
+                     (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
               }
             }
             return h <= content.clientHeight + 0.5;
@@ -1070,14 +1076,17 @@ public static class PagedPreview
               if (ctx.tallHeader || !ctx.model.thead || ctx.tbody.rows.length > 0 || fits()) { break; }
               if (ctx.isNested) {
                 // Строк ещё нет, а шапка не помещается в остаток листа. Если она не помещается
-                // и на пустом листе (с учётом шапок таблиц-предков) — её нельзя повторить
+                // и на пустом листе (с учётом отступов и шапок предков) — её нельзя повторить
                 // целиком: сразу header-split, без пустого сегмента внешней строки. Если же
                 // пустой лист её вмещает — это занятый остаток: убираем пустой фрагмент (одна
                 // шапка) и возвращаем ход внешней строке — её новый сегмент начнётся с нового
-                // листа, там шапка снова проверяется и, если уместится, повторяется.
+                // листа, там шапка снова проверяется и, если уместится, повторяется. Повторная
+                // неудача на новом листе (оценка пустого листа разошлась с реальным fits()) тоже
+                // ведёт в header-split: число листов ограничено, бесконечного переноса нет.
                 // Уже размещённые строки (headerIsFresh === false) не сбрасываются никогда.
-                if (headerIsFresh(ctx) && !headerFitsSheet(ctx)) { break; }
+                if (headerIsFresh(ctx) && (ctx.headerMoved || !headerFitsSheet(ctx))) { break; }
                 dropEmptyTableFragment(ctx);
+                ctx.headerMoved = true;
                 return true;
               }
               if (ctx.headerMoved || !sheetHasOtherContent(ctx)) { break; }

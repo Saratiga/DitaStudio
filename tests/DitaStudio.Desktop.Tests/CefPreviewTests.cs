@@ -2479,6 +2479,59 @@ public sealed class CefPreviewTests
         Ran("LivePages_Table_NestedHeader_InUsedRemainder_RepeatsWhole_RowsOnce");
     }
 
+    /// <summary>Граница высоты вложенной шапки с учётом внешних отступов таблиц-предков
+    /// (`table { margin: 1.2em 0 }`): шапка ≈590 px по высоте НЕ помещается на лист вместе с
+    /// нижним отступом внешней таблицы (fits() = false), хотя сама по себе в clientHeight
+    /// укладывается. Раскладка обязана завершиться за конечное число листов: шапка сразу делится
+    /// (header-split, повтор отключён), без бесконечного «переноса на следующий сегмент»;
+    /// строки и текст на месте ровно по разу, обрезания нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedHeader_AncestorMarginsBoundary_IsBounded()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = "<table><thead><tr><th style=\"height:590px\">ГРАНИЦА_590_ВЕРХ</th><th>ВТОРАЯ</th></tr></thead><tbody>" +
+                    string.Concat(Enumerable.Range(0, 40).Select(i => $"<tr><td>ГР_{i:000}_A</td><td>ГР_{i:000}_B</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<table><tbody><tr><td>ВНЕШНЯЯ_ГРАНИЦА</td><td>" + inner + "</td></tr></tbody></table>";
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() >= 2;
+        }, tries: 100), "раскладка у границы высоты вложенной шапки завершилась (без бесконечного цикла)");
+        var pages = int.Parse(await pane.EvaluateAsync("ditaPageCount()") ?? "0", CultureInfo.InvariantCulture);
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(pages >= 2 && pages <= 10, "число листов ограничено: " + pages);
+        Assert.Equal(pages, nested);
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages .sheet'),function(s){return s.querySelectorAll('table table').length>=1;})"));
+        Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ГРАНИЦА_590_ВЕРХ').length - 1"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ГР_000_A').length - 1"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ГР_039_B').length - 1"));
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        var overflow = report.GetProperty("overflow");
+        var headerSplit = 0;
+        for (var i = 0; i < overflow.GetArrayLength(); i++)
+        {
+            if (overflow[i].GetProperty("kind").GetString() == "header-split") { headerSplit++; }
+        }
+
+        Assert.True(headerSplit >= 1, "шапка у границы (не влезает с отступом внешней таблицы) отмечена как header-split: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedHeader_AncestorMarginsBoundary_IsBounded");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 
