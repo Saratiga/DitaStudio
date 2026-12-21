@@ -78,7 +78,10 @@ public static class ImagePaths
         return "." + body.ToLowerInvariant();
     }
 
-    /// <summary>Сначала штатный путь от документа; затем — старый путь от корня проекта, только если файл там есть.</summary>
+    /// <summary>
+    /// Сначала штатный путь от документа; затем — старый путь от корня проекта, только если файл там есть.
+    /// Query и fragment идентифицируют ресурс внутри файла и в путь файловой системы не входят.
+    /// </summary>
     public static string? Resolve(string? documentPath, string? projectRoot, string href)
     {
         if (string.IsNullOrWhiteSpace(href) || RefResolver.IsExternal(href) ||
@@ -88,13 +91,14 @@ public static class ImagePaths
             return null;
         }
 
-        if (Path.IsPathRooted(href))
+        var path = PathPart(href);
+        if (Path.IsPathRooted(path))
         {
-            return File.Exists(href) ? Path.GetFullPath(href) : null;
+            return File.Exists(path) ? Path.GetFullPath(path) : null;
         }
 
         // Прочие абсолютные URI (urn:, custom: и т. п.) не подменяются путём проекта.
-        if (Uri.TryCreate(href, UriKind.Absolute, out _))
+        if (Uri.TryCreate(path, UriKind.Absolute, out _))
         {
             return null;
         }
@@ -104,7 +108,12 @@ public static class ImagePaths
             return null;
         }
 
-        var normal = RefResolver.ResolvePath(documentPath, href);
+        if (path.Length == 0)
+        {
+            return Path.GetFullPath(documentPath);
+        }
+
+        var normal = RefResolver.ResolvePath(documentPath, path);
         if (normal is not null && File.Exists(normal))
         {
             return normal;
@@ -112,10 +121,9 @@ public static class ImagePaths
 
         if (!string.IsNullOrWhiteSpace(projectRoot))
         {
-            var file = href.Split('#')[0];
             try
             {
-                var fromRoot = Path.GetFullPath(Path.Combine(projectRoot, Uri.UnescapeDataString(file)));
+                var fromRoot = Path.GetFullPath(Path.Combine(projectRoot, Uri.UnescapeDataString(path)));
                 if (Inside(projectRoot, fromRoot) && File.Exists(fromRoot))
                 {
                     return fromRoot;
@@ -131,8 +139,10 @@ public static class ImagePaths
     }
 
     /// <summary>
-    /// Пересчитывает относительный href существующего изображения из документа-источника в документ-получатель.
-    /// Внешние ссылки, data:, абсолютные пути/URI и отсутствующие относительные href остаются как есть.
+    /// Пересчитывает путь относительного href из документа-источника в документ-получатель.
+    /// Путь пересчитывается лексически, даже если файла на диске нет; существующий старый путь от корня
+    /// проекта побеждает только как fallback. Query и fragment переносятся без изменений.
+    /// Внешние ссылки, data:, абсолютные пути/URI остаются как есть.
     /// </summary>
     public static string Rebase(string href, string fromDocumentPath, string toDocumentPath, string projectRoot)
     {
@@ -145,10 +155,32 @@ public static class ImagePaths
             return href;
         }
 
-        var source = Resolve(fromDocumentPath, projectRoot, href);
-        return source is null || !File.Exists(source)
+        var path = PathPart(href, out var suffix);
+        if (path.Length == 0)
+        {
+            return href;
+        }
+
+        var source = Resolve(fromDocumentPath, projectRoot, path);
+        return source is null
             ? href
-            : RefResolver.MakeRelative(toDocumentPath, source);
+            : RefResolver.MakeRelative(toDocumentPath, source) + suffix;
+    }
+
+    /// <summary>Путь href без query и fragment; суффикс начиная с первого «?» или «#» сохраняется как есть.</summary>
+    private static string PathPart(string href) => PathPart(href, out _);
+
+    private static string PathPart(string href, out string suffix)
+    {
+        var end = href.IndexOfAny(new[] { '?', '#' });
+        if (end < 0)
+        {
+            suffix = string.Empty;
+            return href;
+        }
+
+        suffix = href[end..];
+        return href[..end];
     }
 
     private static bool Inside(string root, string path)

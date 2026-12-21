@@ -87,16 +87,35 @@ internal static partial class CoreChecks
             File.WriteAllText(deepDoc, "<concept id=\"d\"><title>D</title><conbody/></concept>");
             Directory.CreateDirectory(Path.Combine(root, ImagePaths.FolderName));
             File.WriteAllBytes(Path.Combine(root, ImagePaths.FolderName, "a.png"), png);
+            var legacyHref = ImagePaths.Resolve(compactDoc, root, "old.png?v=2#icon");
+            Check(legacyHref == old,
+                "Resolve отбрасывает query и fragment при поиске существующего старого пути: " + legacyHref);
             var toTarget = ImagePaths.Rebase("../Рисунки/a.png", source, deepDoc, root);
             Check(toTarget == "../../Рисунки/a.png",
                 "Rebase пересчитывает путь из reuse/source.dita в concepts/deep/topic.dita: " + toTarget);
-            Check(ImagePaths.Rebase("missing.png", source, deepDoc, root) == "missing.png",
-                "Rebase не пересчитывает отсутствующий относительный href");
-            Check(ImagePaths.Rebase("Рисунки/missing.png", source, deepDoc, root) == "Рисунки/missing.png",
-                "Rebase не пересчитывает отсутствующий относительный href с fallback-путём");
+            var missingLexical = ImagePaths.Rebase("missing.png", source, deepDoc, root);
+            Check(missingLexical == "../../reuse/missing.png",
+                "Rebase лексически пересчитывает отсутствующий относительный href: " + missingLexical);
+            var missingLegacy = ImagePaths.Rebase("Рисунки/missing.png", source, deepDoc, root);
+            Check(missingLegacy == "../../reuse/Рисунки/missing.png",
+                "отсутствующий путь не подменяется fallback-путём от корня: " + missingLegacy);
+            File.WriteAllBytes(Path.Combine(reuse, "pic.png"), png);
+            var queryRebase = ImagePaths.Rebase("pic.png?v=2", source, deepDoc, root);
+            Check(queryRebase == "../../reuse/pic.png?v=2",
+                "Rebase сохраняет query существующей картинки: " + queryRebase);
+            File.WriteAllBytes(Path.Combine(reuse, "sprite.svg"), png);
+            var fragmentRebase = ImagePaths.Rebase("sprite.svg#icon", source, deepDoc, root);
+            Check(fragmentRebase == "../../reuse/sprite.svg#icon",
+                "Rebase сохраняет fragment SVG: " + fragmentRebase);
+            var missingSuffix = ImagePaths.Rebase("img/missing.png?v=2#view", source, deepDoc, root);
+            Check(missingSuffix == "../../reuse/img/missing.png?v=2#view",
+                "Rebase сохраняет query/fragment и у отсутствующей картинки: " + missingSuffix);
             var legacyRebase = ImagePaths.Rebase("old.png", compactDoc, deepDoc, root);
             Check(legacyRebase == "../../old.png",
                 "Rebase находит существующий старый путь от корня проекта: " + legacyRebase);
+            var legacyWithSuffix = ImagePaths.Rebase("old.png?v=2#icon", compactDoc, deepDoc, root);
+            Check(legacyWithSuffix == "../../old.png?v=2#icon",
+                "Rebase сохраняет query/fragment существующего старого пути: " + legacyWithSuffix);
 
             File.WriteAllBytes(Path.Combine(root, ImagePaths.FolderName, "from-source.png"), png);
             File.WriteAllText(source,
@@ -172,6 +191,24 @@ internal static partial class CoreChecks
             Check(keyImages.Count == 2 && keyImages[1].GetAttribute("href") == "local.png",
                 "локальный href на элементе с conref побеждает заимствованный и не пересчитывается: " +
                 keyImages.Skip(1).FirstOrDefault()?.GetAttribute("href"));
+
+            // Отсутствующая картинка всё равно переносится из пространства имён исходного документа
+            // в пространство документа-получателя; query и fragment сохраняются без изменений.
+            var missingSource = Path.Combine(reuse, "missing-source.dita");
+            var missingRecipient = Path.Combine(deepDir, "missing-recipient.dita");
+            File.WriteAllText(missingSource,
+                "<concept id=\"ms\"><title>M</title><conbody><p id=\"missing\">" +
+                "<image href=\"img/missing.png?v=2#view\"/></p></conbody></concept>");
+            File.WriteAllText(missingRecipient,
+                "<concept id=\"mr\"><title>R</title><conbody><p>" +
+                "<image conref=\"../../reuse/missing-source.dita#ms/missing\"/></p></conbody></concept>");
+            var missingProject = new DitaProject(root);
+            missingProject.Scan();
+            var missingExpanded = RefResolver.ExpandConrefs(missingProject, missingProject.GetDocument(missingRecipient));
+            var missingImage = missingExpanded.Root.Descendants().First(n => n.Name == "image");
+            Check(missingImage.GetAttribute("href") == "../../reuse/img/missing.png?v=2#view",
+                "conref пересчитывает отсутствующую картинку и сохраняет query/fragment: " +
+                missingImage.GetAttribute("href"));
         }
         finally
         {
