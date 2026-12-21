@@ -58,5 +58,54 @@ internal static partial class CoreChecks
             "<concept id=\"c\"><title>Т</title><conbody><p>Текст.</p></conbody></concept>");
         Check(InsertionPlanner.PlaceBlock(impossible.Root.FirstElement("conbody")!.FirstElement("p")!, "li") is null,
             "недопустимый блок не подменяется вставкой в чужой абзац или контейнер");
+
+        // Явный допустимый слот сильнее правила выхода абзаца из списка.
+        var slotted = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><ul><li><p>Один.</p></li><li><p>Два.</p></li></ul></conbody></concept>");
+        var slottedBody = slotted.Root.FirstElement("conbody")!;
+        var slottedList = slottedBody.FirstElement("ul")!;
+        var slottedItem = slottedList.ElementChildren().First();
+        var slottedParagraph = slottedItem.FirstElement("p")!;
+
+        var defaultSlot = InsertionPlanner.PlaceBlock(slottedParagraph, "p",
+            new InsertPoint(slottedParagraph, slottedItem, 0));
+        Check(defaultSlot is { ElementIndex: 0 } && ReferenceEquals(defaultSlot.Value.Parent, slottedItem),
+            "явный допустимый слот для абзаца сохраняется внутри li и при обычном размещении");
+        var slottedInsert = InsertionPlanner.InsertBlock(slottedParagraph, "p",
+            new InsertPoint(slottedParagraph, slottedItem, 1));
+        Check(slottedInsert?.Parent == slottedItem && EditCommands.ElementIndexOf(slottedItem, slottedInsert) == 1,
+            "InsertBlock с явным слотом ставит второй p в li, а не после списка");
+        var escapedDefault = InsertionPlanner.PlaceBlock(slottedParagraph, "p");
+        Check(escapedDefault is { } escapedPlace && ReferenceEquals(escapedPlace.Parent, slottedBody) &&
+              escapedPlace.ElementIndex == EditCommands.ElementIndexOf(slottedBody, slottedList) + 1,
+            "без слота обычный абзац по-прежнему уходит после списка");
+
+        // Таблица и ячейка внутри li — граница контекста списка: абзац ячейки остаётся в entry.
+        var inTable = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><ul><li><p>Пункт.</p>" +
+            "<table><tgroup cols=\"1\"><tbody><row><entry><p>В ячейке.</p></entry></row></tbody></tgroup></table>" +
+            "</li></ul></conbody></concept>");
+        var cellEntry = inTable.Root.Descendants().First(n => n.Name == "entry");
+        var cellParagraph = cellEntry.FirstElement("p")!;
+        var cellPlace = InsertionPlanner.PlaceBlock(cellParagraph, "p");
+        Check(cellPlace is { ElementIndex: 1 } && ReferenceEquals(cellPlace.Value.Parent, cellEntry),
+            "таблица внутри li не выносит абзац ячейки за список: абзац остаётся в entry");
+        var cellInserted = InsertionPlanner.InsertBlock(cellParagraph, "p");
+        Check(cellInserted?.Parent == cellEntry && EditCommands.ElementIndexOf(cellEntry, cellInserted) == 1,
+            "InsertBlock абзаца в ячейке таблицы внутри li вставляет его в ту же ячейку");
+
+        // Вложенный список через обёртку div внутри li: берётся самый внешний список.
+        var wrapped = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><ul><li><div><ul><li><p>Глубокий абзац.</p></li></ul></div></li></ul></conbody></concept>");
+        var wrappedBody = wrapped.Root.FirstElement("conbody")!;
+        var wrappedOuter = wrappedBody.FirstElement("ul")!;
+        var wrappedParagraph = wrapped.Root.Descendants().First(n => n.Name == "p");
+        var wrappedPlace = InsertionPlanner.PlaceBlock(wrappedParagraph, "p");
+        Check(wrappedPlace is { } outerPlace && ReferenceEquals(outerPlace.Parent, wrappedBody) &&
+              outerPlace.ElementIndex == EditCommands.ElementIndexOf(wrappedBody, wrappedOuter) + 1,
+            "список через обёртку div: обычный абзац уходит после самого внешнего списка");
+        var wrappedInserted = InsertionPlanner.InsertBlock(wrappedParagraph, "p");
+        Check(wrappedInserted?.Parent == wrappedBody && ReferenceEquals(wrappedInserted, wrappedBody.ElementChildren().Last()),
+            "InsertBlock абзаца из li>div>ul>li>p встаёт после внешнего списка");
     }
 }

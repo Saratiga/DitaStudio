@@ -30,22 +30,23 @@ public static class InsertionPlanner
     private static BlockPlacement? PlaceNames(DitaNode anchor, IReadOnlyList<string> names,
         InsertPoint? slot, ParagraphPlacement paragraphs)
     {
-        // Абзац как самостоятельный блок не остаётся внутри li, если это обычная вставка.
+        // Явный допустимый слот неприкосновенен: даже абзац внутри li встаёт туда, куда его просили.
+        if (slot is { } exact && Accepts(exact.Parent, exact.Index, names))
+        {
+            return new BlockPlacement(exact.Parent, exact.Index);
+        }
+
+        // Абзац как самостоятельный блок не остаётся внутри li, если это обычная вставка без допустимого слота.
         if (paragraphs == ParagraphPlacement.Default && names.Contains("p") &&
             OutermostListForParagraph(anchor) is { } list)
         {
             return After(list, names);
         }
 
-        if (slot is { } exact)
+        if (slot is { } rejected)
         {
-            if (Accepts(exact.Parent, exact.Index, names))
-            {
-                return new BlockPlacement(exact.Parent, exact.Index);
-            }
-
             // Точный контейнер не принял объект — выходим после него и выше, но якорь не трогаем.
-            return After(exact.Parent, names);
+            return After(rejected.Parent, names);
         }
 
         // Текст прямо в ячейке: блоки идут внутрь неё, как и раньше.
@@ -85,17 +86,25 @@ public static class InsertionPlanner
         return def.Automaton.Validate(all, out _, out _);
     }
 
+    /// <summary>
+    /// Внешний список (ul/ol), в контексте пункта которого стоит якорь, или null.
+    /// Таблица и её ячейки прерывают поиск: абзац в ячейке остаётся в ячейке, даже если таблица внутри li.
+    /// Обёртки вроде div внутри li поиск не прерывают — берётся самый внешний список.
+    /// </summary>
     private static DitaNode? OutermostListForParagraph(DitaNode anchor)
     {
-        var li = anchor.Name == "li" ? anchor : anchor.Ancestors().FirstOrDefault(n => n.Name == "li");
-        if (li?.Parent is not { Name: "ul" or "ol" } list)
+        DitaNode? list = null;
+        foreach (var node in anchor.Ancestors())
         {
-            return null;
-        }
+            if (DitaCatalog.Default.Get(node.Name) is { Display: DisplayKind.Table })
+            {
+                break;
+            }
 
-        while (list.Parent is { Name: "li" } owner && owner.Parent is { Name: "ul" or "ol" } outer)
-        {
-            list = outer;
+            if (node.Name is "ul" or "ol")
+            {
+                list = node;
+            }
         }
 
         return list;
