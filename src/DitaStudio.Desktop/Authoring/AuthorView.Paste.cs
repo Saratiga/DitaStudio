@@ -28,8 +28,12 @@ public sealed partial class AuthorView
             return false;
         }
 
-        var blocks = HtmlToDita.Convert(html, SaveImageSource, new HtmlToDitaOptions(FlattenLists: true));
-        if (blocks.Count == 0)
+        var options = new HtmlToDitaOptions(FlattenLists: true);
+
+        // Сначала только разбор без записи на диск и проверка места: отказ не должен оставлять файлы картинок.
+        var previewWrites = new ImageWriteSet { DryRun = true };
+        var preview = HtmlToDita.Convert(html, src => SaveImageSource(src, previewWrites), options);
+        if (preview.Count == 0)
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
             return false;
@@ -37,28 +41,99 @@ public sealed partial class AuthorView
 
         // Курсор в тексте — вставляем по месту: абзацы в строку, блоки после — разделением текущего блока.
         var editor = _activeEditor is { } active && ReferenceEquals(active.Node, CurrentNode) && _order.Contains(active) ? active : null;
-        if (editor is not null)
-        {
-            return PasteHtmlAtCaret(editor, blocks);
-        }
-
-        // Курсора в тексте нет — прежняя блочная вставка после текущего блока (списки уже стали абзацами).
-        if (BlockClipboard.FindInsertion(current, blocks) is not { } place)
+        if (editor is not null && !CanPasteHtmlAtCaret(editor, preview))
         {
             StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
             return false;
         }
 
-        BlockClipboard.MakeIdsUnique(Document, blocks);
-        ClearOutline();
-        if (!Surface.InsertBlocks(place.Parent, place.Index, blocks))
+        if (editor is null && BlockClipboard.FindInsertion(current, preview) is null)
         {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
             return false;
         }
 
-        SelectSpan(new BlockSpan(place.Parent, place.Index, place.Index + blocks.Count - 1), focus: true);
-        StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
-        return true;
+        var writes = new ImageWriteSet();
+        try
+        {
+            var blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
+            if (blocks.Count == 0)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
+                return false;
+            }
+
+            if (editor is not null)
+            {
+                if (!CanPasteHtmlAtCaret(editor, blocks))
+                {
+                    writes.Rollback(Document);
+                    StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                    return false;
+                }
+
+                var pasted = PasteHtmlAtCaret(editor, blocks, writes);
+                if (!pasted)
+                {
+                    writes.Rollback(Document);
+                }
+
+                return pasted;
+            }
+
+            // Курсора в тексте нет — прежняя блочная вставка после текущего блока (списки уже стали абзацами).
+            if (BlockClipboard.FindInsertion(current, blocks) is not { } place)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                return false;
+            }
+
+            BlockClipboard.MakeIdsUnique(Document, blocks);
+            ClearOutline();
+            if (!Surface.InsertBlocks(place.Parent, place.Index, blocks))
+            {
+                writes.Rollback(Document);
+                return false;
+            }
+
+            writes.Commit(blocks);
+            SelectSpan(new BlockSpan(place.Parent, place.Index, place.Index + blocks.Count - 1), focus: true);
+            StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
+            return true;
+        }
+        catch
+        {
+            // После вставки узлы уже ссылаются на картинки — Rollback закрепит их и не тронет нужные файлы.
+            writes.Rollback(Document);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Предварительная проверка вставки HTML в позицию курсора без изменения документа: фразы ведущих
+    /// абзацев допустимы в текущем блоке, а для остальных блоков находится место после разделения.
+    /// </summary>
+    private static bool CanPasteHtmlAtCaret(BlockEditor editor, IReadOnlyList<DitaNode> blocks)
+    {
+        var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
+        if (leading.Count > 0)
+        {
+            foreach (var name in leading.SelectMany(p => p.Descendants())
+                                       .Where(n => n.Kind == NodeKind.Element)
+                                       .Select(n => n.Name)
+                                       .Distinct())
+            {
+                if (!DitaCatalog.Default.CanInsert(editor.Node, name, editor.Node.ElementChildren().Count()))
+                {
+                    return false;
+                }
+            }
+        }
+
+        var rest = blocks.Skip(leading.Count).ToList();
+        return rest.Count == 0 || PlaceAfterSplit(editor.Node, rest) is not null;
     }
 
     /// <summary>
@@ -66,7 +141,7 @@ public sealed partial class AuthorView
     /// (между абзацами — пробел), оставшиеся блоки (таблица и пр.) ставятся после текущего блока, который делится
     /// по позиции после вставленного текста — хвост уходит в новый соседний блок.
     /// </summary>
-    private bool PasteHtmlAtCaret(BlockEditor editor, IReadOnlyList<DitaNode> blocks)
+    private bool PasteHtmlAtCaret(BlockEditor editor, IReadOnlyList<DitaNode> blocks, ImageWriteSet writes)
     {
         var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
         var rest = blocks.Skip(leading.Count).ToList();
@@ -149,6 +224,7 @@ public sealed partial class AuthorView
             foreach (var child in inline)
             {
                 editor.InsertFragment(child); // выделение заменяется один раз, дальше — вставка у курсора
+                writes.Commit(child); // узел уже в редакторе/модели — его файл удалять нельзя
             }
 
             if (createdBlock is not null)
@@ -163,9 +239,17 @@ public sealed partial class AuthorView
 
         if (createdBlock is not null)
         {
-            Surface.InsertBlocks(insertion!.Value.Parent,
+            var restInserted = Surface.InsertBlocks(insertion!.Value.Parent,
                 EditCommands.ChildIndexForElementIndex(insertion.Value.Parent, insertion.Value.ElementIndex),
                 rest, pushUndo: false);
+            if (restInserted)
+            {
+                writes.Commit(rest);
+            }
+            else
+            {
+                writes.Rollback(Document); // блоки не вставлены — их новые файлы не нужны, ведущие уже закреплены
+            }
 
             // head укорочен разделением: пересобрать его представление, иначе старый редактор показывал бы хвост дважды.
             // Курсор — в конце вставленного ведущего текста (или на месте разреза), а не на хвосте: иначе
@@ -265,7 +349,7 @@ public sealed partial class AuthorView
             blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
             if (blocks.Count == 0)
             {
-                writes.Rollback();
+                writes.Rollback(Document);
                 StatusRequested?.Invoke(this, Loc.T("Author_TheClipboardHasNoDITABlocks"));
                 return false;
             }
@@ -273,7 +357,7 @@ public sealed partial class AuthorView
             // Если сохранить часть картинок не удалось, набор блоков мог измениться: проверяем его снова.
             if (InsertionPlanner.PlaceBlocks(current, blocks, CurrentInsertPoint) is not { } actual)
             {
-                writes.Rollback();
+                writes.Rollback(Document);
                 StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
                 return false;
             }
@@ -283,15 +367,17 @@ public sealed partial class AuthorView
             ClearOutline();
             if (!Surface.InsertBlocks(blocks))
             {
-                writes.Rollback();
+                writes.Rollback(Document);
                 StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
                 return false;
             }
+
+            writes.Commit(blocks);
         }
         catch
         {
-            // До успешной вставки блоков сохранённые этой попыткой файлы — осиротевшие: убираем их.
-            writes.Rollback();
+            // Rollback закрепит файлы, на которые уже ссылаются вставленные узлы; осиротевшие до вставки уберёт.
+            writes.Rollback(Document);
             throw;
         }
 
@@ -439,25 +525,36 @@ public sealed partial class AuthorView
         }
 
         var writes = new ImageWriteSet();
-        if (SaveImageBytes(png, extension, writes) is not { Length: > 0 } href)
+        try
         {
-            writes.Rollback();
-            StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
+            if (SaveImageBytes(png, extension, writes) is not { Length: > 0 } href)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_ImageFolderIsNotAvailable"));
+                return false;
+            }
+
+            var image = DitaNode.Element("image");
+            image.SetAttribute("href", href);
+            if (Surface.InsertUnnumberedImage(image))
+            {
+                writes.CommitAll();
+                StatusRequested?.Invoke(this, Loc.T("Author_ImagePasted0", href));
+                return true;
+            }
+
+            // Место проверили заранее; сюда попадаем только при неожиданном отказе — файл не оставляем.
+            writes.Rollback(Document);
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
             return false;
         }
-
-        var image = DitaNode.Element("image");
-        image.SetAttribute("href", href);
-        if (Surface.InsertUnnumberedImage(image))
+        catch
         {
-            StatusRequested?.Invoke(this, Loc.T("Author_ImagePasted0", href));
-            return true;
+            // До вставки узла исключение оставляет файл осиротевшим — убираем; после вставки Rollback
+            // закрепит файл по ссылке в документе и не удалит его.
+            writes.Rollback(Document);
+            throw;
         }
-
-        // Место проверили заранее; сюда попадаем только при неожиданном отказе — файл не оставляем.
-        writes.Rollback();
-        StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
-        return false;
     }
 
     /// <summary>Локальный путь из адреса картинки: <c>file:///C:/…</c> или обычный абсолютный путь; иначе null.</summary>
@@ -560,7 +657,7 @@ public sealed partial class AuthorView
             }
 
             AtomicFile.Write(fullPath, stream => stream.Write(bytes, 0, bytes.Length));
-            writes?.Files.Add(fullPath);
+            writes?.Add(href, fullPath);
             return href;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -585,25 +682,99 @@ public sealed partial class AuthorView
 
     /// <summary>
     /// Созданные одной попыткой вставки файлы и каталоги «Рисунки». <see cref="DryRun"/> только вычисляет адреса
-    /// для предварительной проверки места; при отказе <see cref="Rollback"/> удаляет только созданное этой попыткой.
+    /// для предварительной проверки места. <see cref="Commit(DitaNode?)"/> помечает файлы, на которые уже
+    /// ссылаются вставленные узлы (их удалять нельзя); <see cref="Rollback"/> убирает только непомеченное созданное
+    /// этой попыткой — при отказе или исключении до появления ссылок в документе.
     /// </summary>
     private sealed class ImageWriteSet
     {
-        public bool DryRun { get; init; }
+        private readonly List<ImageWrite> _writes = new();
 
-        public List<string> Files { get; } = new();
+        public bool DryRun { get; init; }
 
         public List<string> Directories { get; } = new();
 
-        public void Rollback()
+        public void Add(string href, string fullPath) => _writes.Add(new ImageWrite(href, fullPath));
+
+        /// <summary>Помечает как нужные файлы, на которые ссылается поддерево <paramref name="node"/>.</summary>
+        public void Commit(DitaNode? node)
         {
-            for (var i = Files.Count - 1; i >= 0; i--)
+            if (node is null)
             {
+                return;
+            }
+
+            var hrefs = HrefsIn(node);
+            if (hrefs.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var write in _writes)
+            {
+                if (hrefs.Contains(write.Href))
+                {
+                    write.Kept = true;
+                }
+            }
+        }
+
+        /// <summary>Помечает файлы, на которые ссылаются любые узлы из <paramref name="nodes"/>.</summary>
+        public void Commit(IEnumerable<DitaNode> nodes)
+        {
+            var hrefs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var node in nodes)
+            {
+                hrefs.UnionWith(HrefsIn(node));
+            }
+
+            if (hrefs.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var write in _writes)
+            {
+                if (hrefs.Contains(write.Href))
+                {
+                    write.Kept = true;
+                }
+            }
+        }
+
+        public void CommitAll()
+        {
+            foreach (var write in _writes)
+            {
+                write.Kept = true;
+            }
+        }
+
+        /// <summary>
+        /// Убирает незакреплённые файлы и опустевшие созданные каталоги. Если передан документ, сначала
+        /// закрепляются файлы, на которые в нём уже есть ссылки: исключение после вставки узлов не должно
+        /// удалять нужные им картинки.
+        /// </summary>
+        public void Rollback(DitaDocument? document = null)
+        {
+            if (document is not null)
+            {
+                Commit(document.Root);
+            }
+
+            for (var i = _writes.Count - 1; i >= 0; i--)
+            {
+                var write = _writes[i];
+                if (write.Kept)
+                {
+                    continue;
+                }
+
                 try
                 {
-                    if (File.Exists(Files[i]))
+                    if (File.Exists(write.Path))
                     {
-                        File.Delete(Files[i]);
+                        File.Delete(write.Path);
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -612,7 +783,7 @@ public sealed partial class AuthorView
                 }
             }
 
-            Files.Clear();
+            _writes.Clear();
             for (var i = Directories.Count - 1; i >= 0; i--)
             {
                 try
@@ -630,6 +801,29 @@ public sealed partial class AuthorView
             }
 
             Directories.Clear();
+        }
+
+        private static HashSet<string> HrefsIn(DitaNode node)
+        {
+            var hrefs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var candidate in node.DescendantsAndSelf())
+            {
+                if (candidate.Kind == NodeKind.Element && candidate.GetAttribute("href") is { Length: > 0 } href)
+                {
+                    hrefs.Add(href);
+                }
+            }
+
+            return hrefs;
+        }
+
+        private sealed class ImageWrite(string href, string fullPath)
+        {
+            public string Href { get; } = href;
+
+            public string Path { get; } = fullPath;
+
+            public bool Kept { get; set; }
         }
     }
 }

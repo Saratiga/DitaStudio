@@ -18,6 +18,9 @@ public sealed class ClipboardInsertionTests
     private const string TwoParagraphs =
         "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>";
 
+    private const string Png1x1Base64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
     private static (Window Window, AuthorView Author, DitaDocument Document, List<string> Undo) Show(string xml, string? projectRoot = null)
     {
         var document = DitaDocument.Parse(xml);
@@ -721,6 +724,416 @@ public sealed class ClipboardInsertionTests
             catch (IOException)
             {
                 // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SlotHtml_PostInsertionNotificationThrows_KeepsInsertedImageFileAndDocumentConsistent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var second = body.ElementChildren().ElementAt(1);
+            Assert.True(author.PlaceInsertPointBefore(second));
+            author.DocumentModified += (_, _) => throw new InvalidOperationException("ui boom");
+            var png = Convert.FromBase64String(Png1x1Base64);
+            var html = $"<p>Текст <img src=\"data:image/png;base64,{Convert.ToBase64String(png)}\"></p>";
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => author.PastePayloadAsync(new ClipboardPayload(Html: html)));
+
+            Assert.Equal("ui boom", ex.Message);
+            var inserted = body.ElementChildren().ElementAt(1);
+            Assert.Equal("p", inserted.Name);
+            Assert.Same(second, body.ElementChildren().ElementAt(2));
+            var image = Assert.Single(inserted.Descendants(), n => n.Name == "image");
+            var href = image.GetAttribute("href")!;
+            var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(file));
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories)));
+            Assert.Null(author.CurrentInsertPoint);
+            Assert.Single(undo);
+            AssertImageHrefsExist(document, root);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task PasteImage_WhenBeforeStructuralEditThrows_RollsBackFileAndRethrows()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, _) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var second = body.ElementChildren().ElementAt(1);
+            Assert.True(author.PlaceInsertPointBefore(second));
+            var before = XmlSerializer.ToXml(document.Root);
+            author.BeforeStructuralEdit += (_, _) => throw new InvalidOperationException("undo boom");
+            var png = Convert.FromBase64String(Png1x1Base64);
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => author.PastePayloadAsync(new ClipboardPayload(Image: png)));
+
+            Assert.Equal("undo boom", ex.Message);
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.DoesNotContain(body.Descendants(), n => n.Name == "image");
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.False(Directory.Exists(Path.Combine(root, AuthorView.ImagesFolder)));
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task PasteImage_PostInsertionNotificationThrows_KeepsFileAndInsertedImage()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var second = body.ElementChildren().ElementAt(1);
+            Assert.True(author.PlaceInsertPointBefore(second));
+            author.DocumentModified += (_, _) => throw new InvalidOperationException("ui boom");
+            var png = Convert.FromBase64String(Png1x1Base64);
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => author.PastePayloadAsync(new ClipboardPayload(Image: png)));
+
+            Assert.Equal("ui boom", ex.Message);
+            var inserted = body.ElementChildren().ElementAt(1);
+            Assert.Equal("p", inserted.Name);
+            var image = Assert.Single(inserted.ElementChildren());
+            Assert.Equal("image", image.Name);
+            var href = image.GetAttribute("href")!;
+            var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(file));
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories)));
+            Assert.Same(second, body.ElementChildren().ElementAt(2));
+            Assert.Null(author.CurrentInsertPoint);
+            Assert.Single(undo);
+            AssertImageHrefsExist(document, root);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public void LegacyCaretHtml_WhenBeforeStructuralEditThrows_RollsBackImageFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, _) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Начало.</p></conbody></concept>", root);
+            var paragraph = document.Root.Descendants().First(n => n.Name == "p");
+            author.EditorFor(paragraph)!.FocusEditor("Начало.".Length);
+            Dispatcher.UIThread.RunJobs();
+            var before = XmlSerializer.ToXml(document.Root);
+            author.BeforeStructuralEdit += (_, _) => throw new InvalidOperationException("undo boom");
+            var html = $"<p><img src=\"data:image/png;base64,{Png1x1Base64}\"></p>";
+
+            var ex = Assert.Throws<InvalidOperationException>(() => author.PasteHtml(html));
+
+            Assert.Equal("undo boom", ex.Message);
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.DoesNotContain(paragraph.Descendants(), n => n.Name == "image");
+            Assert.False(Directory.Exists(Path.Combine(root, AuthorView.ImagesFolder)));
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public void LegacyCaretHtml_PostInsertionNotificationThrows_KeepsInsertedImageFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, _) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Начало.</p></conbody></concept>", root);
+            var paragraph = document.Root.Descendants().First(n => n.Name == "p");
+            author.EditorFor(paragraph)!.FocusEditor("Начало.".Length);
+            Dispatcher.UIThread.RunJobs();
+            author.DocumentModified += (_, _) => throw new InvalidOperationException("ui boom");
+            var png = Convert.FromBase64String(Png1x1Base64);
+            var html = $"<p><img src=\"data:image/png;base64,{Png1x1Base64}\"></p>";
+
+            var ex = Assert.Throws<InvalidOperationException>(() => author.PasteHtml(html));
+
+            Assert.Equal("ui boom", ex.Message);
+            author.FlushPendingEdits();
+            var image = Assert.Single(paragraph.Descendants(), n => n.Name == "image");
+            var href = image.GetAttribute("href")!;
+            var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(file));
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories)));
+            AssertImageHrefsExist(document, root);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public void LegacyCaretHtml_RefusalWithDataAndLocalImages_LeavesNoFiles()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(baseDir, "project");
+        var sourceDir = Path.Combine(baseDir, "source");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(sourceDir);
+        var source = Path.Combine(sourceDir, "source.png");
+        var png = Convert.FromBase64String(Png1x1Base64);
+        File.WriteAllBytes(source, png);
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("stentry", "- topic/stentry ", DisplayKind.Table, "(#PCDATA)*",
+                new Dictionary<string, AttributeDef>(), "Ячейка только с текстом")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><simpletable><strow><stentry>Клетка</stentry></strow></simpletable></conbody></concept>",
+                root);
+            var cell = document.Root.Descendants().First(n => n.Name == "stentry");
+            author.EditorFor(cell)!.FocusEditor(0);
+            Dispatcher.UIThread.RunJobs();
+            var before = XmlSerializer.ToXml(document.Root);
+            var html = $"<p>Текст <img src=\"data:image/png;base64,{Png1x1Base64}\"><img src=\"{new Uri(source).AbsoluteUri}\"></p>";
+
+            Assert.False(author.PasteHtml(html));
+
+            author.FlushPendingEdits();
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.False(Directory.Exists(Path.Combine(root, AuthorView.ImagesFolder)));
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+            Assert.Equal(png, File.ReadAllBytes(source));
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+            try
+            {
+                Directory.Delete(baseDir, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public void LegacyBlockHtml_RefusalWithDataImage_LeavesNoFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("conbody", "- topic/body concept/conbody ", DisplayKind.Container, "(p|ul)*",
+                new Dictionary<string, AttributeDef>(), "Тело: абзацы и списки")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>", root);
+            var body = document.Root.FirstElement("conbody")!;
+            author.CurrentNode = body.ElementChildren().First();
+            var before = XmlSerializer.ToXml(document.Root);
+            var html = $"<p>Картинка <img src=\"data:image/png;base64,{Png1x1Base64}\"></p><table><tr><td>A</td></tr></table>";
+
+            Assert.False(author.PasteHtml(html));
+
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.False(Directory.Exists(Path.Combine(root, AuthorView.ImagesFolder)));
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SlotHtml_MultipleImages_WhenBeforeStructuralEditThrows_RollsBackAllNewMedia_KeepsSentinel()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        var media = Path.Combine(root, AuthorView.ImagesFolder);
+        Directory.CreateDirectory(media);
+        var keep = Path.Combine(media, "keep.png");
+        var keepBytes = new byte[] { 1, 2, 3, 4 };
+        File.WriteAllBytes(keep, keepBytes);
+        var keepTime = File.GetLastWriteTimeUtc(keep);
+        try
+        {
+            var (window, author, document, _) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var second = body.ElementChildren().ElementAt(1);
+            Assert.True(author.PlaceInsertPointBefore(second));
+            var before = XmlSerializer.ToXml(document.Root);
+            author.BeforeStructuralEdit += (_, _) => throw new InvalidOperationException("undo boom");
+            var html = $"<p>Один <img src=\"data:image/png;base64,{Png1x1Base64}\"></p>" +
+                       $"<p>Два <img src=\"data:image/png;base64,{Png1x1Base64}\"></p>";
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => author.PastePayloadAsync(new ClipboardPayload(Html: html)));
+
+            Assert.Equal("undo boom", ex.Message);
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.NotNull(author.CurrentInsertPoint);
+            Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "image");
+            Assert.Equal(new[] { keep }, Directory.GetFiles(media, "*", SearchOption.AllDirectories));
+            Assert.Equal(keepBytes, File.ReadAllBytes(keep));
+            Assert.Equal(keepTime, File.GetLastWriteTimeUtc(keep));
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public void LegacyBlockHtml_PostInsertionNotificationThrows_KeepsInsertedImageFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var (window, author, document, undo) = Show(TwoParagraphs, root);
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
+            var second = body.ElementChildren().ElementAt(1);
+            author.CurrentNode = first;
+            author.DocumentModified += (_, _) => throw new InvalidOperationException("ui boom");
+            var png = Convert.FromBase64String(Png1x1Base64);
+            var html = $"<p><img src=\"data:image/png;base64,{Png1x1Base64}\"></p>";
+
+            var ex = Assert.Throws<InvalidOperationException>(() => author.PasteHtml(html));
+
+            Assert.Equal("ui boom", ex.Message);
+            var inserted = body.ElementChildren().ElementAt(1);
+            Assert.Equal("p", inserted.Name);
+            Assert.Same(second, body.ElementChildren().ElementAt(2));
+            var image = Assert.Single(inserted.ElementChildren());
+            Assert.Equal("image", image.Name);
+            var href = image.GetAttribute("href")!;
+            var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(file));
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories)));
+            Assert.Single(undo);
+            AssertImageHrefsExist(document, root);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    private static void AssertImageHrefsExist(DitaDocument document, string projectRoot)
+    {
+        foreach (var image in document.Root.Descendants().Where(n => n.Name == "image"))
+        {
+            var href = image.GetAttribute("href");
+            if (href is not null && href.StartsWith(AuthorView.ImagesFolder + "/", StringComparison.Ordinal))
+            {
+                var file = Path.Combine(projectRoot, href.Replace('/', Path.DirectorySeparatorChar));
+                Assert.True(File.Exists(file), $"Нет файла для image href={href}");
             }
         }
     }
