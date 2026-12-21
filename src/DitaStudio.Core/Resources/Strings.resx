@@ -5577,6 +5577,30 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_KeyNotAKeydef" xml:space="preserve">
     <value>This key is defined on a topicref, not a keydef — edit it in the map's source code.</value>
   </data>
+  <data name="Btn_DeleteKey" xml:space="preserve">
+    <value>Delete key</value>
+  </data>
+  <data name="Tip_DeleteKey" xml:space="preserve">
+    <value>Delete the selected key from all maps of the project (Delete)</value>
+  </data>
+  <data name="Msg_DeleteKey" xml:space="preserve">
+    <value>Delete key</value>
+  </data>
+  <data name="Msg_DeleteKeyConfirm" xml:space="preserve">
+    <value>Key “{0}” is defined in {1} map(s) of the project. It has {2} reference(s) (keyref — {3}, conkeyref — {4}). Links in topics will not be rewritten and will become unresolved. Remove the key name from all maps of the project?</value>
+  </data>
+  <data name="Msg_KeyDefinedInConnectedProject" xml:space="preserve">
+    <value>Key “{0}” is defined in the connected project: {1}. Its definitions cannot be edited from the current project.</value>
+  </data>
+  <data name="Msg_KeyNotFoundInProjectMaps" xml:space="preserve">
+    <value>The current project maps do not define key “{0}”.</value>
+  </data>
+  <data name="Msg_Key0Deleted" xml:space="preserve">
+    <value>Key “{0}” was removed from the project maps.</value>
+  </data>
+  <data name="Msg_Key0StillDefinedIn1" xml:space="preserve">
+    <value>Key “{0}” is still defined by another source: {1}.</value>
+  </data>
   <data name="Menu_InsertKey" xml:space="preserve">
     <value>Key…</value>
   </data>

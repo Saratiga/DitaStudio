@@ -135,4 +135,107 @@ public partial class MapViewModel
     /// <summary>Превращает результат диалога в узел <c>keydef</c>; пути файлов пересчитываются относительно карты в ядре.</summary>
     private static DitaNode BuildKeydef(string mapPath, KeyCreateResult result) =>
         KeyDefinition.CreateKeydef(result.Kind, result.Keys, result.Href, result.Text, mapPath, result.Description);
+
+    /// <summary>
+    /// Удаляет выбранное имя из всех карт текущего проекта. Подключённые источники не правятся;
+    /// ссылки не переписываются. Открытые карты получают шаг отмены и остаются несохранёнными,
+    /// закрытые пишутся сразу. Индекс ключей перечитывается без сохранения.
+    /// </summary>
+    public async Task DeleteKeyAsync(KeyDefinition key)
+    {
+        var project = _workspace.Project;
+        if (project is null)
+        {
+            return;
+        }
+
+        if (!KeyDefinitionEditor.IsInProject(project, key.SourceMap))
+        {
+            await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"),
+                Loc.T("Msg_KeyDefinedInConnectedProject", key.Key, key.SourceMap));
+            return;
+        }
+
+        foreach (var pane in _documents.Panes.Values.ToList())
+        {
+            if (pane.FilePath is { } path && KeyDefinitionEditor.IsInProject(project, path))
+            {
+                // Недописанный исходник не разобрался — не удаляем ключи из старой модели,
+                // иначе ReloadViews перезапишет несохранённый текст пользователя.
+                if (pane.CommitPendingEdits() is { } error)
+                {
+                    await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"), error);
+                    return;
+                }
+            }
+        }
+
+        var plan = KeyDeletion.Plan(project, key.Key);
+        if (plan.Owners.Count == 0)
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotFoundInProjectMaps", key.Key);
+            return;
+        }
+
+        var usage = KeyReferenceCounter.Count(project, key);
+        var maps = plan.Owners.Select(owner => owner.Document).Distinct().Count();
+        var confirmed = await _ui.Dialogs.ConfirmAsync(Loc.T("Msg_DeleteKey"),
+            Loc.T("Msg_DeleteKeyConfirm", key.Key, maps, usage.Total, usage.KeyRefCount, usage.ConKeyRefCount));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        // Пока пользователь читал подтверждение, карты могли измениться (например, правка модели
+        // без перестройки keyspace): применяем только свежий снимок владельцев.
+        plan = KeyDeletion.Plan(project, key.Key);
+        if (plan.Owners.Count == 0)
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotFoundInProjectMaps", key.Key);
+            return;
+        }
+
+        var openPanes = new Dictionary<DitaDocument, IDocumentView>();
+        foreach (var document in plan.Owners.Select(owner => owner.Document).Distinct().ToList())
+        {
+            var pane = _documents.Panes.Values.FirstOrDefault(candidate => ReferenceEquals(candidate.Document, document));
+            if (pane is null)
+            {
+                continue;
+            }
+
+            pane.PushUndo(Loc.T("Msg_DeleteKey"));
+            openPanes[document] = pane;
+        }
+
+        var result = KeyDeletion.Apply(plan);
+        foreach (var document in result.ChangedDocuments)
+        {
+            if (openPanes.TryGetValue(document, out var pane))
+            {
+                document.IsDirty = true;
+                pane.ReloadViews();
+            }
+            else if (document.FilePath is { } path)
+            {
+                try
+                {
+                    document.Save(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"), ex.Message);
+                }
+            }
+        }
+
+        project.RebuildKeySpace();
+        _documents.RefreshAllTabTitles();
+        _workspace.NotifyKeysChanged();
+        RebuildTree();
+        var remaining = project.ResolveKey(key.Key);
+        _shell.StatusText = remaining is not null
+            ? Loc.T("Msg_Key0StillDefinedIn1", key.Key, remaining.SourceMap)
+            : Loc.T("Msg_Key0Deleted", key.Key);
+    }
 }

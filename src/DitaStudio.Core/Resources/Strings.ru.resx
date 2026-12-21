@@ -5577,6 +5577,30 @@
   <data name="Msg_KeyNotAKeydef" xml:space="preserve">
     <value>Этот ключ определён на topicref, а не на keydef — измените его в исходном коде карты.</value>
   </data>
+  <data name="Btn_DeleteKey" xml:space="preserve">
+    <value>Удалить ключ</value>
+  </data>
+  <data name="Tip_DeleteKey" xml:space="preserve">
+    <value>Удалить выбранный ключ из всех карт проекта (Delete)</value>
+  </data>
+  <data name="Msg_DeleteKey" xml:space="preserve">
+    <value>Удаление ключа</value>
+  </data>
+  <data name="Msg_DeleteKeyConfirm" xml:space="preserve">
+    <value>Ключ «{0}» определён в картах проекта: {1}. На него ссылаются {2} (keyref — {3}, conkeyref — {4}). Ссылки в топиках не будут переписаны и станут неразрешёнными. Удалить имя ключа из всех карт проекта?</value>
+  </data>
+  <data name="Msg_KeyDefinedInConnectedProject" xml:space="preserve">
+    <value>Ключ «{0}» определён в подключённом проекте: {1}. Его определения не редактируются из текущего проекта.</value>
+  </data>
+  <data name="Msg_KeyNotFoundInProjectMaps" xml:space="preserve">
+    <value>В картах текущего проекта нет определения ключа «{0}».</value>
+  </data>
+  <data name="Msg_Key0Deleted" xml:space="preserve">
+    <value>Ключ «{0}» удалён из карт проекта.</value>
+  </data>
+  <data name="Msg_Key0StillDefinedIn1" xml:space="preserve">
+    <value>Ключ «{0}» всё ещё определён другим источником: {1}.</value>
+  </data>
   <data name="Menu_InsertKey" xml:space="preserve">
     <value>Ключ…</value>
   </data>
