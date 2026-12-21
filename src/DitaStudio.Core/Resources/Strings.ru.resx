@@ -5494,7 +5494,7 @@
     <value>Имя ключа</value>
   </data>
   <data name="Key_NameHint" xml:space="preserve">
-    <value>Одно имя или несколько через пробел</value>
+    <value>Одно имя; пробелы заменяются на «_»</value>
   </data>
   <data name="Key_Kind" xml:space="preserve">
     <value>Тип ключа</value>

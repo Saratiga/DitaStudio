@@ -85,4 +85,47 @@ public sealed class KeyDialogFormTests : IDisposable
         Assert.True(form.TryBuild(out var result));
         Assert.Equal("Пояснение", result!.Description);
     }
+
+    [AvaloniaFact]
+    public void Name_NormalizesWhitespaceToOneName_AndShowsCollision()
+    {
+        var project = new DitaProject(_root);
+        project.Scan();
+
+        var form = new KeyDialogForm(project, null, (_, _, _) => Task.FromResult<string?>(null));
+        Named<TextBox>(form.Root, "KeyNameBox").Text = "  Мой   ключ  ";
+        form.SelectKind(KeyKind.Text);
+        Named<TextBox>(form.Root, "KeyValueBox").Text = "Значение";
+        Assert.True(form.TryBuild(out var result));
+        Assert.Equal("Мой_ключ", result!.Keys);
+        Assert.Equal("Мой_ключ", Named<TextBox>(form.Root, "KeyNameBox").Text);
+
+        var collision = new KeyDialogForm(project, null, (_, _, _) => Task.FromResult<string?>(null));
+        Named<TextBox>(collision.Root, "KeyNameBox").Text = "  topic  ";
+        collision.SelectKind(KeyKind.Text);
+        Named<TextBox>(collision.Root, "KeyValueBox").Text = "Значение";
+        Assert.False(collision.TryBuild(out var blocked));
+        Assert.Null(blocked);
+        Assert.True(collision.Error.IsVisible);
+        Assert.Contains("topic", collision.Error.Text);
+
+        var empty = new KeyDialogForm(project, null, (_, _, _) => Task.FromResult<string?>(null));
+        Named<TextBox>(empty.Root, "KeyNameBox").Text = " \t ";
+        Assert.False(empty.TryBuild(out _));
+        Assert.True(empty.Error.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void ExistingKey_MayKeepItsNormalizedName()
+    {
+        var project = new DitaProject(_root);
+        project.Scan();
+        var existing = project.ResolveKey("topic")!;
+        var form = new KeyDialogForm(project, existing, (_, _, _) => Task.FromResult<string?>(null));
+
+        Named<TextBox>(form.Root, "KeyNameBox").Text = "  topic  ";
+        Assert.True(form.TryBuild(out var result));
+        Assert.Equal("topic", result!.Keys);
+        Assert.Equal("topic.dita", result.Href);
+    }
 }

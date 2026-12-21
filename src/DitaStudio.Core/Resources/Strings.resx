@@ -5494,7 +5494,7 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
     <value>Key name</value>
   </data>
   <data name="Key_NameHint" xml:space="preserve">
-    <value>One name, or several separated by spaces</value>
+    <value>One name; whitespace becomes “_”</value>
   </data>
   <data name="Key_Kind" xml:space="preserve">
     <value>Key kind</value>
