@@ -24,12 +24,6 @@ public partial class MapViewModel
             return;
         }
 
-        var result = await _ui.Dialogs.CreateKeyAsync(project);
-        if (result is null)
-        {
-            return;
-        }
-
         var ownerMap = SelectedNode?.Item.MapPath ?? map.FullPath;
         var pane = OpenMapPane(mapPath: ownerMap);
         if (pane is null)
@@ -37,8 +31,20 @@ public partial class MapViewModel
             return;
         }
 
-        pane.CommitPendingEdits();
+        // Недописанный исходник не разобрался — не открываем диалог и не меняем старую модель,
+        // иначе ReloadViews перезапишет несохранённый текст пользователя.
+        if (pane.CommitPendingEdits() is { } error)
+        {
+            await _ui.Dialogs.MessageAsync(Loc.T("Key_DialogTitle"), error);
+            return;
+        }
+
         project.RebuildKeySpace();
+        var result = await _ui.Dialogs.CreateKeyAsync(project);
+        if (result is null)
+        {
+            return;
+        }
 
         var selected = SelectedNode?.Item.Node;
         // Несохранённая правка исходника могла заменить дерево модели — старый выбранный узел уже не в документе.
@@ -77,19 +83,7 @@ public partial class MapViewModel
     public async Task EditKeydefAsync(KeyDefinition key)
     {
         var project = _workspace.Project;
-        if (project is null || key.Source.Parent is null)
-        {
-            return;
-        }
-
-        if (key.Source.Name != "keydef")
-        {
-            _shell.StatusText = Loc.T("Msg_KeyNotAKeydef");
-            return;
-        }
-
-        var result = await _ui.Dialogs.CreateKeyAsync(project, key);
-        if (result is null)
+        if (project is null)
         {
             return;
         }
@@ -100,20 +94,55 @@ public partial class MapViewModel
             return;
         }
 
-        pane.CommitPendingEdits();
-        project.RebuildKeySpace();
-        if (project.Keys.TryGetValue(key.Key, out var current) && !ReferenceEquals(current.Source, key.Source))
+        // Диалог должен получить актуальные поля keydef после несохранённой правки исходника,
+        // а не устаревший снимок дерева. Ошибка разбора исходника тоже отсекается до диалога.
+        if (pane.CommitPendingEdits() is { } error)
         {
-            // Несохранённая правка исходника могла заменить дерево модели — правим актуальный keydef.
-            key = current;
-            if (key.Source.Name != "keydef")
-            {
-                _shell.StatusText = Loc.T("Msg_KeyNotAKeydef");
-                return;
-            }
+            await _ui.Dialogs.MessageAsync(Loc.T("Key_EditTitle"), error);
+            return;
         }
 
-        if (KeyDefinitionEditor.FindConflict(project, result.Keys, key.Source, key.Key) is not null)
+        project.RebuildKeySpace();
+        if (!project.Keys.TryGetValue(key.Key, out var current))
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotFoundInProjectMaps", key.Key);
+            return;
+        }
+
+        if (current.Source.Name != "keydef")
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotAKeydef");
+            return;
+        }
+
+        var result = await _ui.Dialogs.CreateKeyAsync(project, current);
+        if (result is null)
+        {
+            return;
+        }
+
+        // Пока диалог был открыт, ключ могли переименовать/удалить или заменить tree в исходнике.
+        // Повторно переносим отложенный ввод, разрешаем keydef заново и лишь затем проверяем конфликт.
+        if (pane.CommitPendingEdits() is { } dialogError)
+        {
+            await _ui.Dialogs.MessageAsync(Loc.T("Key_EditTitle"), dialogError);
+            return;
+        }
+
+        project.RebuildKeySpace();
+        if (!project.Keys.TryGetValue(key.Key, out current))
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotFoundInProjectMaps", key.Key);
+            return;
+        }
+
+        if (current.Source.Name != "keydef")
+        {
+            _shell.StatusText = Loc.T("Msg_KeyNotAKeydef");
+            return;
+        }
+
+        if (KeyDefinitionEditor.FindConflict(project, result.Keys, current.Source, current.Key) is not null)
         {
             await _ui.Dialogs.MessageAsync(Loc.T("Key_EditTitle"), Loc.T("Key_NameTaken", result.Keys));
             return;
@@ -121,7 +150,7 @@ public partial class MapViewModel
 
         pane.PushUndo(Loc.T("Msg_EditKey"));
 
-        KeyDefinitionEditor.ApplyDialogEdit(key, result.Keys, result.Kind, result.Href, result.Text, result.Description);
+        KeyDefinitionEditor.ApplyDialogEdit(current, result.Keys, result.Kind, result.Href, result.Text, result.Description);
 
         AfterMapEdit(pane);
         project.RebuildKeySpace();
@@ -168,6 +197,11 @@ public partial class MapViewModel
                     return;
                 }
             }
+        }
+
+        if (!await ReloadDiscardedClosedMapsAsync(project))
+        {
+            return;
         }
 
         var plan = KeyDeletion.Plan(project, key.Key);
@@ -294,6 +328,48 @@ public partial class MapViewModel
 
     /// <summary>XML документа и признак несохранённости до начала удаления — для отката.</summary>
     private sealed record KeyDeleteSnapshot(string Xml, bool IsDirty);
+
+    /// <summary>
+    /// У закрытой карты в кэше проекта могли остаться несохранённые правки (вкладку закрыли
+    /// с «Нет», если очистка кэша не сработала). Удаление не имеет права записывать их на диск:
+    /// перечитываем такую карту с диска, а при ошибке чтения отказываемся от удаления.
+    /// </summary>
+    private async Task<bool> ReloadDiscardedClosedMapsAsync(DitaProject project)
+    {
+        var reloaded = false;
+        foreach (var file in project.Maps.ToList())
+        {
+            var document = project.TryGetDocument(file.FullPath);
+            if (document is null || !document.IsDirty)
+            {
+                continue;
+            }
+
+            if (_documents.Panes.Values.Any(pane => ReferenceEquals(pane.Document, document)))
+            {
+                continue;
+            }
+
+            try
+            {
+                document.Reload();
+                reloaded = true;
+            }
+            catch (Exception ex)
+            {
+                await _ui.Dialogs.MessageAsync(Loc.T("Msg_DeleteKey"), ex.Message);
+                return false;
+            }
+        }
+
+        if (reloaded)
+        {
+            project.RebuildKeySpace();
+            _workspace.NotifyKeysChanged();
+        }
+
+        return true;
+    }
 
     /// <summary>Возвращает документ к снимку до удаления: дерево, DOCTYPE и признак несохранённости.</summary>
     private static void RestoreKeyDeleteSnapshot(DitaDocument document, KeyDeleteSnapshot snapshot)

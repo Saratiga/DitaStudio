@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
@@ -24,6 +25,7 @@ public sealed class MapViewModelKeysTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "DitaStudioMapKeysVm", Guid.NewGuid().ToString("N"));
     private readonly string _mapPath;
     private readonly FakeDialogs _dialogs = new();
+    private readonly ShellState _shell = new();
     private readonly Workspace _workspace = new();
     private readonly DocumentsViewModel _documents;
     private readonly MapViewModel _map;
@@ -44,6 +46,13 @@ public sealed class MapViewModelKeysTests : IDisposable
               </topicmeta>
             </keydef>
             <keydef keys="other" href="topic.dita"><topicmeta><shortdesc>Другой</shortdesc></topicmeta></keydef>
+            <keydef keys="kwonly" href="topic.dita"><topicmeta><keywords><keyword>Только keyword</keyword></keywords></topicmeta></keydef>
+            <keydef keys="both" href="topic.dita">
+              <topicmeta>
+                <navtitle>Заголовок для KeyText</navtitle>
+                <keywords><keyword>Ключевое слово</keyword></keywords>
+              </topicmeta>
+            </keydef>
             </map>
             """);
         File.WriteAllText(Path.Combine(_root, "topic.dita"),
@@ -56,9 +65,8 @@ public sealed class MapViewModelKeysTests : IDisposable
             new AvaloniaUiPlatform(),
             pdf,
             (project, document) => new DocumentView(project, document, pdf));
-        var shell = new ShellState();
         var hooks = new ShellHooks();
-        var context = new ShellContext(shell, _workspace, services, hooks);
+        var context = new ShellContext(_shell, _workspace, services, hooks);
         _documents = new DocumentsViewModel(context);
         var search = new SearchViewModel(context, _documents);
         var fileOps = new ProjectFileOperations(context, _documents);
@@ -86,6 +94,16 @@ public sealed class MapViewModelKeysTests : IDisposable
 
     private static T Named<T>(Control root, string name) where T : Control =>
         root.GetLogicalDescendants().OfType<T>().Single(c => c.Name == name);
+
+    private static Window OpenSourceEditor(DocumentView pane, out XmlSourceEditor editor)
+    {
+        var window = new Window { Width = 900, Height = 600, Content = pane };
+        window.Show();
+        pane.Mode = EditorMode.Source;
+        Dispatcher.UIThread.RunJobs();
+        editor = window.GetVisualDescendants().OfType<XmlSourceEditor>().Single();
+        return window;
+    }
 
     [AvaloniaFact]
     public async Task AddKeydef_Collision_ShowsMessage_AndLeavesDocumentAndUndoUnchanged()
@@ -301,6 +319,332 @@ public sealed class MapViewModelKeysTests : IDisposable
         Assert.Empty(_dialogs.Messages);
     }
 
+    [AvaloniaFact]
+    public async Task EditKeydef_AfterPendingSourceFieldChanges_LoadsFreshValuesAndKeepsThemOnRename()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        var host = OpenSourceEditor(pane, out var editor);
+        try
+        {
+            var key = project.ResolveKey("a")!;
+            var source = editor.Text;
+            Assert.Contains("keys=\"a b\" href=\"topic.dita\"", source);
+            editor.Text = source
+                .Replace("keys=\"a b\" href=\"topic.dita\"", "keys=\"a b\" href=\"fresh.dita\"")
+                .Replace("<shortdesc>Описание</shortdesc>", "<shortdesc>Новое описание из исходника</shortdesc>")
+                .Replace("<navtitle>Заголовок ссылки</navtitle>", "<navtitle>Новый заголовок из исходника</navtitle>");
+            Dispatcher.UIThread.RunJobs();
+
+            _dialogs.BuildResult = (dialogProject, existing) =>
+            {
+                Assert.NotNull(existing);
+                var form = new KeyDialogForm(dialogProject, existing, (_, _, _) => Task.FromResult<string?>(null));
+                Named<TextBox>(form.Root, "KeyNameBox").Text = "renamed";
+                Assert.True(form.TryBuild(out var built));
+                return built;
+            };
+
+            await _map.EditKeydefAsync(key);
+
+            var shown = _dialogs.LastExisting!;
+            Assert.NotSame(key.Source, shown.Source);
+            Assert.Equal("fresh.dita", shown.Href);
+            Assert.Equal("Новый заголовок из исходника", shown.KeyText);
+            Assert.Equal("Новое описание из исходника", shown.Description);
+            var updated = project.ResolveKey("renamed")!;
+            Assert.Null(project.ResolveKey("a"));
+            Assert.Equal("fresh.dita", updated.Href);
+            Assert.Equal("peer", updated.Scope);
+            Assert.Equal("dita", updated.Format);
+            var meta = updated.Source.FirstElement("topicmeta")!;
+            Assert.Equal("Новый заголовок из исходника", meta.FirstElement("navtitle")!.InnerText);
+            Assert.Equal("Новое описание из исходника", meta.FirstElement("shortdesc")!.InnerText);
+            Assert.Equal("Текст ключа", meta.FirstElement("keywords")!.FirstElement("keyword")!.InnerText);
+            Assert.True(pane.Undo.CanUndo);
+            Assert.Empty(_dialogs.Messages);
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EditKeydef_AfterPendingSourceRenamedKey_AbortsBeforeDialogWithMissingStatus()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        var host = OpenSourceEditor(pane, out var editor);
+        try
+        {
+            var key = project.ResolveKey("a")!;
+            var pending = editor.Text.Replace("keys=\"a b\"", "keys=\"renamed b\"");
+            editor.Text = pending;
+            Dispatcher.UIThread.RunJobs();
+            _dialogs.NextKey = new KeyCreateResult("othername", KeyKind.Topic, "topic.dita", "Заголовок", "Описание");
+
+            await _map.EditKeydefAsync(key);
+
+            Assert.Equal(0, _dialogs.CreateKeyCalls);
+            Assert.Null(project.ResolveKey("a"));
+            Assert.NotNull(project.ResolveKey("renamed"));
+            Assert.Equal(Loc.T("Msg_KeyNotFoundInProjectMaps", "a"), _shell.StatusText);
+            Assert.Equal(pending, editor.Text);
+            Assert.Equal(Loc.T("Doc_SourceEdit"), pane.Undo.NextUndoDescription);
+            Assert.Empty(_dialogs.Messages);
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EditKeydef_AfterPendingSourceRemovedKey_AbortsBeforeDialogAndKeepsPendingEdit()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        var host = OpenSourceEditor(pane, out var editor);
+        try
+        {
+            var key = project.ResolveKey("a")!;
+            var pending = editor.Text.Replace("keys=\"a b\"", "keys=\"b\"");
+            editor.Text = pending;
+            Dispatcher.UIThread.RunJobs();
+            var dirtyBefore = pane.Document.IsDirty;
+            _dialogs.NextKey = new KeyCreateResult("othername", KeyKind.Topic, "topic.dita", "Заголовок", "Описание");
+
+            await _map.EditKeydefAsync(key);
+
+            Assert.Equal(0, _dialogs.CreateKeyCalls);
+            Assert.Null(project.ResolveKey("a"));
+            Assert.NotNull(project.ResolveKey("b"));
+            Assert.Equal(Loc.T("Msg_KeyNotFoundInProjectMaps", "a"), _shell.StatusText);
+            Assert.Equal(pending, editor.Text);
+            Assert.Equal(dirtyBefore, pane.Document.IsDirty);
+            Assert.Equal(Loc.T("Doc_SourceEdit"), pane.Undo.NextUndoDescription);
+            Assert.Empty(_dialogs.Messages);
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EditKeydef_AfterPendingSourceTurnedKeyIntoNonKeydef_AbortsBeforeDialog()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        var host = OpenSourceEditor(pane, out var editor);
+        try
+        {
+            var key = project.ResolveKey("a")!;
+            var source = editor.Text;
+            var start = source.IndexOf("<keydef keys=\"a b\"", StringComparison.Ordinal);
+            var end = source.IndexOf("</keydef>", start, StringComparison.Ordinal);
+            Assert.True(start >= 0 && end > start);
+            var pending = source[..start] + source[start..end].Replace("<keydef", "<topicref") + "</topicref>" +
+                          source[(end + "</keydef>".Length)..];
+            editor.Text = pending;
+            Dispatcher.UIThread.RunJobs();
+            _dialogs.NextKey = new KeyCreateResult("othername", KeyKind.Topic, "topic.dita", "Заголовок", "Описание");
+
+            await _map.EditKeydefAsync(key);
+
+            Assert.Equal(0, _dialogs.CreateKeyCalls);
+            Assert.Equal(Loc.T("Msg_KeyNotAKeydef"), _shell.StatusText);
+            Assert.Equal(pending, editor.Text);
+            Assert.Equal(Loc.T("Doc_SourceEdit"), pane.Undo.NextUndoDescription);
+            Assert.Empty(_dialogs.Messages);
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AddKeydef_WithUnparsablePendingSource_ShowsErrorAndKeepsUserText()
+    {
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        var host = OpenSourceEditor(pane, out var editor);
+        try
+        {
+            var invalid = "<map><title>К</title><keydef keys=\"a b\"></map>";
+            editor.Text = invalid;
+            Dispatcher.UIThread.RunJobs();
+            var before = pane.Document.ToXmlString();
+            var dirtyBefore = pane.Document.IsDirty;
+            var statusBefore = _shell.StatusText;
+            var keysBefore = _workspace.Project!.Keys.Keys.OrderBy(key => key, StringComparer.Ordinal).ToArray();
+            _dialogs.NextKey = new KeyCreateResult("newkey", KeyKind.Text, null, "Значение");
+
+            await _map.AddKeydefCommand.ExecuteAsync(null);
+
+            Assert.Equal(0, _dialogs.CreateKeyCalls);
+            Assert.Equal(invalid, editor.Text);
+            Assert.Equal(before, pane.Document.ToXmlString());
+            Assert.Equal(dirtyBefore, pane.Document.IsDirty);
+            Assert.Equal(statusBefore, _shell.StatusText);
+            Assert.Equal(keysBefore, _workspace.Project.Keys.Keys.OrderBy(key => key, StringComparer.Ordinal).ToArray());
+            Assert.False(pane.Undo.CanUndo);
+            var message = Assert.Single(_dialogs.Messages);
+            Assert.Equal(Loc.T("Key_DialogTitle"), message.Title);
+            Assert.False(string.IsNullOrWhiteSpace(message.Message));
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EditKeydef_WithUnparsablePendingSource_ShowsErrorAndKeepsUserText()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        var host = OpenSourceEditor(pane, out var editor);
+        try
+        {
+            var key = project.ResolveKey("a")!;
+            var invalid = "<map><title>К</title><keydef keys=\"a b\"></map>";
+            editor.Text = invalid;
+            Dispatcher.UIThread.RunJobs();
+            var before = pane.Document.ToXmlString();
+            var dirtyBefore = pane.Document.IsDirty;
+            var statusBefore = _shell.StatusText;
+            _dialogs.NextKey = new KeyCreateResult("renamed", KeyKind.Topic, "topic.dita", "Заголовок", "Описание");
+
+            await _map.EditKeydefAsync(key);
+
+            Assert.Equal(0, _dialogs.CreateKeyCalls);
+            Assert.Equal(invalid, editor.Text);
+            Assert.Equal(before, pane.Document.ToXmlString());
+            Assert.Equal(dirtyBefore, pane.Document.IsDirty);
+            Assert.Equal(statusBefore, _shell.StatusText);
+            Assert.NotNull(project.ResolveKey("a"));
+            Assert.Null(project.ResolveKey("renamed"));
+            Assert.False(pane.Undo.CanUndo);
+            var message = Assert.Single(_dialogs.Messages);
+            Assert.Equal(Loc.T("Key_EditTitle"), message.Title);
+            Assert.False(string.IsNullOrWhiteSpace(message.Message));
+        }
+        finally
+        {
+            host.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EditKeydef_TopicKeywordOnly_LoadsEffectiveTextAndChangesVisibleKeyText()
+    {
+        var project = _workspace.Project!;
+        _documents.OpenDocument(_mapPath);
+        Dispatcher.UIThread.RunJobs();
+        var key = project.ResolveKey("kwonly")!;
+        Assert.Equal("Только keyword", key.KeyText);
+        var form = new KeyDialogForm(project, key, (_, _, _) => Task.FromResult<string?>(null));
+        var link = Named<TextBox>(form.Root, "LinkTextBox");
+        Assert.Equal("Только keyword", link.Text);
+        link.Text = "Новый видимый текст";
+        Assert.True(form.TryBuild(out var result));
+        _dialogs.NextKey = result;
+
+        await _map.EditKeydefAsync(key);
+
+        var updated = project.ResolveKey("kwonly")!;
+        Assert.Equal("Новый видимый текст", updated.KeyText);
+        var meta = updated.Source.FirstElement("topicmeta")!;
+        Assert.Equal("Новый видимый текст", meta.FirstElement("navtitle")!.InnerText);
+        Assert.Equal("Только keyword", meta.FirstElement("keywords")!.FirstElement("keyword")!.InnerText);
+    }
+
+    [AvaloniaFact]
+    public async Task EditKeydef_TopicWithDistinctNavTitleAndKeyword_ChangesVisibleKeyText()
+    {
+        var project = _workspace.Project!;
+        _documents.OpenDocument(_mapPath);
+        Dispatcher.UIThread.RunJobs();
+        var key = project.ResolveKey("both")!;
+        Assert.Equal("Заголовок для KeyText", key.KeyText);
+        var form = new KeyDialogForm(project, key, (_, _, _) => Task.FromResult<string?>(null));
+        var link = Named<TextBox>(form.Root, "LinkTextBox");
+        Assert.Equal("Заголовок для KeyText", link.Text);
+        // Прежний короткий путь считал совпадение с keyword неизменённым и не менял видимый текст.
+        link.Text = "Ключевое слово";
+        Assert.True(form.TryBuild(out var result));
+        _dialogs.NextKey = result;
+
+        await _map.EditKeydefAsync(key);
+
+        var updated = project.ResolveKey("both")!;
+        Assert.Equal("Ключевое слово", updated.KeyText);
+        var meta = updated.Source.FirstElement("topicmeta")!;
+        Assert.Equal("Ключевое слово", meta.FirstElement("navtitle")!.InnerText);
+        Assert.Equal("Ключевое слово", meta.FirstElement("keywords")!.FirstElement("keyword")!.InnerText);
+    }
+
+    [AvaloniaFact]
+    public async Task DeleteKey_AfterClosingMapWithDiscardedEdits_WritesDiskContentWithoutDiscardedEdit()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        Dispatcher.UIThread.RunJobs();
+        pane.Document.Root.FirstElement("title")!.SetText("Несохранённая правка");
+        pane.Document.IsDirty = true;
+        pane.ReloadViews();
+        var tab = _documents.Tabs.Single(candidate => ReferenceEquals(candidate.Pane, pane));
+        _dialogs.AskResult = AskResult.No;
+
+        await _documents.CloseTabAsync(tab);
+
+        Assert.False(pane.Document.IsDirty);
+        Assert.DoesNotContain("Несохранённая правка", pane.Document.ToXmlString());
+        var key = project.ResolveKey("a")!;
+        _dialogs.ConfirmResult = true;
+        await _map.DeleteKeyAsync(key);
+
+        var disk = DitaDocument.Parse(File.ReadAllText(_mapPath));
+        Assert.DoesNotContain("Несохранённая правка", File.ReadAllText(_mapPath));
+        Assert.Equal("К", disk.Root.FirstElement("title")!.InnerText);
+        Assert.DoesNotContain(disk.Root.DescendantsAndSelf(),
+            node => (node.GetAttribute("keys") ?? string.Empty).Split(' ').Contains("a"));
+        Assert.Contains(disk.Root.Descendants(),
+            node => node.Name == "keydef" && node.GetAttribute("keys") == "other");
+        Assert.Equal("b", disk.Root.Descendants()
+            .Single(node => node.Name == "keydef" && (node.GetAttribute("keys") ?? string.Empty).Split(' ').Contains("b"))
+            .GetAttribute("keys"));
+        Assert.Empty(_dialogs.Messages);
+    }
+
+    [AvaloniaFact]
+    public async Task DeleteKey_WhenClosedCachedMapIsDirty_ReloadsDiskBeforeDeleting()
+    {
+        var project = _workspace.Project!;
+        var pane = (DocumentView)_documents.OpenDocument(_mapPath)!;
+        Dispatcher.UIThread.RunJobs();
+        var cached = project.TryGetDocument(_mapPath)!;
+        Assert.Same(pane.Document, cached);
+        var key = project.ResolveKey("a")!;
+        _dialogs.AskResult = AskResult.No;
+        await _documents.CloseTabAsync(_documents.Tabs.Single(tab => ReferenceEquals(tab.Pane, pane)));
+
+        // Имитируем всё ещё dirty-кэш закрытой карты (например, оставшийся от прерванного пути отказа).
+        cached.Root.FirstElement("title")!.SetText("Правка только в кэше");
+        cached.IsDirty = true;
+        _dialogs.ConfirmResult = true;
+        await _map.DeleteKeyAsync(key);
+
+        var disk = DitaDocument.Parse(File.ReadAllText(_mapPath));
+        Assert.Equal("К", disk.Root.FirstElement("title")!.InnerText);
+        Assert.DoesNotContain("Правка только в кэше", File.ReadAllText(_mapPath));
+        Assert.DoesNotContain(disk.Root.DescendantsAndSelf(),
+            node => (node.GetAttribute("keys") ?? string.Empty).Split(' ').Contains("a"));
+        Assert.Empty(_dialogs.Messages);
+    }
+
     private sealed class ShellState : IShellState
     {
         public string StatusText { get; set; } = string.Empty;
@@ -331,10 +675,24 @@ public sealed class MapViewModelKeysTests : IDisposable
     {
         public KeyCreateResult? NextKey { get; set; }
 
+        public Func<DitaProject, KeyDefinition?, KeyCreateResult?>? BuildResult { get; set; }
+
+        public int CreateKeyCalls { get; private set; }
+
+        public KeyDefinition? LastExisting { get; private set; }
+
+        public AskResult AskResult { get; set; } = AskResult.Cancel;
+
+        public bool ConfirmResult { get; set; }
+
         public List<(string Title, string Message)> Messages { get; } = new();
 
-        public Task<KeyCreateResult?> CreateKeyAsync(DitaProject project, KeyDefinition? existing = null) =>
-            Task.FromResult(NextKey);
+        public Task<KeyCreateResult?> CreateKeyAsync(DitaProject project, KeyDefinition? existing = null)
+        {
+            CreateKeyCalls++;
+            LastExisting = existing;
+            return Task.FromResult(BuildResult is null ? NextKey : BuildResult(project, existing));
+        }
 
         public Task MessageAsync(string title, string message)
         {
@@ -342,10 +700,10 @@ public sealed class MapViewModelKeysTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(false);
+        public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(ConfirmResult);
 
         public Task<AskResult> AskAsync(string title, string message, AskButtons buttons, AskIcon icon = AskIcon.Question) =>
-            Task.FromResult(AskResult.Cancel);
+            Task.FromResult(AskResult);
 
         public Task<T?> PickOneAsync<T>(string title, string prompt, IReadOnlyList<T> items, Func<T, string> display)
             where T : class => Task.FromResult<T?>(null);

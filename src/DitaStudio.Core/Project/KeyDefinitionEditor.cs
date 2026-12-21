@@ -107,6 +107,19 @@ public static class KeyDefinitionEditor
     }
 
     /// <summary>
+    /// Переименовывает выбранный токен; если старого токена нет, а имя действительно меняется,
+    /// бросает исключение до любых изменений узла. Совпадение старого и нового имени — законный no-op.
+    /// </summary>
+    private static void EnsureTokenRenamed(DitaNode node, string oldKey, string normalized)
+    {
+        if (!RenameToken(node, oldKey, normalized)
+            && !string.Equals(oldKey, normalized, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"В @keys узла нет прежнего имени ключа «{oldKey}».");
+        }
+    }
+
+    /// <summary>
     /// Применяет результат диалога к тому же keydef: имя меняет только свой токен, поля типа
     /// обновляют href/scope/format, navtitle/shortdesc/keyword — соответствующие листья topicmeta.
     /// keyscope, id, linktext, othermeta и прочие данные не удаляются.
@@ -120,7 +133,7 @@ public static class KeyDefinitionEditor
             throw new ArgumentException("Имя ключа пустое после нормализации.", nameof(newKey));
         }
 
-        RenameToken(node, oldKey, normalized);
+        EnsureTokenRenamed(node, oldKey, normalized);
         var desired = KeyDefinition.CreateKeydef(kind, normalized, href, text, mapPath, description);
         foreach (var attribute in new[] { "href", "scope", "format" })
         {
@@ -154,7 +167,7 @@ public static class KeyDefinitionEditor
         }
 
         var node = key.Source;
-        RenameToken(node, key.Key, normalized);
+        EnsureTokenRenamed(node, key.Key, normalized);
         var desired = KeyDefinition.CreateKeydef(kind, normalized, href, text, key.SourceMap, description);
         var desiredMeta = desired.FirstElement("topicmeta");
         if (kind != KeyKind.Text && !SameText(key.Href, href))
@@ -166,12 +179,11 @@ public static class KeyDefinitionEditor
             }
         }
 
-        // Для топика «текст ссылки» — navtitle; совпадение с keyword тоже считаем неизменённым
-        // (так его показывали прежние версии диалога), чтобы переименование не переписывало navtitle.
+        // Для топика «текст ссылки» — navtitle, и KeyDefinition.KeyText для ссылки на топик тоже
+        // предпочитает navtitle: сравниваем ровно тот видимый текст, который загрузил диалог.
         var textChanged = kind switch
         {
-            KeyKind.Topic => !SameText(NavTitleOf(node), text) && !SameText(key.KeyText, text),
-            KeyKind.Text or KeyKind.External => !SameText(key.KeyText, text),
+            KeyKind.Topic or KeyKind.Text or KeyKind.External => !SameText(key.KeyText, text),
             _ => false
         };
         var descriptionChanged = !SameText(key.Description, description);
@@ -206,12 +218,6 @@ public static class KeyDefinitionEditor
 
     private static bool SameText(string? left, string? right) =>
         string.Equals((left ?? string.Empty).Trim(), (right ?? string.Empty).Trim(), StringComparison.Ordinal);
-
-    private static string? NavTitleOf(DitaNode node)
-    {
-        var title = node.FirstElement("topicmeta")?.FirstElement("navtitle")?.InnerText.Trim();
-        return string.IsNullOrEmpty(title) ? null : title;
-    }
 
     private static DitaNode EnsureTopicMeta(DitaNode node)
     {

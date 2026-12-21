@@ -40,7 +40,11 @@ public sealed class KeyDefinition
 
     public string? Format { get; }
 
-    /// <summary>Текст ключа из topicmeta/keywords/keyword — подставляется вместо keyref.</summary>
+    /// <summary>
+    /// Видимый текст ключа, подставляемый вместо keyref. Для ссылки на топик это navtitle
+    /// (как в диалоге), а при его отсутствии — keywords/keyword; для остальных ключей keyword
+    /// важнее запасного navtitle.
+    /// </summary>
     public string? KeyText
     {
         get
@@ -48,16 +52,26 @@ public sealed class KeyDefinition
             var meta = Source.FirstElement("topicmeta");
             var keywords = meta?.FirstElement("keywords");
             var keyword = keywords?.FirstElement("keyword");
-            var text = keyword?.InnerText.Trim();
-            if (!string.IsNullOrEmpty(text))
+            var keywordText = keyword?.InnerText.Trim();
+            var navTitle = meta?.FirstElement("navtitle")?.InnerText.Trim();
+            if (IsTopicLink && !string.IsNullOrEmpty(navTitle))
             {
-                return text;
+                return navTitle;
             }
 
-            var navtitle = meta?.FirstElement("navtitle")?.InnerText.Trim();
-            return string.IsNullOrEmpty(navtitle) ? null : navtitle;
+            if (!string.IsNullOrEmpty(keywordText))
+            {
+                return keywordText;
+            }
+
+            return string.IsNullOrEmpty(navTitle) ? null : navTitle;
         }
     }
+
+    /// <summary>Тот же признак, по которому <see cref="KeyDefinitionEditor.KindOf"/> относит ключ к Topic.</summary>
+    private bool IsTopicLink =>
+        !string.IsNullOrEmpty(Href) && Scope != "external" &&
+        Format is not ("png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp");
 
     /// <summary>Описание ключа из topicmeta/shortdesc — показывается под именем ключа.</summary>
     public string? Description

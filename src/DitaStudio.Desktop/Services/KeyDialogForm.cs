@@ -247,8 +247,8 @@ public sealed class KeyDialogForm
                 break;
             case KeyKind.Topic:
                 _topicPath.Text = existing.Href ?? string.Empty;
-                // «Текст ссылки» топика — это navtitle (как и в CreateKeydef для Topic), а не keyword/KeyText.
-                _linkText.Text = existing.Source.FirstElement("topicmeta")?.FirstElement("navtitle")?.InnerText.Trim() ?? string.Empty;
+                // «Текст ссылки» топика — эффективный KeyText: navtitle, а при его отсутствии keyword.
+                _linkText.Text = existing.KeyText ?? string.Empty;
                 break;
             case KeyKind.External:
                 _url.Text = existing.Href ?? string.Empty;

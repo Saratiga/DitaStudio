@@ -175,6 +175,13 @@ public partial class DocumentsViewModel : ObservableObject, IDocumentHost
                 await _ui.Dialogs.MessageAsync(Loc.T("Msg_Save"), error ?? Loc.T("Msg_CouldNotSaveTheFile"));
                 return;
             }
+
+            if (answer == AskResult.No)
+            {
+                // «Нет» — отказ от правок: в кэше проекта не должен оставаться dirty-документ,
+                // иначе следующая операция (например, удаление ключа) сохранит отброшенное на диск.
+                DiscardCachedEdits(tab, pane);
+            }
         }
 
         // Сохранено или пользователь отказался от правок — копия для восстановления не нужна.
@@ -188,6 +195,30 @@ public partial class DocumentsViewModel : ObservableObject, IDocumentHost
 
         // Вкладка оболочки может держать тяжёлые ресурсы (встроенный браузер предпросмотра).
         (pane as IDisposable)?.Dispose();
+    }
+
+    private void DiscardCachedEdits(TabViewModel tab, IDocumentView pane)
+    {
+        var owner = tab.Project ?? _workspace.ProjectOf(tab.FullPath) ?? _workspace.Project;
+        if (owner is null)
+        {
+            return;
+        }
+
+        try
+        {
+            pane.Document.Reload();
+        }
+        catch (Exception)
+        {
+            // Файл на диске уже не читается — убираем dirty-снимок из кэша, чтобы его нельзя
+            // было случайно записать обратно поверх повреждённого/удалённого файла.
+            owner.Invalidate(tab.FullPath);
+        }
+
+        owner.RebuildKeySpace();
+        _workspace.NotifyKeysChanged();
+        _hooks.RefreshMapTree?.Invoke();
     }
 
     [RelayCommand]

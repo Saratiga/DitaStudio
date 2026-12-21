@@ -55,6 +55,18 @@ internal static partial class CoreChecks
                   </topicmeta>
                 </keydef>
                 <keydef keys="plain"><topicmeta><keywords><keyword>Просто текст</keyword></keywords></topicmeta></keydef>
+                <keydef keys="stale" href="topic.dita" scope="peer" format="dita">
+                  <topicmeta><navtitle>Старый заголовок</navtitle><shortdesc>Старое описание</shortdesc>
+                    <keywords><keyword>Старый текст</keyword></keywords><linktext>Старая ссылка</linktext>
+                    <othermeta name="custom" content="keep"/></topicmeta>
+                </keydef>
+                <keydef keys="kwonly-topic" href="topic.dita">
+                  <topicmeta><keywords><keyword>Только keyword</keyword></keywords></topicmeta>
+                </keydef>
+                <keydef keys="both-topic" href="topic.dita">
+                  <topicmeta><navtitle>Видимый заголовок</navtitle><shortdesc>Описание both</shortdesc>
+                    <keywords><keyword>Скрытый keyword</keyword></keywords></topicmeta>
+                </keydef>
                 </map>
                 """);
             File.WriteAllText(Path.Combine(root, "topic.dita"),
@@ -152,13 +164,111 @@ internal static partial class CoreChecks
                 "смена изображения обновляет href и format по расширению");
 
             var legacy = project.Keys["legacy"];
+            Check(legacy.KeyText == "Отдельный заголовок",
+                "для ссылки на топик KeyText предпочитает navtitle отдельному keyword");
+            var legacyVisibleBefore = legacy.KeyText;
             KeyDefinitionEditor.ApplyDialogEdit(legacy, "legacy", KeyKind.Topic, "topic.dita",
                 "Текст ключа legacy", null);
             var legacyMeta = legacy.Source.FirstElement("topicmeta")!;
-            Check(legacyMeta.FirstElement("navtitle")!.InnerText == "Отдельный заголовок",
-                "совпадение текста с keyword не переписывает отдельный navtitle");
+            Check(legacyMeta.FirstElement("navtitle")!.InnerText == "Текст ключа legacy",
+                "новый видимый текст ссылки записывается в navtitle даже при совпадении с отдельным keyword");
             Check(legacyMeta.FirstElement("keywords")!.FirstElement("keyword")!.InnerText == "Текст ключа legacy",
                 "keyword сохранён рядом с отдельным navtitle");
+            project.RebuildKeySpace();
+            Check(legacyVisibleBefore == "Отдельный заголовок" && project.ResolveKey("legacy")?.KeyText == "Текст ключа legacy",
+                "изменение текста ссылки меняет видимый KeyText, а не только скрытый лист");
+
+            var keywordOnly = project.ResolveKey("kwonly-topic")!;
+            Check(keywordOnly.KeyText == "Только keyword", "topic только с keyword показывает его как KeyText");
+            KeyDefinitionEditor.ApplyDialogEdit(keywordOnly, "kwonly-topic", KeyKind.Topic, "topic.dita",
+                "Новый видимый текст", null);
+            project.RebuildKeySpace();
+            var keywordOnlyUpdated = project.ResolveKey("kwonly-topic")!;
+            var keywordOnlyMeta = keywordOnlyUpdated.Source.FirstElement("topicmeta")!;
+            Check(keywordOnlyUpdated.KeyText == "Новый видимый текст",
+                "topic только с keyword после правки текста ссылки показывает новый KeyText");
+            Check(keywordOnlyMeta.FirstElement("navtitle")!.InnerText == "Новый видимый текст",
+                "новый текст ссылки topic записан в navtitle");
+            Check(keywordOnlyMeta.FirstElement("keywords")!.FirstElement("keyword")!.InnerText == "Только keyword",
+                "исходный keyword topic сохранён при изменении текста ссылки");
+
+            var both = project.ResolveKey("both-topic")!;
+            Check(both.KeyText == "Видимый заголовок",
+                "при разных navtitle и keyword KeyText topic берёт navtitle — то же, что показывает диалог");
+            KeyDefinitionEditor.ApplyDialogEdit(both, "both-topic", KeyKind.Topic, "topic.dita",
+                "Скрытый keyword", "Описание both");
+            project.RebuildKeySpace();
+            var bothUpdated = project.ResolveKey("both-topic")!;
+            var bothMeta = bothUpdated.Source.FirstElement("topicmeta")!;
+            Check(bothUpdated.KeyText == "Скрытый keyword",
+                "ввод текста, совпавшего с отдельным keyword, меняет видимый KeyText topic");
+            Check(bothMeta.FirstElement("navtitle")!.InnerText == "Скрытый keyword",
+                "совпавший с keyword текст всё равно записан в navtitle topic");
+            Check(bothMeta.FirstElement("keywords")!.FirstElement("keyword")!.InnerText == "Скрытый keyword",
+                "отдельный keyword topic сохранён при правке navtitle");
+
+            var stale = project.ResolveKey("stale")!;
+            var staleDoc = project.TryGetDocument(mapPath)!;
+            var staleBefore = staleDoc.ToXmlString();
+            var staleThrew = false;
+            try
+            {
+                KeyDefinitionEditor.ApplyEdit(stale.Source, mapPath, "missing", "new-name",
+                    KeyKind.Topic, "other.dita", "Новый заголовок", "Новое описание");
+            }
+            catch (InvalidOperationException)
+            {
+                staleThrew = true;
+            }
+
+            Check(staleThrew, "ApplyEdit отказывает, если старого токена нет и имя фактически меняется");
+            Check(staleDoc.ToXmlString() == staleBefore,
+                "неудачное переименование в ApplyEdit не меняет href, атрибуты и topicmeta");
+
+            var noncanonicalThrew = false;
+            try
+            {
+                KeyDefinitionEditor.ApplyEdit(stale.Source, mapPath, " stale ", "new-name",
+                    KeyKind.Topic, "other.dita", "Новый заголовок", "Новое описание");
+            }
+            catch (InvalidOperationException)
+            {
+                noncanonicalThrew = true;
+            }
+
+            Check(noncanonicalThrew && staleDoc.ToXmlString() == staleBefore,
+                "ApplyEdit с неканоническим старым именем не переименовывает и не переписывает узел частично");
+
+            // Прежний токен исчез из узла до вызова диалоговой правки: тот же предохранитель
+            // должен сработать и на пути ApplyDialogEdit (без изменения типа и со сменой типа).
+            stale.Source.SetAttribute("keys", "moved");
+            var movedBefore = staleDoc.ToXmlString();
+            var dialogSameKindThrew = false;
+            try
+            {
+                KeyDefinitionEditor.ApplyDialogEdit(stale, "new-name", KeyKind.Topic, "other.dita",
+                    "Новый заголовок", "Новое описание");
+            }
+            catch (InvalidOperationException)
+            {
+                dialogSameKindThrew = true;
+            }
+
+            Check(dialogSameKindThrew && staleDoc.ToXmlString() == movedBefore,
+                "ApplyDialogEdit без смены типа не меняет href и topicmeta при отсутствующем старом токене");
+            var dialogKindChangeThrew = false;
+            try
+            {
+                KeyDefinitionEditor.ApplyDialogEdit(stale, "new-name", KeyKind.Text, null,
+                    "Новый текст", "Новое описание");
+            }
+            catch (InvalidOperationException)
+            {
+                dialogKindChangeThrew = true;
+            }
+
+            Check(dialogKindChangeThrew && staleDoc.ToXmlString() == movedBefore,
+                "ApplyDialogEdit со сменой типа не переписывает узел частично при отсутствующем старом токене");
         }
         finally
         {

@@ -140,6 +140,7 @@ internal static partial class CoreChecks
   <title>T</title>
   <keydef keys="via-navtitle" href="a.dita"><topicmeta><navtitle>Заголовок навигации</navtitle></topicmeta></keydef>
   <keydef keys="via-keyword" href="a.dita"><topicmeta><keywords><keyword>Слово-ключ</keyword></keywords></topicmeta></keydef>
+  <keydef keys="both" href="a.dita"><topicmeta><navtitle>Заголовок ссылки</navtitle><keywords><keyword>Слово-ключ</keyword></keywords></topicmeta></keydef>
   <keydef keys="bare" href="a.dita"/>
 </map>
 """);
@@ -154,6 +155,11 @@ internal static partial class CoreChecks
 
             var viaKeyword = project.ResolveKey("via-keyword", null)!;
             Check(viaKeyword.KeyContent?.InnerText == "Слово-ключ", "KeyContent возвращает сам узел <keyword>, когда он есть");
+            Check(viaKeyword.KeyText == "Слово-ключ", "KeyText topic без navtitle берёт keyword");
+
+            var both = project.ResolveKey("both", null)!;
+            Check(both.KeyText == "Заголовок ссылки",
+                "KeyText ссылки на топик предпочитает navtitle — тот же текст, что правит диалог");
 
             var bare = project.ResolveKey("bare", null)!;
             Check(bare.KeyText is null, "KeyText — null, когда нет ни keyword, ни navtitle");
