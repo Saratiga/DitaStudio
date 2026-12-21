@@ -118,6 +118,14 @@ public static class BlockClipboard
     /// </summary>
     public static BlockInsertion? FindInsertion(DitaNode after, IReadOnlyList<DitaNode> blocks)
     {
+        // Якорь — сама ячейка таблицы (текст прямо в entry/stentry): блоки встают в конец ячейки,
+        // после её текста и элементов. Правило планировщика считает только элементы, а здесь
+        // важен индекс среди всех детей — иначе текст ячейки оказался бы после нового блока.
+        if (after.Name is "entry" or "stentry" && Accepts(after, after.Children.Count, blocks))
+        {
+            return new BlockInsertion(after, after.Children.Count);
+        }
+
         var place = InsertionPlanner.PlaceBlocks(after, blocks);
         return place is { } p
             ? new BlockInsertion(p.Parent, EditCommands.ChildIndexForElementIndex(p.Parent, p.ElementIndex))

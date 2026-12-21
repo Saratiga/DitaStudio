@@ -66,5 +66,40 @@ internal static partial class CoreChecks
         var impossible = BlockClipboard.Parse("<li>Не сюда</li>")!;
         Check(BlockClipboard.FindInsertion(p, impossible) is null, "пункт списка после абзаца в теле — нигде не допустим (null)");
         Check(!BlockClipboard.Accepts(body, 0, items) && BlockClipboard.Accepts(body, 0, plain), "проверка допустимости по контент-модели родителя");
+
+        // Ячейка с текстом: блок дописывается в конец ячейки, после текста (индекс — среди всех детей).
+        var cellDocument = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"1\"><tbody>" +
+            "<row><entry>текст</entry></row><row><entry><p>Первый.</p>хвост</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var entries = cellDocument.Root.Descendants().Where(n => n.Name == "entry").ToList();
+        var textOnly = entries[0];
+        var textBlock = BlockClipboard.Parse("<p>Блок.</p>")!;
+        var textOnlyPlace = BlockClipboard.FindInsertion(textOnly, textBlock);
+        Check(textOnlyPlace is not null && ReferenceEquals(textOnlyPlace.Parent, textOnly) &&
+              textOnlyPlace.Index == textOnly.Children.Count,
+            "блок в ячейку с одним текстом — в конец, индекс после текста");
+        if (textOnlyPlace is not null)
+        {
+            textOnly.Insert(textOnlyPlace.Index, textBlock[0]);
+            Check(textOnly.Children[0].Kind == NodeKind.Text && textOnly.Children[0].Value == "текст" &&
+                  textOnly.Children[^1].Name == "p",
+                "ячейка с одним текстом: текст остался перед вставленным блоком");
+        }
+
+        var trailing = entries[1];
+        var trailingBlock = BlockClipboard.Parse("<p>Второй.</p>")!;
+        var trailingPlace = BlockClipboard.FindInsertion(trailing, trailingBlock);
+        Check(trailingPlace is not null && ReferenceEquals(trailingPlace.Parent, trailing) &&
+              trailingPlace.Index == trailing.Children.Count,
+            "блок в ячейку с хвостом текста — в конец, индекс после хвоста");
+        if (trailingPlace is not null)
+        {
+            trailing.Insert(trailingPlace.Index, trailingBlock[0]);
+            Check(trailing.Children[0].Name == "p" &&
+                  trailing.Children[^2].Kind == NodeKind.Text && trailing.Children[^2].Value == "хвост" &&
+                  trailing.Children[^1].Name == "p",
+                "ячейка с хвостом: текст остался перед новым блоком");
+        }
     }
 }

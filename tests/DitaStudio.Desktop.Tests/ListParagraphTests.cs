@@ -136,6 +136,7 @@ public sealed class ListParagraphTests
         Dispatcher.UIThread.RunJobs();
         Assert.True(author.PasteHtml("Да<table><tr><td>A</td></tr></table>"));
         author.FlushPendingEdits();
+        Dispatcher.UIThread.RunJobs();
         var body = document.Root.FirstElement("conbody")!;
         Assert.Equal(new[] { "ul", "table" }, body.ElementChildren().Select(n => n.Name).ToArray());
         var items = ul.ElementChildren().Where(n => n.Name == "li").ToList();
@@ -143,6 +144,43 @@ public sealed class ListParagraphTests
         Assert.Equal("До Да", items[0].FirstElement("p")!.InnerText.Trim());
         Assert.Equal("ХВОСТ", items[1].FirstElement("p")!.InnerText.Trim());
         Assert.Single(undo);
+        Assert.Same(p, author.CurrentNode);
+        var headEditor = author.EditorFor(p)!;
+        Assert.True(headEditor.TextArea.IsKeyboardFocusWithin);
+        Assert.Equal("До Да".Length, headEditor.CaretOffset);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void HtmlTable_AtCaretInParagraph_FocusStaysInHeadAfterInsertedLeadingText()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>До ХВОСТ</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var head = body.FirstElement("p")!;
+        author.EditorFor(head)!.FocusEditor(3);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(author.PasteHtml("Да<table><tr><td>A</td></tr></table>"));
+        author.FlushPendingEdits();
+        Dispatcher.UIThread.RunJobs();
+
+        var children = body.ElementChildren().ToList();
+        Assert.Equal(new[] { "p", "table", "p" }, children.Select(n => n.Name).ToArray());
+        Assert.Equal("До Да", children[0].InnerText.Trim());
+        Assert.Equal("ХВОСТ", children[2].InnerText.Trim());
+        Assert.Same(head, author.CurrentNode);
+        var headEditor = author.EditorFor(head);
+        Assert.NotNull(headEditor);
+        Assert.True(headEditor!.TextArea.IsKeyboardFocusWithin);
+        Assert.Equal("До Да".Length, headEditor.CaretOffset);
+        Assert.Single(undo);
+
+        // Следующий ввод остаётся в месте вставки (в укороченной голове), а не уходит в хвост.
+        window.KeyTextInput("!");
+        author.FlushPendingEdits();
+        Assert.Equal("До Да!", head.InnerText.Trim());
+        Assert.Equal("ХВОСТ", children[2].InnerText.Trim());
         window.Close();
     }
 
@@ -162,13 +200,21 @@ public sealed class ListParagraphTests
             var (window, author, document, undo) = Show(xml);
             var ul = document.Root.FirstElement("conbody")!.FirstElement("ul")!;
             var p = ul.FirstElement("li")!.FirstElement("p")!;
-            author.EditorFor(p)!.FocusEditor(3);
+            var editor = author.EditorFor(p)!;
+            editor.FocusEditor(0);
+            editor.Select(0, "До".Length);
             Dispatcher.UIThread.RunJobs();
+            Assert.Equal("До", editor.SelectedText);
+            var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
 
             Assert.False(author.PasteHtml("Да<table><tr><td>A</td></tr></table>"));
             author.FlushPendingEdits();
+            Dispatcher.UIThread.RunJobs();
 
             Assert.Empty(undo);
+            Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+            Assert.Equal("До", editor.SelectedText);
+            Assert.False(editor.TextArea.Selection.IsEmpty);
             var body = document.Root.FirstElement("conbody")!;
             Assert.Equal(new[] { "ul" }, body.ElementChildren().Select(n => n.Name).ToArray());
             var item = Assert.Single(ul.ElementChildren().Where(n => n.Name == "li"));
@@ -180,6 +226,38 @@ public sealed class ListParagraphTests
         {
             DitaCatalog.Activate(null);
         }
+    }
+
+    [AvaloniaFact]
+    public void TableBlockPaste_IntoEntryWithText_KeepsTextBeforeInsertedBlocks()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"1\"><tbody>" +
+            "<row><entry>текст</entry></row><row><entry><p>Первый.</p>хвост</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var entries = document.Root.Descendants().Where(n => n.Name == "entry").ToList();
+        var textOnly = entries[0];
+        var withTail = entries[1];
+
+        var first = BlockClipboard.Parse("<p>Блок.</p>")!;
+        var firstPlace = BlockClipboard.FindInsertion(textOnly, first);
+        Assert.NotNull(firstPlace);
+        Assert.Same(textOnly, firstPlace!.Parent);
+        Assert.Equal(textOnly.Children.Count, firstPlace.Index);
+        Assert.True(author.Surface.InsertBlocks(firstPlace.Parent, firstPlace.Index, first));
+        Assert.Equal("текст", textOnly.Children[0].Value);
+        Assert.Equal("p", textOnly.Children[^1].Name);
+
+        var second = BlockClipboard.Parse("<p>Второй.</p>")!;
+        var secondPlace = BlockClipboard.FindInsertion(withTail, second);
+        Assert.NotNull(secondPlace);
+        Assert.Same(withTail, secondPlace!.Parent);
+        Assert.Equal(withTail.Children.Count, secondPlace.Index);
+        Assert.True(author.Surface.InsertBlocks(secondPlace.Parent, secondPlace.Index, second));
+        Assert.Equal("p", withTail.Children[0].Name);
+        Assert.Equal("хвост", withTail.Children[^2].Value);
+        Assert.Equal("p", withTail.Children[^1].Name);
+        window.Close();
     }
 
     [Fact]

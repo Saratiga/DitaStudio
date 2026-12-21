@@ -101,6 +101,7 @@ public sealed partial class AuthorView
         BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_PasteBlocks0", blocks.Count));
 
         DitaNode? createdBlock = null;
+        var caretAfterPaste = editor.CaretOffset;
         if (rest.Count > 0)
         {
             BlockClipboard.MakeIdsUnique(Document!, rest);
@@ -113,23 +114,11 @@ public sealed partial class AuthorView
 
             var caret = editor.CaretOffset;
             editor.Flush();
-            createdBlock = BlockOperations.SplitBlock(head, caret);
-            if (createdBlock is null)
-            {
-                return false;
-            }
-
-            var placed = PlaceBlocksAfterSplit(head, createdBlock, rest);
-            if (placed is null)
-            {
-                // Проверка до разделения не пропускает этот случай; откатываем, чтобы не оставить хвост без места.
-                BlockOperations.UndoSplit(head, createdBlock);
-                editor.Reload();
-                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
-                return false;
-            }
-
-            insertion = placed;
+            // PlaceAfterSplit проверил условия разделения и место для rest до снимка отмены;
+            // после успешной предпроверки разделение уже не может не состояться.
+            createdBlock = BlockOperations.SplitBlock(head, caret)
+                ?? throw new InvalidOperationException("Разделение блока после предпроверки вставки не удалось.");
+            caretAfterPaste = caret;
         }
 
         if (leading.Count > 0)
@@ -166,6 +155,7 @@ public sealed partial class AuthorView
             {
                 // Ведущий текст дописан в укороченный head — записываем его до перестройки представления.
                 editor.Flush();
+                caretAfterPaste = editor.CaretOffset;
             }
 
             editor.TextArea.Focus();
@@ -178,7 +168,9 @@ public sealed partial class AuthorView
                 rest, pushUndo: false);
 
             // head укорочен разделением: пересобрать его представление, иначе старый редактор показывал бы хвост дважды.
-            RefreshChildren(createdBlock.Parent!, new[] { head }, createdBlock);
+            // Курсор — в конце вставленного ведущего текста (или на месте разреза), а не на хвосте: иначе
+            // следующий ввод ушёл бы в новый хвостовой блок.
+            RefreshChildren(createdBlock.Parent!, new[] { head }, head, caretAfterPaste);
         }
 
         StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
@@ -201,7 +193,9 @@ public sealed partial class AuthorView
             next.Parent.Insert(EditCommands.ChildIndexForElementIndex(next.Parent, next.ElementIndex), item);
             try
             {
-                return PlaceBlocksAfterSplit(block, paragraph, rest);
+                // Хвост окажется в новом li; следующие блоки встают относительно него, а не
+                // относительно старого пункта: таблица уйдёт после внешнего списка, а не внутрь li.
+                return InsertionPlanner.PlaceBlocks(item, rest);
             }
             finally
             {
@@ -219,30 +213,16 @@ public sealed partial class AuthorView
         parent.Insert(parent.IndexOf(block) + 1, probe);
         try
         {
-            return PlaceBlocksAfterSplit(block, probe, rest);
+            // Обычное разделение: новые блоки встают на место разреза — после головы и перед
+            // хвостом (явный слот перед пробным хвостом); если слот недопустим, планировщик
+            // поднимается выше по предкам.
+            var beforeTail = new InsertPoint(probe, parent, EditCommands.ElementIndexOf(parent, probe), Before: true);
+            return InsertionPlanner.PlaceBlocks(probe, rest, beforeTail);
         }
         finally
         {
             probe.RemoveSelf();
         }
-    }
-
-    /// <summary>
-    /// Место для блоков, идущих после ведущих абзацев, относительно нового блока
-    /// <paramref name="createdBlock"/>. Для обычного разделения они встают на место разреза —
-    /// сразу после головы и перед хвостом. Для li>p хвост уже в новом пункте списка: следующие
-    /// блоки не остаются внутри пункта, а ищут место после списка (или выше/в ячейке).
-    /// </summary>
-    private static BlockPlacement? PlaceBlocksAfterSplit(DitaNode head, DitaNode createdBlock, IReadOnlyList<DitaNode> rest)
-    {
-        if (InsertionPlanner.NextListItem(head) is not null)
-        {
-            return InsertionPlanner.PlaceBlocks(createdBlock.Parent!, rest);
-        }
-
-        var parent = createdBlock.Parent!;
-        var beforeTail = new InsertPoint(createdBlock, parent, EditCommands.ElementIndexOf(parent, createdBlock), Before: true);
-        return InsertionPlanner.PlaceBlocks(createdBlock, rest, beforeTail);
     }
 
     /// <summary>
