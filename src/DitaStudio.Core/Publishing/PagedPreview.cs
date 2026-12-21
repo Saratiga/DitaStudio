@@ -133,7 +133,7 @@ public static class PagedPreview
           .Append(".sheet .cont{margin-top:0 !important;text-indent:0;}\n.sheet li.cont{list-style:none;}\n")
           // Длинные строки pre и длинные слова переносятся только в области текста, а не режутся краем листа.
           .Append(".sheet main pre,.sheet main .codeblock,.sheet main .screen,.sheet main .msgblock,.sheet main .pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible;}\n")
-          .Append(".sheet main p,.sheet main li,.sheet main dd,.sheet main dt,.sheet main h1,.sheet main h2,.sheet main h3,.sheet main h4,.sheet main h5,.sheet main h6,.sheet main figcaption{overflow-wrap:anywhere;}\n")
+          .Append(".sheet main{overflow-wrap:anywhere;}\n")
           .Append(".sheet a.fn-ref{vertical-align:super;font-size:.7em;line-height:0;color:inherit;text-decoration:none;}\n")
           .Append(".sheet .content>main>:first-child,.sheet .content>main>:first-child>:first-child{margin-top:0;}\n")
           // Колонтитул: три места — слева, по центру, справа; текст и картинка — каждый на своём месте (как в Word).
@@ -212,6 +212,7 @@ public static class PagedPreview
           var pagesEl = document.getElementById('pages');
           var srcMain = document.querySelector('#src > main');
           var CONTAINERS = /^(DIV|SECTION|ARTICLE|ASIDE|NAV|UL|OL|DL|BLOCKQUOTE|FIGURE|TABLE|THEAD|TBODY|TFOOT)$/;
+          var BLOCK_CHILDREN = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|CAPTION|COL|COLGROUP|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HGROUP|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
           var HEADINGS = /^H[1-6]$/;
           var sheet, content, main, stack, placed, sheets = [], footnotes, anchorPages = {};
           var zoomMode = 'fit', manualZoom = 1, lastContent = null, appliedZoom = 1;
@@ -379,6 +380,15 @@ public static class PagedPreview
             return r;
           }
 
+          // Контейнер разбираем по детям, только если среди них есть блочные элементы. Inline-only
+          // note/cmd/info/lq и div со span+текстом режутся целиком как один текстовый блок.
+          function hasBlockChild(el) {
+            for (var c = el.firstChild; c; c = c.nextSibling) {
+              if (c.nodeType === 1 && BLOCK_CHILDREN.test(c.tagName)) { return true; }
+            }
+            return false;
+          }
+
           // Где можно резать текстовый блок: смещения в его textContent. Для PRE — концы строк,
           // иначе — концы слов; если слово одно (длинный идентификатор/URL) — между символами.
           function cutOffsets(el) {
@@ -484,6 +494,9 @@ public static class PagedPreview
             sheet.style.height = (sheet.offsetHeight + delta) + 'px';
           }
 
+          // Ниже этого размера (px) ужатая картинка становится неразличимой/исчезает: такую не принимаем.
+          var MIN_FIT_IMAGE = 24;
+
           // Картинка (или блок с картинками) выше/шире полезной области: копия с явной шириной
           // и height:auto масштабируется с сохранением пропорций до maxWidth × maxHeight.
           function fitImages(node, maxWidth, maxHeight) {
@@ -494,10 +507,15 @@ public static class PagedPreview
             for (var i = 0; i < imgs.length; i++) {
               var r = imgs[i].getBoundingClientRect();
               if (!r.width || !r.height || (r.width <= maxWidth && r.height <= maxHeight)) { continue; }
+              var k = Math.min(maxWidth / r.width, maxHeight / r.height, 1);
+              var w = Math.floor(r.width * k), h = r.height * k;
+              // Слишком сильное сжатие сделало бы картинку невидимой: такую не ужимаем,
+              // а оставляем исходной — блок уйдёт в нарезку или увеличит лист с предупреждением.
+              // Для маленьких исходных картинок порог пропорциональный (не более чем в 4 раза).
+              if (w < Math.min(MIN_FIT_IMAGE, r.width * 0.25) || h < Math.min(MIN_FIT_IMAGE, r.height * 0.25)) { continue; }
               if (!copy) { copy = node.cloneNode(true); }
               var target = isImg ? copy : copy.querySelectorAll('img')[i];
-              var k = Math.min(maxWidth / r.width, maxHeight / r.height, 1);
-              target.style.width = Math.floor(r.width * k) + 'px';
+              target.style.width = w + 'px';
               target.style.height = 'auto';
               target.style.maxWidth = maxWidth + 'px';
               target.style.maxHeight = maxHeight + 'px';
@@ -515,7 +533,13 @@ public static class PagedPreview
               var notes = addFootnotes(fit);
               if (fits()) { placed++; markBlockStart(); noteIds(fit, sheets.length); return null; }
               var over = content.scrollHeight - content.clientHeight;
-              var smaller = over > 0 ? fitImages(fit, content.clientWidth, Math.max(1, content.clientHeight - over - 1)) : fit;
+              var available = content.clientHeight - over - 1;
+              var smaller = fit;
+              // Если перелив не убрать ужатием до разумного размера (длинный текст, несколько
+              // картинок), оставляем текущую копию и уходим в нарезку/последнюю меру с диагностикой.
+              if (over > 0 && available >= MIN_FIT_IMAGE) {
+                smaller = fitImages(fit, content.clientWidth, available);
+              }
               removeFootnotes(notes);
               parent.removeChild(fit);
               if (smaller === fit) { return node; }
@@ -540,7 +564,7 @@ public static class PagedPreview
             removeFootnotes(notes);
             parent.removeChild(clone);
 
-            if (CONTAINERS.test(tag) && elementChildren(node).length > 0) {
+            if (CONTAINERS.test(tag) && hasBlockChild(node)) {
               var entry = { src: node, el: null, head: null, done: 0 };
               var w = shallow(node, entry);
               parent.appendChild(w);
@@ -934,10 +958,11 @@ public static class PagedPreview
           function layoutNow() {
             var from = invalidFrom;
             invalidFrom = -1;
+            var hadWarnings = layoutWarnings.length > 0; // увеличенный лист мог остаться в сохранённом префиксе
             layoutWarnings = [];
             var started = performance.now();
             layoutCount++;
-            if (from === -2 || !incrementalLayout(from >= 0 ? from : undefined)) {
+            if (from === -2 || hadWarnings || !incrementalLayout(from >= 0 ? from : undefined)) {
               paginate();
             }
             lastLayoutMs = Math.round(performance.now() - started);

@@ -35,6 +35,10 @@ internal static partial class CoreChecks
         Check(api.Contains("function fitImages", StringComparison.Ordinal), "картинки ужимаются по полезной области с сохранением пропорций");
         Check(api.Contains("function growSheetToContent", StringComparison.Ordinal) && api.Contains("layoutWarnings", StringComparison.Ordinal), "увеличение листа и диагностика");
         Check(api.Contains("white-space:pre-wrap", StringComparison.Ordinal), "длинные строки pre переносятся, а не режутся краем");
+        Check(api.Contains("hadWarnings", StringComparison.Ordinal), "увеличенный лист в сохранённом префиксе не теряет предупреждение при инкрементальной раскладке");
+        Check(api.Contains("MIN_FIT_IMAGE", StringComparison.Ordinal), "ужатие картинки не допускает исчезающе малого размера");
+        Check(api.Contains(".sheet main{overflow-wrap:anywhere;}", StringComparison.Ordinal), "длинные слова переносятся во всех текстовых блоках, включая note и blockquote");
+        Check(api.Contains("function hasBlockChild", StringComparison.Ordinal), "контейнеры только с inline-содержимым режутся как один текстовый блок");
         Check(api.Contains("sheetPool", StringComparison.Ordinal), "листы переиспользуются из пула");
 
         var layout = new DocxLayout();

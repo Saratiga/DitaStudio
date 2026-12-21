@@ -1463,6 +1463,180 @@ public sealed class CefPreviewTests
         return false;
     }
 
+    /// <summary>Правка хвоста после увеличенного первого листа: предупреждение и строка состояния
+    /// не исчезают, пока увеличенный лист остаётся в сохранённом префиксе.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_IncrementalTailEdit_KeepsEnlargedSheetWarning()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        static string Words() => string.Concat(Enumerable.Repeat("слово ", 30));
+        var first = "<div class=\"oversize\" style=\"height:400mm\"></div>" +
+                    "<p>ХВОСТ_СТАРЫЙ " + Words() + "</p>" +
+                    "<p>КОНЕЦ_ДОКУМЕНТА</p>";
+        var changed = first.Replace("ХВОСТ_СТАРЫЙ", "ХВОСТ_НОВЫЙ");
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(first));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "исходное тело разложено");
+        Assert.True(await WaitAsync(pane, "ditaLayoutReport().overflow.length",
+            v => int.TryParse(v, out var count) && count > 0), "увеличенный первый лист записан в диагностику");
+        Assert.True(await WaitStatusAsync(pane, s => s.Length > 0), "строка состояния предупреждает об увеличенном листе: " + pane.StatusText);
+        Assert.Equal("true", await pane.EvaluateAsync("String(document.querySelectorAll('#pages .sheet')[0].offsetHeight > 900)"));
+
+        var beforeEdit = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(changed));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > beforeEdit;
+        }), "правка хвоста разложена");
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ХВОСТ_НОВЫЙ').length - 1"));
+
+        // Тик таймера страниц переносит overflow в строку состояния. Даём ему пройти уже после раскладки:
+        // старая строка состояния не должна маскировать потерю предупреждения на инкрементальном пути.
+        await Task.Delay(700);
+        for (var i = 0; i < 6; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(40);
+        }
+        Dispatcher.UIThread.RunJobs();
+
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() > 0,
+            "увеличенный лист в сохранённом префиксе не теряет предупреждение: " + report);
+        Assert.Equal("enlarged", report.GetProperty("overflow")[0].GetProperty("kind").GetString());
+        Assert.True(pane.StatusText.Length > 0, "строка состояния всё ещё предупреждает об увеличенном листе: " + pane.StatusText);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_IncrementalTailEdit_KeepsEnlargedSheetWarning");
+    }
+
+    /// <summary>Длинный текстовый блок с большой картинкой: ужатие по фактическому переливу не должно
+    /// принимать нулевой/исчезающе малый размер картинки; при невозможности ужать блок уходит в нарезку
+    /// или последнюю меру с диагностикой и предупреждением, а не прячет изображение молча.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_LongTextWithLargeImage_DoesNotHideImage()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"4000\"><rect width=\"600\" height=\"4000\" fill=\"#36c\"/></svg>";
+        var uri = "data:image/svg+xml;charset=utf-8," + Uri.EscapeDataString(svg);
+        var longText = string.Concat(Enumerable.Repeat("длинный текст шага ", 250));
+        var body = "<p class=\"step\">НАЧАЛО_ШАГА " + longText +
+                   "<img src=\"" + uri + "\" alt=\"большой скриншот\"> КОНЕЦ_ШАГА</p><p>ПОСЛЕ_ШАГА</p>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "тело с длинным текстом и большой картинкой разложено");
+
+        foreach (var token in new[] { "НАЧАЛО_ШАГА", "КОНЕЦ_ШАГА", "ПОСЛЕ_ШАГА" })
+        {
+            Assert.Equal("true", await pane.EvaluateAsync(
+                "String(document.getElementById('pages').textContent.indexOf(" +
+                Core.Publishing.PagedPreview.JsString(token) + ") >= 0)"));
+        }
+        Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages img').length"));
+        var geom = await pane.EvaluateAsync(
+            "(function(){var img=document.querySelector('#pages img');if(!img)return 'нет';" +
+            "var r=img.getBoundingClientRect();return [r.width,r.height,img.naturalWidth,img.naturalHeight].join('|');})()");
+        var parts = (geom ?? string.Empty).Split('|');
+        Assert.Equal(4, parts.Length);
+        static double D(string s) => double.Parse(s, CultureInfo.InvariantCulture);
+        var drawnWidth = D(parts[0]);
+        var drawnHeight = D(parts[1]);
+        Assert.True(drawnWidth >= 24 && drawnHeight >= 24,
+            "картинка не ужата до нуля/исчезающе малого размера: " + geom);
+        Assert.True(Math.Abs(drawnWidth / drawnHeight - D(parts[2]) / D(parts[3])) < 0.03,
+            "пропорции картинки сохранены: " + geom);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() > 0,
+            "не поместившийся с текстом блок сообщает об увеличении листа: " + report);
+        Assert.True(await WaitStatusAsync(pane, s => s.Length > 0),
+            "строка состояния предупреждает об увеличении листа: " + pane.StatusText);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_LongTextWithLargeImage_DoesNotHideImage");
+    }
+
+    /// <summary>Длинное примечание с вложенным inline-label и длинным словом режется между листами;
+    /// длинное слово в примечании и blockquote переносится внутри области текста, а не обрезается справа.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_LongNoteWithLongWord_IsSplitAndWrapped()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var word = "ДЛИННОЕ_СЛОВО_В_ПРИМЕЧАНИИ_" + new string('Ж', 500) + "_КОНЕЦ_СЛОВА";
+        var quoteWord = "ЦИТАТА_ДЛИННОЕ_СЛОВО_" + new string('Щ', 500) + "_КОНЕЦ_ЦИТАТЫ";
+        var noteText = string.Concat(Enumerable.Repeat("длинный текст примечания ", 220));
+        var body = "<p>ДО_ПРИМЕЧАНИЯ</p>" +
+                   "<div class=\"note\"><span class=\"label\">Примечание:</span> " +
+                   "<span class=\"long-url\">" + word + "</span> " + noteText + "КОНЕЦ_ПРИМЕЧАНИЯ</div>" +
+                   "<p>ПОСЛЕ_ПРИМЕЧАНИЯ</p>" +
+                   "<blockquote><span class=\"long-quote\">" + quoteWord + "</span></blockquote>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "тело с длинным примечанием разложено");
+
+        foreach (var token in new[] { word, quoteWord, "Примечание:", "ДО_ПРИМЕЧАНИЯ", "КОНЕЦ_ПРИМЕЧАНИЯ", "ПОСЛЕ_ПРИМЕЧАНИЯ" })
+        {
+            Assert.Equal("true", await pane.EvaluateAsync(
+                "String(document.getElementById('pages').textContent.indexOf(" +
+                Core.Publishing.PagedPreview.JsString(token) + ") >= 0)"));
+        }
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages .note').length") ?? "0") >= 2,
+            "длинное примечание разрезано на несколько листов");
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages .note.cont').length") ?? "0") >= 1,
+            "у продолжения примечания есть класс cont");
+        var horizontal = await pane.EvaluateAsync(
+            "(function(){var all=document.querySelectorAll('#pages .note,#pages blockquote');" +
+            "for(var i=0;i<all.length;i++){var e=all[i];if(e.scrollWidth>e.clientWidth+1)" +
+            "return e.tagName+'.'+e.className+' '+e.scrollWidth+'/'+e.clientWidth;}return 'ok';})()");
+        Assert.Equal("ok", horizontal);
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0,
+            "длинное примечание не потребовало увеличения листа: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_LongNoteWithLongWord_IsSplitAndWrapped");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 
