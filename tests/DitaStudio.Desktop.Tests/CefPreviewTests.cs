@@ -2292,6 +2292,193 @@ public sealed class CefPreviewTests
         Ran("LivePages_Table_NestedHeader_RepeatsOnEveryNestedFragment");
     }
 
+    /// <summary>Вложенная шапка выше листа: нельзя повторить её целиком — она сразу делится по
+    /// общим правилам (Task 4), повтор отключён, в диагностике header-split; при этом не остаётся
+    /// пустого сегмента/листа внешней строки: каждый лист содержит вложенный фрагмент, число
+    /// листов равно числу вложенных фрагментов; весь текст шапки и тела на месте ровно по разу,
+    /// обрезания и увеличения листа нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedHeaderTallerThanSheet_IsFragmentedWithoutWastedPage()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var headerText = "ВНУТРЕННЯЯ_ОГРОМНАЯ_ШАПКА_НАЧАЛО " + string.Concat(Enumerable.Repeat("слово шапки ", 900)) + "ВНУТРЕННЯЯ_ОГРОМНАЯ_ШАПКА_КОНЕЦ";
+        var inner = "<table><thead><tr><th>" + headerText + "</th><th>ВНУТРЕННЯЯ_ВТОРАЯ_ШАПКИ</th></tr></thead><tbody>" +
+                    string.Concat(Enumerable.Range(0, 20).Select(i => $"<tr><td>ВНУТР_{i:000}_A</td><td>ВНУТР_{i:000}_B</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<table><tbody><tr><td>ВНЕШНЯЯ</td><td>" + inner + "</td></tr></tbody></table>";
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() >= 2;
+        }), "вложенная таблица с шапкой выше листа разложена");
+        var pages = int.Parse(await pane.EvaluateAsync("ditaPageCount()") ?? "0", CultureInfo.InvariantCulture);
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(nested >= 2, "вложенная таблица разбита на несколько фрагментов: " + nested);
+        Assert.Equal(pages, nested);
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages .sheet'),function(s){return s.querySelectorAll('table table').length>=1;})"));
+        Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
+        foreach (var marker in new[] { "ВНУТРЕННЯЯ_ОГРОМНАЯ_ШАПКА_КОНЕЦ", "ВНУТР_019_B" })
+        {
+            Assert.Equal("true", await pane.EvaluateAsync(
+                "String(document.getElementById('pages').textContent.indexOf(" +
+                Core.Publishing.PagedPreview.JsString(marker) + ") >= 0)"));
+        }
+
+        foreach (var marker in new[] { "ВНУТРЕННЯЯ_ВТОРАЯ_ШАПКИ", "ВНУТР_000_A", "ВНУТР_019_B" })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
+        }
+
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        var overflow = report.GetProperty("overflow");
+        var headerSplit = 0;
+        var enlarged = 0;
+        for (var i = 0; i < overflow.GetArrayLength(); i++)
+        {
+            var kind = overflow[i].GetProperty("kind").GetString();
+            if (kind == "header-split") { headerSplit++; }
+            if (kind == "enlarged") { enlarged++; }
+        }
+
+        Assert.True(headerSplit >= 1, "вложенная шапка выше листа отмечена как header-split: " + report);
+        Assert.Equal(0, enlarged);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedHeaderTallerThanSheet_IsFragmentedWithoutWastedPage");
+    }
+
+    /// <summary>Вложенная шапка помещается на пустом листе, но внешняя таблица повторяет свою
+    /// высокую шапку на каждом фрагменте и места для неё не остаётся: вложенная шапка сразу
+    /// делится с header-split (без пустого сегмента внешней строки — листов столько же, сколько
+    /// вложенных фрагментов), внешняя шапка повторяется целой на каждом листе.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedHeader_OuterThead_IsSplitWithoutWastedPage()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = "<table><thead><tr><th style=\"height:400px\">ВНУТРЕННЯЯ_ШАПКА</th><th>ВТОРАЯ</th></tr></thead><tbody>" +
+                    string.Concat(Enumerable.Range(0, 40).Select(i => $"<tr><td>СТР_{i:000}_A</td><td>СТР_{i:000}_B</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<table><thead><tr><th style=\"height:200px\">ВНЕШНЯЯ_ШАПКА</th></tr></thead><tbody><tr><td>ВНЕШНЯЯ</td><td>" +
+                   inner + "</td></tr></tbody></table>";
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() >= 2;
+        }), "таблица с внешней и вложенной шапками разложена");
+        var pages = int.Parse(await pane.EvaluateAsync("ditaPageCount()") ?? "0", CultureInfo.InvariantCulture);
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(nested >= 2, "вложенная таблица разбита на несколько фрагментов: " + nested);
+        Assert.Equal(pages, nested);
+        Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages table table thead').length"));
+        Assert.Equal(pages.ToString(CultureInfo.InvariantCulture), await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
+        Assert.Equal(pages.ToString(CultureInfo.InvariantCulture),
+            await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ВНЕШНЯЯ_ШАПКА').length - 1"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages thead'),function(h){" +
+            "return h.querySelectorAll(':scope > tr').length===1;})"));
+        foreach (var marker in new[] { "ВНУТРЕННЯЯ_ШАПКА", "ВТОРАЯ", "СТР_000_A", "СТР_039_B" })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
+        }
+
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        var overflow = report.GetProperty("overflow");
+        var headerSplit = 0;
+        for (var i = 0; i < overflow.GetArrayLength(); i++)
+        {
+            if (overflow[i].GetProperty("kind").GetString() == "header-split") { headerSplit++; }
+        }
+
+        Assert.True(headerSplit >= 1, "вложенная шапка под высокой внешней шапкой отмечена как header-split: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedHeader_OuterThead_IsSplitWithoutWastedPage");
+    }
+
+    /// <summary>Вложенная таблица начинается на занятом остатке листа (над ней — текст в
+    /// контейнере): шапка помещается на пустом листе, поэтому она переносится целиком на новый
+    /// лист и повторяется на каждом вложенном фрагменте (первый — настоящий, с id; повторы —
+    /// презентационные без id); все строки ровно по разу, текст над таблицей не потерян,
+    /// обрезания и последней меры нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedHeader_InUsedRemainder_RepeatsWhole_RowsOnce()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var intro = "НАЧАЛО_ВВОДНОГО " + string.Concat(Enumerable.Repeat("вводный текст слово ", 85)) + "КОНЕЦ_ВВОДНОГО";
+        var inner = "<table><thead id=\"URHDR\"><tr><th id=\"URHDRL\">ВНУТРЕННЯЯ_ШАПКА</th><th>ЗНАЧЕНИЕ</th></tr></thead><tbody>" +
+                    string.Concat(Enumerable.Range(0, 60).Select(i => $"<tr><td>ВНУТР_{i:000}</td><td>значение {i}</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<div>" + intro + "<table><tbody><tr><td>ВНЕШНЯЯ</td><td>" + inner + "</td></tr></tbody></table></div>";
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() >= 2;
+        }), "вложенная таблица на занятом остатке листа разложена");
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(nested >= 2, "вложенная таблица разбита на несколько фрагментов: " + nested);
+        // Первый лист занят вводным текстом и шапка вложенной таблицы в остаток не влезла —
+        // вложенная таблица начинается на следующем листе целиком, а не разрезанной шапкой.
+        Assert.Equal("0", await pane.EvaluateAsync("document.querySelector('#pages .sheet').querySelectorAll('table table').length"));
+        Assert.Equal(nested.ToString(CultureInfo.InvariantCulture), await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
+        Assert.Equal(nested.ToString(CultureInfo.InvariantCulture),
+            await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ВНУТРЕННЯЯ_ШАПКА').length - 1"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages table table'),function(t){var h=t.querySelector(':scope > thead');" +
+            "return !!h&&h.querySelectorAll(':scope > tr').length===1&&h.querySelectorAll(':scope > tr > th').length===2;})"));
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "(function(){var ts=document.querySelectorAll('#pages table table');for(var i=0;i<ts.length;i++){" +
+            "var h=ts[i].querySelector(':scope > thead');var repeated=h.getAttribute('data-paged-repeat')==='head';" +
+            "if(i===0&&(repeated||h.id!=='URHDR'||!h.querySelector('#URHDRL')))return false;" +
+            "if(i>0&&(!repeated||h.getAttribute('aria-hidden')!=='true'||h.getAttribute('id')||h.querySelector('[id]')))return false;}" +
+            "return true;})()"));
+        foreach (var marker in new[] { "ВНУТР_000", "ВНУТР_059", "НАЧАЛО_ВВОДНОГО", "КОНЕЦ_ВВОДНОГО" })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
+        }
+
+        Assert.Equal("85", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('вводный текст слово').length - 1"));
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0,
+            "вложенная таблица на занятом остатке листа уложена без последней меры: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedHeader_InUsedRemainder_RepeatsWhole_RowsOnce");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 

@@ -809,6 +809,37 @@ public static class PagedPreview
             return other;
           }
 
+          // Строк таблицы ещё нет: только в этом состоянии шапку можно снять и разложить её
+          // строки как строки тела (tallHeader). Иначе сброс next/start повторил бы уже
+          // размещённые строки (у вложенной таблицы next переживает сегменты внешней строки).
+          function headerIsFresh(ctx) {
+            return !ctx.tall && ctx.next === ctx.model.headCount && ctx.start === ctx.model.headCount;
+          }
+
+          // Помещается ли шапка таблицы на ПУСТОМ листе: высота самой таблицы-фрагмента (в ней
+          // только thead и пустой tbody) плюс внешние отступы, отступы/рамки ячейки-хозяина и
+          // повторяемые шапки таблиц-предков, которые на каждом фрагменте тоже занимают лист.
+          function headerFitsSheet(state) {
+            var table = state.fragment;
+            if (!table) { return true; }
+            var h = table.getBoundingClientRect().height;
+            var ts = window.getComputedStyle(table);
+            h += (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
+            for (var p = table.parentNode; p && p !== content; p = p.parentNode) {
+              if (p.nodeType !== 1) { continue; }
+              if (p.tagName === 'TD' || p.tagName === 'TH') {
+                var cs = window.getComputedStyle(p);
+                h += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
+                     (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+              } else if (p.tagName === 'TABLE') {
+                for (var i = 0; i < p.children.length; i++) {
+                  if (p.children[i].tagName === 'THEAD') { h += p.children[i].getBoundingClientRect().height; }
+                }
+              }
+            }
+            return h <= content.clientHeight + 0.5;
+          }
+
           // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом.
           function breakTableFragment(state) {
             if (!state.fragment) { return; }
@@ -1038,19 +1069,22 @@ public static class PagedPreview
             for (;;) {
               if (ctx.tallHeader || !ctx.model.thead || ctx.tbody.rows.length > 0 || fits()) { break; }
               if (ctx.isNested) {
-                if (ctx.headerMoved) { break; }
-                // Вложенная таблица новый лист сама не открывает: её пустой фрагмент (одна
-                // шапка) убираем и возвращаем ход внешней строке — новый сегмент начнётся с
-                // нового листа; там шапка снова проверяется и, если уместится, повторяется.
+                // Строк ещё нет, а шапка не помещается в остаток листа. Если она не помещается
+                // и на пустом листе (с учётом шапок таблиц-предков) — её нельзя повторить
+                // целиком: сразу header-split, без пустого сегмента внешней строки. Если же
+                // пустой лист её вмещает — это занятый остаток: убираем пустой фрагмент (одна
+                // шапка) и возвращаем ход внешней строке — её новый сегмент начнётся с нового
+                // листа, там шапка снова проверяется и, если уместится, повторяется.
+                // Уже размещённые строки (headerIsFresh === false) не сбрасываются никогда.
+                if (headerIsFresh(ctx) && !headerFitsSheet(ctx)) { break; }
                 dropEmptyTableFragment(ctx);
-                ctx.headerMoved = true;
                 return true;
               }
               if (ctx.headerMoved || !sheetHasOtherContent(ctx)) { break; }
               ctx.headerMoved = true;
               breakTableFragment(ctx); // сам уберёт пустой фрагмент и откроет новый лист с шапкой
             }
-            if (!ctx.tallHeader && ctx.model.thead && ctx.tbody.rows.length === 0 && !fits()) {
+            if (!ctx.tallHeader && ctx.model.thead && ctx.tbody.rows.length === 0 && !fits() && headerIsFresh(ctx)) {
               var onlyHead = ctx.fragment.querySelector(':scope > thead');
               if (onlyHead) { onlyHead.parentNode.removeChild(onlyHead); }
               removeFootnotes(ctx.headNotes || []);
