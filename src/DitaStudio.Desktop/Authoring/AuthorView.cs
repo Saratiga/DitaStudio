@@ -1057,6 +1057,19 @@ public sealed partial class AuthorView : UserControl
 
         public override bool InsertInlineElement(DitaNode element, string placeholder)
         {
+            // Черта между блоками: фразовый элемент с заготовкой идёт в новый допустимый текстовый блок
+            // ровно в её слоте, а не в редактор абзаца-якоря.
+            if (_view.CurrentInsertPoint is not null)
+            {
+                var inserted = TryInsertInlineElementAtInsertPoint(element, placeholder);
+                if (inserted && element.Name == "fn")
+                {
+                    _view.FocusFootnote(element, selectAll: true);
+                }
+
+                return inserted;
+            }
+
             if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor)
             {
                 return false;
@@ -1088,6 +1101,12 @@ public sealed partial class AuthorView : UserControl
 
         public override bool InsertInlineFragment(DitaNode node)
         {
+            // Черта между блоками: готовая формула идёт в новый текстовый блок ровно в её слоте.
+            if (_view.CurrentInsertPoint is not null)
+            {
+                return TryInsertInlineAtInsertPoint(node);
+            }
+
             if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor)
             {
                 return false;

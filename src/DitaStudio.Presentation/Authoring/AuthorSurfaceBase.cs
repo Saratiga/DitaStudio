@@ -110,10 +110,22 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         // Фразовый элемент (сноска, термин, картинка) — в строку у курсора, а не блоком после абзаца.
-        // При выбранной черте вставка идёт только в её точный слот — без подмены абзацем-якорем.
-        if (CurrentInsertPoint is null && TryInsertInline(CurrentNode, name))
+        // При выбранной черте он получает новый допустимый текстовый блок ровно в её слоте.
+        var catalog = DitaCatalog.Default;
+        if (catalog.Get(name) is { Display: DisplayKind.Inline or DisplayKind.Empty } def)
         {
-            return true;
+            if (CurrentInsertPoint is not null)
+            {
+                var element = catalog.CreateElement(name);
+                return def.IsMixed && element.Children.Count == 0
+                    ? InsertInlineElement(element, PlaceholderFor(def))
+                    : InsertInlineNode(element);
+            }
+
+            if (TryInsertInline(CurrentNode, name))
+            {
+                return true;
+            }
         }
 
         var place = InsertionPlanner.PlaceBlock(CurrentNode, name, CurrentInsertPoint);
@@ -209,26 +221,25 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     }
 
     /// <summary>
-    /// Вставляет готовый фразовый узел (xref, keyword, image) в новый допустимый текстовый блок
-    /// ровно в выбранную черту. false — черты нет, блока нет или узел в нём недопустим.
+    /// Вставляет готовый фразовый узел (xref, keyword, image, формула) в новый допустимый текстовый блок
+    /// ровно в выбранную черту; если стандартный блок слота узел не принимает — абзац ищет место у предков.
+    /// false — черты нет, места нет или узел недопустим.
     /// </summary>
     protected bool TryInsertInlineAtInsertPoint(DitaNode node)
     {
-        if (Document is null || CurrentNode is null || CurrentInsertPoint is not { } point ||
-            InsertionPlanner.DefaultTextBlock(point) is not { } name)
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is null)
         {
             return false;
         }
 
-        var probe = DitaNode.Element(name);
-        if (!DitaCatalog.Default.CanInsert(probe, node.Name, probe.ElementChildren().Count()))
+        if (!TryPlaceInlineBlock(node.Name, out var blockName, out var place))
         {
             return false;
         }
 
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Author_Insert0", node.Name));
-        var block = InsertionPlanner.InsertDefaultBlock(point);
+        var block = EditCommands.InsertInto(place.Parent, blockName, place.ElementIndex);
         if (block is null)
         {
             return false;
@@ -237,6 +248,78 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         block.Add(node);
         Changed(FirstEditable(block), block.Parent);
         return true;
+    }
+
+    /// <summary>
+    /// Вставляет в новый допустимый текстовый блок фразовый элемент с заготовкой текста (сноска, термин,
+    /// формула): при активной черте — в её слот, без подмены редактором абзаца-якоря.
+    /// </summary>
+    protected bool TryInsertInlineElementAtInsertPoint(DitaNode element, string placeholder)
+    {
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is null)
+        {
+            return false;
+        }
+
+        if (element.Children.Count == 0 && DitaCatalog.Default.Get(element.Name) is { IsMixed: true })
+        {
+            element.Add(DitaNode.Text(placeholder));
+        }
+
+        return TryInsertInlineAtInsertPoint(element);
+    }
+
+    /// <summary>
+    /// Место для нового текстового блока с фразовым узлом: при активной черте — её точный слот, если
+    /// стандартный текстовый блок слота принимает узел; иначе абзац ищет место у предков (планировщик).
+    /// Без черты — абзац после текущего блока с обычным правилом списка. false — места нет.
+    /// </summary>
+    private bool TryPlaceInlineBlock(string inlineName, out string blockName, out BlockPlacement placement)
+    {
+        blockName = string.Empty;
+        placement = default;
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        if (CurrentInsertPoint is { } point)
+        {
+            var name = InsertionPlanner.DefaultTextBlock(point);
+            if (name is not null && AcceptsInline(name, inlineName) &&
+                InsertionPlanner.PlaceBlock(CurrentNode, name, point) is { } exact)
+            {
+                blockName = name;
+                placement = exact;
+                return true;
+            }
+
+            // Стандартный блок слота не принимает узел (step, dlentry…): просим планировщик поставить
+            // абзац — он поднимется к ближайшему предку, который это допускает (например, после списка).
+            if (AcceptsInline("p", inlineName) && InsertionPlanner.PlaceBlock(CurrentNode, "p", point) is { } climbed)
+            {
+                blockName = "p";
+                placement = climbed;
+                return true;
+            }
+
+            return false;
+        }
+
+        if (AcceptsInline("p", inlineName) && InsertionPlanner.PlaceBlock(CurrentNode, "p") is { } placed)
+        {
+            blockName = "p";
+            placement = placed;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool AcceptsInline(string blockName, string inlineName)
+    {
+        var probe = DitaCatalog.Default.CreateElement(blockName);
+        return DitaCatalog.Default.CanInsert(probe, inlineName, probe.ElementChildren().Count());
     }
 
     /// <summary>Заготовка названия нового рисунка — сразу видна и выделена для замены.</summary>
@@ -292,11 +375,14 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return true;
         }
 
+        if (!TryPlaceInlineBlock("image", out var blockName, out var place))
+        {
+            return false;
+        }
+
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Author_Insert0", "image"));
-        var created = CurrentInsertPoint is { } point
-            ? InsertionPlanner.InsertDefaultBlock(point)
-            : InsertionPlanner.InsertBlock(CurrentNode, "p");
+        var created = EditCommands.InsertInto(place.Parent, blockName, place.ElementIndex);
         if (created is null)
         {
             return false;
@@ -731,8 +817,9 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     }
 
     /// <summary>
-    /// Маркированный список у курсора: курсор в пункте списка — подпункт (вложенный список) этого пункта, иначе обычный
-    /// список после текущего блока. В подпункте сразу есть пустой пункт — можно печатать.
+    /// Маркированный список у курсора: при активной черте — в её слот или выше планировщиком; курсор в пункте
+    /// списка — подпункт (вложенный список) этого пункта, иначе обычный список после текущего блока.
+    /// В подпункте сразу есть пустой пункт — можно печатать.
     /// </summary>
     public bool InsertBulletList()
     {
@@ -741,14 +828,26 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        // Активная черта: список ставится в её слот (или выше) планировщиком, а не подпунктом якорного пункта.
+        if (CurrentInsertPoint is not null)
+        {
+            return InsertElement("ul");
+        }
+
         if (BlockOperations.ListItemFor(node) is not { } item)
         {
             return InsertElement("ul");
         }
 
+        var nestedName = item.Parent?.Name is "ol" ? "ol" : "ul";
+        if (!DitaCatalog.Default.CanInsert(item, nestedName, DitaCatalog.ChildNames(item).Count))
+        {
+            return false;
+        }
+
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Menu_BulletedList"));
-        var nested = EditCommands.Append(item, item.Parent?.Name is "ol" ? "ol" : "ul");
+        var nested = EditCommands.Append(item, nestedName);
         if (nested is null)
         {
             return false;

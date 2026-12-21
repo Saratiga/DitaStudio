@@ -220,4 +220,203 @@ public sealed class AuthorInsertSlotTests
         Assert.NotNull(author.CurrentInsertPoint);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void InsertElement_FootnoteAtSlot_CreatesParagraphAtSlot()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+        Assert.True(author.PlaceInsertPointBefore(second));
+
+        Assert.True(author.Surface.InsertElement("fn"));
+
+        Assert.Equal(new[] { "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var wrapper = body.ElementChildren().ElementAt(1);
+        Assert.NotSame(second, wrapper);
+        var fn = wrapper.FirstElement("fn");
+        Assert.NotNull(fn);
+        Assert.NotEmpty(fn!.InnerText);
+        Assert.Same(first, body.ElementChildren().First());
+        Assert.Equal("Первый.", first.InnerText);
+        Assert.Equal("Второй.", second.InnerText);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertElement_PhraseInDivSlot_WrapsInParagraphInsteadOfBareInline()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><div><p>Первый.</p></div></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var div = body.FirstElement("div")!;
+        var anchor = div.FirstElement("p")!;
+        Assert.True(author.PlaceInsertPointBefore(anchor));
+
+        Assert.True(author.Surface.InsertElement("keyword"));
+
+        Assert.Equal(new[] { "p", "p" }, div.ElementChildren().Select(n => n.Name).ToArray());
+        var wrapper = div.ElementChildren().First();
+        Assert.NotSame(anchor, wrapper);
+        var keyword = wrapper.FirstElement("keyword");
+        Assert.NotNull(keyword);
+        Assert.NotEmpty(keyword!.InnerText);
+        Assert.Same(anchor, div.ElementChildren().Last());
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertBulletList_AtSlotAfterListItem_CreatesListAfterList_NotNestedInAnchor()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><ul><li>Один.</li><li>Два.</li></ul><p>После.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var ul = body.FirstElement("ul")!;
+        var first = ul.ElementChildren().First();
+        Assert.True(author.PlaceInsertPointAfter(first));
+
+        Assert.True(author.Surface.InsertBulletList());
+
+        Assert.Equal(new[] { "ul", "ul", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        Assert.Same(ul, body.ElementChildren().First());
+        Assert.Equal(2, ul.ElementChildren().Count());
+        Assert.Empty(first.ElementChildren());
+        var inserted = body.ElementChildren().ElementAt(1);
+        Assert.Equal("ul", inserted.Name);
+        Assert.Single(inserted.ElementChildren());
+        Assert.Equal("li", inserted.ElementChildren().Single().Name);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertBulletList_AtStepSlot_NoPlace_ReturnsFalse_NoUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Шаг.</cmd></step></steps></taskbody></task>");
+        var taskbody = document.Root.FirstElement("taskbody")!;
+        var steps = taskbody.FirstElement("steps")!;
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+
+        Assert.False(author.Surface.InsertBulletList());
+
+        Assert.Empty(undo);
+        Assert.Equal(new[] { "steps" }, taskbody.ElementChildren().Select(n => n.Name).ToArray());
+        Assert.Same(steps, taskbody.ElementChildren().Single());
+        Assert.Same(step, steps.ElementChildren().Single());
+        Assert.Equal("Шаг.", step.FirstElement("cmd")!.InnerText);
+        Assert.NotNull(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertInlineElement_EquationAtSlot_CreatesParagraphAtSlot_NotAnchorEditor()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+        Assert.True(author.PlaceInsertPointBefore(second));
+
+        Assert.True(author.Surface.InsertInlineElement(DitaNode.Element("equation-inline"), "Место для уравнения"));
+
+        Assert.Equal(new[] { "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var wrapper = body.ElementChildren().ElementAt(1);
+        Assert.NotSame(second, wrapper);
+        var inline = wrapper.FirstElement("equation-inline");
+        Assert.NotNull(inline);
+        Assert.Equal("Место для уравнения", inline!.InnerText);
+        Assert.Null(first.FirstElement("equation-inline"));
+        Assert.Null(second.FirstElement("equation-inline"));
+        Assert.Same(first, body.ElementChildren().First());
+        Assert.Same(second, body.ElementChildren().Last());
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertInlineFragment_EquationAtSlot_CreatesParagraphAtSlot_NotAnchorEditor()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+        Assert.True(author.PlaceInsertPointBefore(second));
+
+        var equation = Equations.Build("circle")!;
+        Assert.True(author.Surface.InsertInlineFragment(equation));
+
+        Assert.Equal(new[] { "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var wrapper = body.ElementChildren().ElementAt(1);
+        Assert.NotSame(second, wrapper);
+        Assert.Same(equation, wrapper.ElementChildren().Single());
+        Assert.Null(first.FirstElement("equation-inline"));
+        Assert.Null(second.FirstElement("equation-inline"));
+        Assert.Same(first, body.ElementChildren().First());
+        Assert.Same(second, body.ElementChildren().Last());
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertUnnumberedImage_AtStepSlot_NoPlace_ReturnsFalse_NoUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Шаг.</cmd></step></steps></taskbody></task>");
+        var taskbody = document.Root.FirstElement("taskbody")!;
+        var steps = taskbody.FirstElement("steps")!;
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+        var image = DitaNode.Element("image");
+        image.SetAttribute("href", "x.png");
+
+        Assert.False(author.Surface.InsertUnnumberedImage(image));
+
+        Assert.Empty(undo);
+        Assert.Same(steps, taskbody.ElementChildren().Single());
+        Assert.Same(step, steps.ElementChildren().Single());
+        Assert.Null(steps.DescendantsAndSelf().FirstOrDefault(n => n.Name == "image"));
+        Assert.NotNull(author.CurrentInsertPoint);
+        Assert.Same(step, author.CurrentNode);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertUnnumberedImage_AtDlEntrySlot_ClimbsAfterDefinitionList()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><dl><dlentry><dt>Термин.</dt><dd>Определение.</dd></dlentry>" +
+            "<dlentry><dt>Второй.</dt><dd>Второе.</dd></dlentry></dl><p>После.</p></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var dl = body.FirstElement("dl")!;
+        var firstEntry = dl.ElementChildren().First();
+        Assert.True(author.PlaceInsertPointAfter(firstEntry));
+        var image = DitaNode.Element("image");
+        image.SetAttribute("href", "x.png");
+
+        Assert.True(author.Surface.InsertUnnumberedImage(image));
+
+        Assert.Equal(new[] { "dl", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var wrapper = body.ElementChildren().ElementAt(1);
+        Assert.Equal("p", wrapper.Name);
+        Assert.Same(image, wrapper.ElementChildren().Single());
+        Assert.Equal(2, dl.ElementChildren().Count());
+        Assert.Same(firstEntry, dl.ElementChildren().First());
+        Assert.Null(dl.DescendantsAndSelf().FirstOrDefault(n => n.Name == "image"));
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
 }
