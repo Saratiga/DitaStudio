@@ -71,21 +71,6 @@ public sealed partial class AuthorView
         var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
         var rest = blocks.Skip(leading.Count).ToList();
 
-        // Прежде чем менять документ — убедиться, что разделение и вставка блоков здесь допустимы по контент-модели.
-        if (rest.Count > 0)
-        {
-            var head = editor.Node;
-            if (head.Parent is not { } parent ||
-                !DitaCatalog.Default.CanInsert(parent, head.Name, EditCommands.ElementIndexOf(parent, head) + 1) ||
-                !BlockClipboard.Accepts(parent, head.IndexInParent + 1, rest))
-            {
-                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
-                return false;
-            }
-
-            BlockClipboard.MakeIdsUnique(Document, rest);
-        }
-
         // Фразовое содержимое ведущих абзацев (b, i, u, xref, image…) должно быть допустимо в текущем блоке:
         // встроенный каталог разрешает его в любом смешанном блоке, внешние DTD могут ограничивать.
         if (leading.Count > 0)
@@ -103,10 +88,59 @@ public sealed partial class AuthorView
             }
         }
 
+        var head = editor.Node;
+        var insertion = rest.Count > 0 ? PlaceAfterSplit(head, rest) : (BlockPlacement?)null;
+        if (rest.Count > 0 && insertion is null)
+        {
+            // Место для rest ищем по будущему разделению: для li>p новый абзац окажется в новом li,
+            // поэтому проверка старого родителя head не годится. Ничего ещё не изменено.
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
         BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_PasteBlocks0", blocks.Count));
+
+        DitaNode? createdBlock = null;
+        if (rest.Count > 0)
+        {
+            BlockClipboard.MakeIdsUnique(Document!, rest);
+            if (leading.Count > 0 && !editor.TextArea.Selection.IsEmpty)
+            {
+                // Ведущий текст вставляется вместо выделения — как и при обычной вставке в строку.
+                var segment = editor.TextArea.Selection.SurroundingSegment;
+                editor.Document.Remove(segment.Offset, segment.Length);
+            }
+
+            var caret = editor.CaretOffset;
+            editor.Flush();
+            createdBlock = BlockOperations.SplitBlock(head, caret);
+            if (createdBlock is null)
+            {
+                return false;
+            }
+
+            var placed = PlaceBlocksAfterSplit(head, createdBlock, rest);
+            if (placed is null)
+            {
+                // Проверка до разделения не пропускает этот случай; откатываем, чтобы не оставить хвост без места.
+                BlockOperations.UndoSplit(head, createdBlock);
+                editor.Reload();
+                StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                return false;
+            }
+
+            insertion = placed;
+        }
 
         if (leading.Count > 0)
         {
+            if (createdBlock is not null)
+            {
+                // Разделение укоротило head в модели — редактор перечитывает его и дописывает ведущий текст
+                // в конец (курсор остаётся в конце вставленного текста).
+                editor.Reload();
+            }
+
             // Вставляем содержимое ведущих абзацев по одному без обёртки ph (иначе фраза осталась бы в модели).
             var inline = new List<DitaNode>();
             for (var i = 0; i < leading.Count; i++)
@@ -128,29 +162,87 @@ public sealed partial class AuthorView
                 editor.InsertFragment(child); // выделение заменяется один раз, дальше — вставка у курсора
             }
 
+            if (createdBlock is not null)
+            {
+                // Ведущий текст дописан в укороченный head — записываем его до перестройки представления.
+                editor.Flush();
+            }
+
             editor.TextArea.Focus();
         }
 
-        if (rest.Count > 0)
+        if (createdBlock is not null)
         {
-            var caret = editor.CaretOffset;
-            editor.Flush();
-            var head = editor.Node;
-            var parent = head.Parent!;
-            if (BlockOperations.SplitBlock(head, caret) is null)
-            {
-                return false; // уже проверено выше; на всякий случай
-            }
-
-            var index = head.IndexInParent + 1;
-            Surface.InsertBlocks(parent, index, rest, pushUndo: false);
+            Surface.InsertBlocks(insertion!.Value.Parent,
+                EditCommands.ChildIndexForElementIndex(insertion.Value.Parent, insertion.Value.ElementIndex),
+                rest, pushUndo: false);
 
             // head укорочен разделением: пересобрать его представление, иначе старый редактор показывал бы хвост дважды.
-            RefreshChildren(parent, new[] { head }, head);
+            RefreshChildren(createdBlock.Parent!, new[] { head }, createdBlock);
         }
 
         StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", blocks.Count));
         return true;
+    }
+
+    /// <summary>
+    /// Место для <paramref name="rest"/> после разделения <paramref name="block"/> по курсору: пробный
+    /// элемент того же вида (или новый li для li>p) временно ставится туда, куда его поставит
+    /// <see cref="BlockOperations.SplitBlock"/>, и <see cref="InsertionPlanner.PlaceBlocks"/> ищет место.
+    /// Модель после проверки не изменена; null — разделение невозможно или места для блоков нет.
+    /// </summary>
+    private static BlockPlacement? PlaceAfterSplit(DitaNode block, IReadOnlyList<DitaNode> rest)
+    {
+        if (InsertionPlanner.NextListItem(block) is { } next)
+        {
+            var item = DitaNode.Element("li");
+            var paragraph = DitaNode.Element("p");
+            item.Add(paragraph);
+            next.Parent.Insert(EditCommands.ChildIndexForElementIndex(next.Parent, next.ElementIndex), item);
+            try
+            {
+                return PlaceBlocksAfterSplit(block, paragraph, rest);
+            }
+            finally
+            {
+                item.RemoveSelf();
+            }
+        }
+
+        if (block.Parent is not { } parent ||
+            !DitaCatalog.Default.CanInsert(parent, block.Name, EditCommands.ElementIndexOf(parent, block) + 1))
+        {
+            return null;
+        }
+
+        var probe = DitaNode.Element(block.Name);
+        parent.Insert(parent.IndexOf(block) + 1, probe);
+        try
+        {
+            return PlaceBlocksAfterSplit(block, probe, rest);
+        }
+        finally
+        {
+            probe.RemoveSelf();
+        }
+    }
+
+    /// <summary>
+    /// Место для блоков, идущих после ведущих абзацев, относительно нового блока
+    /// <paramref name="createdBlock"/>. Для обычного разделения они встают на место разреза —
+    /// сразу после головы и перед хвостом. Для li>p хвост уже в новом пункте списка: следующие
+    /// блоки не остаются внутри пункта, а ищут место после списка (или выше/в ячейке).
+    /// </summary>
+    private static BlockPlacement? PlaceBlocksAfterSplit(DitaNode head, DitaNode createdBlock, IReadOnlyList<DitaNode> rest)
+    {
+        if (InsertionPlanner.NextListItem(head) is not null)
+        {
+            return InsertionPlanner.PlaceBlocks(createdBlock.Parent!, rest);
+        }
+
+        var parent = createdBlock.Parent!;
+        var beforeTail = new InsertPoint(createdBlock, parent, EditCommands.ElementIndexOf(parent, createdBlock), Before: true);
+        return InsertionPlanner.PlaceBlocks(createdBlock, rest, beforeTail);
     }
 
     /// <summary>

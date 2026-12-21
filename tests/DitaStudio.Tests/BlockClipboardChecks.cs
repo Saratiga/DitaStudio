@@ -52,6 +52,14 @@ internal static partial class CoreChecks
         var item = body.FirstElement("ul")!.ElementChildren().First();
         var up = BlockClipboard.FindInsertion(item, plain);
         Check(up is not null && ReferenceEquals(up.Parent, body) && up.Index == body.IndexOf(body.FirstElement("ul")!) + 1, "абзац после пункта списка — после самого списка (в ul абзацу не место)");
+        var nestedParagraph = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><ul><li><p>Один.</p></li><li><p>Два.</p></li></ul></conbody></concept>")
+            .Root.FirstElement("conbody")!.FirstElement("ul")!.FirstElement("li")!.FirstElement("p")!;
+        var secondParagraph = BlockClipboard.Parse("<p>Ещё.</p>")!;
+        var afterList = BlockClipboard.FindInsertion(nestedParagraph, secondParagraph);
+        Check(afterList is not null && afterList.Parent.Name == "conbody" &&
+              afterList.Index == afterList.Parent.IndexOf(afterList.Parent.FirstElement("ul")!) + 1,
+            "обычная вставка абзаца из li>p встаёт после внешнего списка");
         var items = BlockClipboard.Parse("<li>Три</li>")!;
         var inList = BlockClipboard.FindInsertion(item, items);
         Check(inList is not null && inList.Parent.Name == "ul" && inList.Index == 1, "пункт после пункта — в тот же список");

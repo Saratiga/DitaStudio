@@ -27,6 +27,20 @@ public static class BlockOperations
     public static DitaNode? SplitBlock(InlineContent segment, int offset)
     {
         var block = segment.Node;
+        if (InsertionPlanner.NextListItem(block) is { } next)
+        {
+            var tail = DitaNode.Element("p");
+            if (!segment.SplitInto(offset, tail))
+            {
+                return null;
+            }
+
+            var newItem = DitaNode.Element("li");
+            newItem.Add(tail);
+            next.Parent.Insert(EditCommands.ChildIndexForElementIndex(next.Parent, next.ElementIndex), newItem);
+            return tail;
+        }
+
         if (block.Parent is not { } parent ||
             !DitaCatalog.Default.CanInsert(parent, block.Name, EditCommands.ElementIndexOf(parent, block) + 1))
         {
@@ -50,6 +64,31 @@ public static class BlockOperations
 
         parent.Insert(parent.IndexOf(block) + 1, created);
         return created;
+    }
+
+    /// <summary>
+    /// Отменяет разделение блока, если после него не удалось вставить остальные блоки:
+    /// дети хвоста возвращаются в голову, а новый пункт списка (если разделение создало его) удаляется.
+    /// </summary>
+    public static void UndoSplit(DitaNode head, DitaNode tail)
+    {
+        foreach (var child in tail.Children.ToList())
+        {
+            tail.Remove(child);
+            head.Add(child);
+        }
+
+        if (tail.Parent is { Name: "li" } newItem &&
+            head.Parent is { Name: "li" } oldItem &&
+            !ReferenceEquals(newItem, oldItem) &&
+            ReferenceEquals(newItem.Parent, oldItem.Parent))
+        {
+            newItem.RemoveSelf();
+        }
+        else
+        {
+            tail.RemoveSelf();
+        }
     }
 
     /// <summary>Пункт списка или шаг, к которому относится блок (сам блок или его родитель).</summary>

@@ -236,6 +236,19 @@ public static class EditCommands
             return null;
         }
 
+        if (InsertionPlanner.NextListItem(block) is { } next)
+        {
+            var caret = Math.Clamp(caretOffset, 0, block.InnerText.Length);
+            var restText = block.InnerText[caret..];
+            block.SetText(block.InnerText[..caret]);
+            var tailParagraph = DitaNode.Element("p");
+            tailParagraph.SetText(restText);
+            var newItem = DitaNode.Element("li");
+            newItem.Add(tailParagraph);
+            next.Parent.Insert(EditCommands.ChildIndexForElementIndex(next.Parent, next.ElementIndex), newItem);
+            return tailParagraph;
+        }
+
         var elementIndex = ElementIndexOf(parent, block) + 1;
         if (!Catalog.CanInsert(parent, block.Name, elementIndex))
         {

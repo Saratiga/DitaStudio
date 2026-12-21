@@ -80,7 +80,8 @@ public sealed partial class AuthorView
         var node = editor.Node;
         var catalog = DitaCatalog.Default;
         var items = new List<ElementSuggestion>();
-        var anchors = new Dictionary<ElementSuggestion, DitaNode>();
+        var slots = new Dictionary<ElementSuggestion, BlockPlacement>();
+        var paragraphPlace = InsertionPlanner.PlaceBlock(node, "p");
         var defaultTitle = node.Name == "cmd" && node.Parent is { Name: "step" or "substep" }
             ? Loc.T("Author_NextStep")
             : node.Name == "entry" ? Loc.T("Author_NewParagraphInTheCell") : Describe(node.Name);
@@ -107,19 +108,29 @@ public sealed partial class AuthorView
         for (var level = 0; level < 6 && anchor.Parent is { } parent; level++)
         {
             var where = level == 0 ? string.Empty : Loc.T("Author_After0", anchor.Name);
+            var slotIndex = EditCommands.ElementIndexOf(parent, anchor) + 1;
             // Строки, ячейки и секции таблицы не предлагаются: «соседняя ячейка» — не то, что ждут от Enter;
             // выйти из таблицы можно выше по цепочке (после самой таблицы) или по Ctrl+Enter.
             foreach (var def in TablePartParents.Contains(parent.Name)
                          ? Enumerable.Empty<ElementDef>()
-                         : catalog.InsertableAt(parent, EditCommands.ElementIndexOf(parent, anchor) + 1)
+                         : catalog.InsertableAt(parent, slotIndex)
                              .Where(d => d.Display is not (DisplayKind.Inline or DisplayKind.Empty))
                              .DistinctBy(d => d.Name)
                              .OrderBy(d => string.IsNullOrEmpty(d.Description) ? d.Name : d.Description, StringComparer.CurrentCulture))
             {
+                // Обычный абзац в li не предлагаем: он встанет после внешнего списка отдельным пунктом ниже.
+                if (def.Name == "p" &&
+                    !(paragraphPlace is { } paragraphSlot &&
+                      ReferenceEquals(paragraphSlot.Parent, parent) &&
+                      paragraphSlot.ElementIndex == slotIndex))
+                {
+                    continue;
+                }
+
                 var item = new ElementSuggestion(def.Name, $"{Describe(def.Name)}  <{def.Name}>{where}",
                     Loc.T("Author_01Content2", def.Name, def.Description, def.ModelText));
                 items.Add(item);
-                anchors[item] = anchor;
+                slots[item] = new BlockPlacement(parent, slotIndex);
             }
 
             // Выше поднимаемся, только если блок — последний в родителе (конец списка, раздела).
@@ -133,29 +144,17 @@ public sealed partial class AuthorView
 
         // Один Enter в любом блоке должен оставлять возможность добавить абзац: в пункте списка, шаге, разделе
         // абзац встанет после ближайшего предка, в который <p> допустим (например, после списка).
-        if (!items.Any(i => i.Element == "p"))
+        if (!items.Any(i => i.Element == "p") && paragraphPlace is { } place)
         {
-            var place = node;
-            for (var level = 0; level < 6 && place.Parent is { } owner; level++)
-            {
-                if (catalog.InsertableAt(owner, EditCommands.ElementIndexOf(owner, place) + 1).Any(d => d.Name == "p"))
-                {
-                    var def = catalog.Get("p");
-                    var where = level == 0 ? string.Empty : Loc.T("Author_After0", place.Name);
-                    var item = new ElementSuggestion("p", $"{Describe("p")}  <p>{where}",
-                        Loc.T("Author_01Content2", "p", def?.Description ?? string.Empty, def?.ModelText ?? string.Empty));
-                    items.Add(item);
-                    anchors[item] = place;
-                    break;
-                }
-
-                if (catalog.Get(owner.Name)?.IsTopicType == true)
-                {
-                    break;
-                }
-
-                place = owner;
-            }
+            var def = catalog.Get("p");
+            var anchorNode = place.ElementIndex > 0
+                ? place.Parent.ElementChildren().ElementAt(place.ElementIndex - 1)
+                : place.Parent;
+            var where = ReferenceEquals(anchorNode, node) ? string.Empty : Loc.T("Author_After0", anchorNode.Name);
+            var item = new ElementSuggestion("p", $"{Describe("p")}  <p>{where}",
+                Loc.T("Author_01Content2", "p", def?.Description ?? string.Empty, def?.ModelText ?? string.Empty));
+            items.Add(item);
+            slots[item] = place;
         }
 
         var caret = editor.TextArea.Caret.CalculateCaretRectangle();
@@ -171,9 +170,9 @@ public sealed partial class AuthorView
             {
                 InsertIntoCell(cell, chosen.Element);
             }
-            else
+            else if (slots.TryGetValue(chosen, out var place))
             {
-                InsertAfterBlock(anchors[chosen], chosen.Element);
+                Surface.InsertElementAt(place.Parent, place.ElementIndex, chosen.Element, allowInsideListItem: chosen.Element == "p");
             }
         });
         popup.Cancelled += (_, _) => editor.FocusEditor(editor.CaretOffset);
@@ -193,7 +192,7 @@ public sealed partial class AuthorView
     /// выход из таблицы делается по самой таблице.</summary>
     private static readonly HashSet<string> TablePartParents = new() { "tgroup", "tbody", "thead", "row", "strow", "sthead" };
 
-    private sealed record InsertSlot(DitaNode Parent, int Index, bool Inside);
+    private sealed record InsertSlot(DitaNode Parent, int Index, bool Inside, DitaNode Anchor);
 
     /// <summary>Открытое сейчас меню «вставить после блока» (или null).</summary>
     public ElementSuggestions? InsertMenu => Suggestions;
@@ -280,7 +279,7 @@ public sealed partial class AuthorView
                 var item = new ElementSuggestion(def.Name, $"{Describe(def.Name)}  <{def.Name}> — {where}",
                     Loc.T("Author_01Content2", def.Name, def.Description, def.ModelText));
                 items.Add(item);
-                slots[item] = new InsertSlot(parent, index, inside);
+                slots[item] = new InsertSlot(parent, index, inside, anchor ?? emptyContainer ?? parent);
             }
         }
 
@@ -336,15 +335,15 @@ public sealed partial class AuthorView
 
     private void InsertAtSlot(InsertSlot slot, string element)
     {
-        BeforeStructuralEdit?.Invoke(this, Loc.T("Author_Insert0", element));
-        if (EditCommands.InsertInto(slot.Parent, element, slot.Index) is not { } created)
+        // Явный выбор из меню — единственное место, где разрешён второй p внутри li.
+        // Меню двойного щелчка по свободному месту открывается без курсора в тексте:
+        // якорем для планировщика становится блок, относительно которого выбрано место.
+        if (CurrentNode is null)
         {
-            return;
+            CurrentNode = slot.Anchor;
         }
 
-        Modified();
-        var focus = created.DescendantsAndSelf().FirstOrDefault(n => n.Kind == NodeKind.Element && DitaCatalog.Default.Get(n.Name) is { IsMixed: true }) ?? created;
-        RefreshChildren(slot.Parent, Array.Empty<DitaNode>(), focus);
+        Surface.InsertElementAt(slot.Parent, slot.Index, element, allowInsideListItem: true);
     }
 
     private void OnScrollPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
@@ -418,15 +417,21 @@ public sealed partial class AuthorView
     /// <summary>Новый блок после <paramref name="anchor"/>, курсор — в его первое текстовое место.</summary>
     private void InsertAfterBlock(DitaNode anchor, string element)
     {
+        if (InsertionPlanner.PlaceBlock(anchor, element) is null)
+        {
+            return;
+        }
+
         BeforeStructuralEdit?.Invoke(this, Loc.T("Author_Insert0", element));
-        if (EditCommands.InsertAfter(anchor, element) is not { } created)
+        if (InsertionPlanner.InsertBlock(anchor, element) is not { } created)
         {
             return;
         }
 
         Modified();
-        var focus = created.DescendantsAndSelf().FirstOrDefault(n => n.Kind == NodeKind.Element && DitaCatalog.Default.Get(n.Name) is { IsMixed: true }) ?? created;
-        RefreshChildren(anchor.Parent!, Array.Empty<DitaNode>(), focus);
+        var focus = created.DescendantsAndSelf().FirstOrDefault(n => n.Kind == NodeKind.Element &&
+            DitaCatalog.Default.Get(n.Name) is { IsMixed: true }) ?? created;
+        RefreshChildren(created.Parent!, Array.Empty<DitaNode>(), focus);
     }
 
     /// <summary>Очищает ячейку таблицы (Delete у выделенной ячейки): текст и блоки уходят, сама ячейка остаётся.</summary>

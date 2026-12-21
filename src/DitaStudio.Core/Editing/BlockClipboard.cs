@@ -118,25 +118,10 @@ public static class BlockClipboard
     /// </summary>
     public static BlockInsertion? FindInsertion(DitaNode after, IReadOnlyList<DitaNode> blocks)
     {
-        // Якорь — сама ячейка таблицы (текст прямо в entry): блоки встают внутрь ячейки, а не после всей таблицы.
-        if (after.Name is "entry" or "stentry" && Accepts(after, after.Children.Count, blocks))
-        {
-            return new BlockInsertion(after, after.Children.Count);
-        }
-
-        var anchor = after;
-        for (var level = 0; level < 8 && anchor.Parent is { } parent; level++)
-        {
-            var index = parent.IndexOf(anchor) + 1;
-            if (Accepts(parent, index, blocks))
-            {
-                return new BlockInsertion(parent, index);
-            }
-
-            anchor = parent;
-        }
-
-        return null;
+        var place = InsertionPlanner.PlaceBlocks(after, blocks);
+        return place is { } p
+            ? new BlockInsertion(p.Parent, EditCommands.ChildIndexForElementIndex(p.Parent, p.ElementIndex))
+            : null;
     }
 
     /// <summary>Допустимо ли вставить блоки в <paramref name="parent"/> на позицию среди всех детей: последовательность имён его детей остаётся
