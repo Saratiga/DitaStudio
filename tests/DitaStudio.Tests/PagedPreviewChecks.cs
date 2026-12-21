@@ -40,6 +40,11 @@ internal static partial class CoreChecks
         Check(api.Contains(".sheet main{overflow-wrap:anywhere;}", StringComparison.Ordinal), "длинные слова переносятся во всех текстовых блоках, включая note и blockquote");
         Check(api.Contains("function hasBlockChild", StringComparison.Ordinal), "контейнеры только с inline-содержимым режутся как один текстовый блок");
         Check(api.Contains("sheetPool", StringComparison.Ordinal), "листы переиспользуются из пула");
+        Check(api.Contains("function buildTableGrid", StringComparison.Ordinal), "таблица анализируется как сетка строк/колонок с colspan/rowspan");
+        Check(api.Contains("function tableColumnWidths", StringComparison.Ordinal) && api.Contains("tableLayout = 'fixed'", StringComparison.Ordinal), "ширины колонок измеряются один раз и фиксируются на фрагментах");
+        Check(api.Contains("data-paged-cont", StringComparison.Ordinal), "ячейки-продолжения помечаются");
+        Check(api.Contains("function placeTable", StringComparison.Ordinal), "таблица раскладывается по строкам своей моделью");
+        Check(!api.Contains("entry.head = c", StringComparison.Ordinal), "шапка больше не назначается после попытки размещения строки");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);

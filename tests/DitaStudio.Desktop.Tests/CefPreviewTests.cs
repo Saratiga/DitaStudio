@@ -1637,6 +1637,142 @@ public sealed class CefPreviewTests
         Ran("LivePages_LongNoteWithLongWord_IsSplitAndWrapped");
     }
 
+    /// <summary>Таблица из 200 строк: ячейка rowspan=120 colspan=2 пересекает листы; продолжения
+    /// занимают те же колонки, обычные ячейки не сдвигаются, границы колонок одинаковы на всех
+    /// фрагментах, текст каждой строки встречается один раз, обрезания нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_RowspanAndColspan_StayOnColumnsAcrossSheets()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var sb = new System.Text.StringBuilder();
+        sb.Append("<p>ДО_ТАБЛИЦЫ</p><table><tbody>");
+        sb.Append("<tr><td rowspan=\"120\" colspan=\"2\">ДВОЙНОЙ_СПАН</td><td>КОЛ2_000</td><td>КОЛ3_000</td></tr>");
+        for (var i = 1; i < 120; i++)
+        {
+            sb.Append($"<tr><td>КОЛ2_{i:000}</td><td>КОЛ3_{i:000}</td></tr>");
+        }
+
+        for (var i = 120; i < 200; i++)
+        {
+            sb.Append($"<tr><td>КОЛ0_{i:000}</td><td>КОЛ1_{i:000}</td><td>КОЛ2_{i:000}</td><td>КОЛ3_{i:000}</td></tr>");
+        }
+
+        sb.Append("</tbody></table><p>ПОСЛЕ_ТАБЛИЦЫ</p>");
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(sb.ToString()));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "таблица разложена");
+        Assert.True(await WaitAsync(pane, "document.querySelectorAll('#pages table').length", v => int.TryParse(v, out var n) && n >= 3), "таблица занимает несколько фрагментов");
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages table'),function(t){" +
+            "return t.style.tableLayout==='fixed'&&t.querySelectorAll(':scope > colgroup > col').length===4;})"));
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages tbody tr:first-child [data-paged-cont=\"cell\"]').length") ?? "0") >= 2,
+            "на каждом следующем фрагменте есть ячейка-продолжение span-ячейки");
+
+        // Левая граница ячеек колонок 2 и 3 (относительно таблицы) одинакова на всех фрагментах и листах.
+        var colsProbe =
+            "(function(){var seen={};var bad=[];var tables=document.querySelectorAll('#pages table');" +
+            "Array.prototype.forEach.call(tables,function(t){var base=t.getBoundingClientRect().left;" +
+            "Array.prototype.forEach.call(t.querySelectorAll('td'),function(td){var m=/^(КОЛ2|КОЛ3)_/.exec(td.textContent.trim());if(!m)return;" +
+            "var x=Math.round(td.getBoundingClientRect().left-base);var key=m[1];" +
+            "if(!(key in seen))seen[key]=x;else if(Math.abs(seen[key]-x)>1.5)bad.push(key+':'+seen[key]+'/'+x);});});" +
+            "return bad.length?bad.slice(0,5).join(','):'ok';})()";
+        Assert.Equal("ok", await pane.EvaluateAsync(colsProbe));
+        Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ДВОЙНОЙ_СПАН').length - 1"));
+        foreach (var marker in new[] { "КОЛ2_000", "КОЛ3_000", "КОЛ2_120", "КОЛ0_150", "КОЛ1_199", "КОЛ3_199" })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
+        }
+
+        Assert.Equal("true", await pane.EvaluateAsync("String(document.getElementById('pages').textContent.indexOf('ПОСЛЕ_ТАБЛИЦЫ') > document.getElementById('pages').textContent.indexOf('КОЛ3_199'))"));
+        await AssertNoClippingAsync(pane);
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").GetArrayLength() == 0, "таблица уложена без последней меры: " + report);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_RowspanAndColspan_StayOnColumnsAcrossSheets");
+    }
+
+    /// <summary>Без colwidth (автоширины) и с явным colgroup доли колонок одинаковы на всех
+    /// фрагментах таблицы; доли явного colgroup сохраняются.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_AutoAndExplicitWidths_AreFixedOnFragments()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var sb = new System.Text.StringBuilder();
+        sb.Append("<table><tbody>");
+        for (var i = 0; i < 140; i++)
+        {
+            sb.Append($"<tr><td>ШИРОКАЯ_КОЛОНКА_{i:000} " + string.Concat(Enumerable.Repeat("длинный текст ", 6)) + "</td><td>УЗКАЯ</td><td>СРЕДНЯЯ_КОЛОНКА</td></tr>");
+        }
+
+        sb.Append("</tbody></table>");
+
+        async Task<string> ColumnWidthsAsync()
+        {
+            return (await pane.EvaluateAsync(
+                "(function(){var out=[];Array.prototype.forEach.call(document.querySelectorAll('#pages table'),function(t){" +
+                "var row=Array.prototype.find.call(t.querySelectorAll('tbody tr'),function(r){return r.children.length===3;});if(!row)return;" +
+                "var w=t.getBoundingClientRect().width;out.push([0,1,2].map(function(i){return (row.children[i].getBoundingClientRect().width/w).toFixed(3);}).join('/'));});" +
+                "return out.join(';');})()")) ?? string.Empty;
+        }
+
+        async Task WaitLayoutAsync(int was)
+        {
+            Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+            {
+                if (value is null) { return false; }
+                using var d = JsonDocument.Parse(value);
+                return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > was;
+            }), "раскладка завершена");
+        }
+
+        var was = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(sb.ToString()));
+        await WaitLayoutAsync(was);
+        Assert.Equal("true", await pane.EvaluateAsync(
+            "Array.prototype.every.call(document.querySelectorAll('#pages table'),function(t){" +
+            "return t.style.tableLayout==='fixed'&&t.querySelectorAll(':scope > colgroup > col').length===3;})"));
+        var autoAll = (await ColumnWidthsAsync()).Split(';', StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(autoAll.Length >= 2, "автоширины: несколько фрагментов, ширины: " + string.Join(" | ", autoAll));
+        var auto = autoAll.Distinct().ToArray();
+        Assert.Single(auto);
+
+        var explicitBody = "<table><colgroup><col style=\"width:60%\"/><col style=\"width:25%\"/><col style=\"width:15%\"/></colgroup><tbody>" +
+                           string.Concat(Enumerable.Range(0, 140).Select(i => $"<tr><td>ШИРОКАЯ_КОЛОНКА_{i:000} длинный текст длинный текст</td><td>УЗКАЯ</td><td>СРЕДНЯЯ</td></tr>")) +
+                           "</tbody></table>";
+        was = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(explicitBody));
+        await WaitLayoutAsync(was);
+        var shares = (await ColumnWidthsAsync()).Split(';', StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+        Assert.Single(shares);
+        var parts = shares[0].Split('/').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+        Assert.True(Math.Abs(parts[0] - 0.60) < 0.04 && Math.Abs(parts[1] - 0.25) < 0.04 && Math.Abs(parts[2] - 0.15) < 0.04,
+            "доли явного colgroup сохраняются на фрагментах: " + shares[0]);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_AutoAndExplicitWidths_AreFixedOnFragments");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 

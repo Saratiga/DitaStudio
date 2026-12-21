@@ -523,6 +523,324 @@ public static class PagedPreview
             return copy || node;
           }
 
+          function rowSection(tr) {
+            var p = tr.parentNode;
+            return p && p.tagName === 'THEAD' ? 'head' : p && p.tagName === 'TFOOT' ? 'foot' : 'body';
+          }
+
+          // Сетка таблицы по исходной таблице из #src. table.rows — только строки этой таблицы
+          // (вложенные таблицы не входят). grid[r][c] — какая ячейка занимает колонку (включая
+          // rowspan, начатый выше). Группы строк, связанные общим rowspan, считаются в пределах секции.
+          function buildTableGrid(table) {
+            var trs = Array.prototype.slice.call(table.rows);
+            var rows = [], grid = [], cols = 0, r, c;
+            // Секции таблицы и конец секции каждой строки: rowspan не выходит за пределы своей
+            // секции (как в браузере), иначе ячейка шапки занимала бы колонки строк тела.
+            var sections = [], sectionEnd = [];
+            for (r = trs.length - 1; r >= 0; r--) {
+              sections[r] = rowSection(trs[r]);
+              sectionEnd[r] = r + 1 < trs.length && sections[r + 1] === sections[r] ? sectionEnd[r + 1] : r + 1;
+            }
+            for (r = 0; r < trs.length; r++) {
+              var tr = trs[r], section = sections[r], own = [];
+              grid[r] = grid[r] || [];
+              c = 0;
+              for (var el = tr.firstElementChild; el; el = el.nextElementSibling) {
+                if (el.tagName !== 'TD' && el.tagName !== 'TH') { continue; }
+                while (grid[r][c]) { c++; }
+                var cs = Math.max(1, parseInt(el.getAttribute('colspan') || '1', 10) || 1);
+                var rs = Math.max(1, parseInt(el.getAttribute('rowspan') || '1', 10) || 1);
+                rs = Math.min(rs, sectionEnd[r] - r);
+                var rec = { el: el, row: r, col: c, colSpan: cs, rowSpan: rs, section: section };
+                for (var dr = 0; dr < rs; dr++) {
+                  var g = grid[r + dr] || (grid[r + dr] = []);
+                  for (var dc = 0; dc < cs; dc++) { g[c + dc] = rec; }
+                }
+                own.push(rec);
+                c += cs;
+                if (c > cols) { cols = c; }
+              }
+              rows.push({ tr: tr, section: section, cells: own });
+            }
+            for (r = 0; r < grid.length; r++) { cols = Math.max(cols, grid[r].length); }
+            var headCount = 0;
+            while (headCount < rows.length && rows[headCount].section === 'head') { headCount++; }
+            var parent = [];
+            for (r = 0; r < rows.length; r++) { parent[r] = r; }
+            function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            function union(a, b) { a = find(a); b = find(b); if (a !== b) { parent[Math.max(a, b)] = Math.min(a, b); } }
+            for (r = 0; r < rows.length; r++) {
+              for (var i = 0; i < rows[r].cells.length; i++) {
+                var span = rows[r].cells[i];
+                if (span.rowSpan < 2) { continue; }
+                for (var k = span.row + 1; k < span.row + span.rowSpan; k++) {
+                  if (rows[k].section !== rows[span.row].section) { break; }
+                  union(span.row, k);
+                }
+              }
+            }
+            var groups = [], groupOf = [];
+            for (r = 0; r < rows.length; r++) {
+              if (r === 0 || find(r) !== find(r - 1) || rows[r].section !== rows[r - 1].section) {
+                groups.push({ start: r, end: r + 1 });
+              } else {
+                groups[groups.length - 1].end = r + 1;
+              }
+              groupOf[r] = groups.length - 1;
+            }
+            var thead = null;
+            for (r = 0; r < table.children.length; r++) {
+              if (table.children[r].tagName === 'THEAD') { thead = table.children[r]; break; }
+            }
+            return { table: table, rows: rows, grid: grid, cols: cols, headCount: headCount,
+                     groups: groups, groupOf: groupOf, thead: headCount > 0 ? thead : null };
+          }
+
+          // Ширины колонок один раз по полной таблице в #src (она шириной в область текста):
+          // одиночные ячейки дают свои колонки; colspan-ячейки — сумму колонок; итог приводится
+          // к фактической ширине таблицы. Дальше доли фиксируются в tableShell на каждом фрагменте.
+          function tableColumnWidths(table, model) {
+            var total = table.getBoundingClientRect().width, cols = model.cols;
+            var widths = [], known = [], c, r, i;
+            // Явные ширины <col> — это заданные автором доли: при table-layout:auto в #src
+            // браузер может перераспределить их по содержимому, поэтому проценты/пиксели берём
+            // как есть. Без полного явного colgroup меряем колонки по ячейкам.
+            var cg = table.querySelector(':scope > colgroup');
+            var colEls = cg ? cg.children : [];
+            var explicit = [], explicitAll = cols > 0 && colEls.length >= cols, explicitSum = 0;
+            for (c = 0; c < cols; c++) {
+              explicit[c] = 0;
+              if (!explicitAll) { continue; }
+              var ce = colEls[c];
+              if (!ce || ce.tagName !== 'COL') { explicitAll = false; break; }
+              var raw = String((ce.style && ce.style.width) || ce.getAttribute('width') || '').replace(/^\s+|\s+$/g, '');
+              var num = parseFloat(raw);
+              if (!(num > 0)) { explicitAll = false; break; }
+              explicit[c] = /%\s*$/.test(raw) ? total * num / 100 : num;
+              explicitSum += explicit[c];
+            }
+            if (explicitAll && explicitSum > 0) {
+              var scale = total > 0 ? total / explicitSum : 1;
+              for (c = 0; c < cols; c++) { explicit[c] *= scale; }
+              return explicit;
+            }
+            for (c = 0; c < cols; c++) { widths[c] = 0; known[c] = 0; }
+            for (r = 0; r < model.rows.length; r++) {
+              var cells = model.rows[r].cells;
+              for (i = 0; i < cells.length; i++) {
+                var rec = cells[i];
+                if (rec.colSpan !== 1) { continue; }
+                var w = rec.el.getBoundingClientRect().width;
+                if (w > 0) { widths[rec.col] += w; known[rec.col]++; }
+              }
+            }
+            var avg = 0, n = 0;
+            for (c = 0; c < cols; c++) { if (known[c]) { widths[c] /= known[c]; avg += widths[c]; n++; } }
+            avg = n ? avg / n : total / Math.max(1, cols);
+            for (c = 0; c < cols; c++) { if (!known[c]) { widths[c] = avg; } }
+            for (r = 0; r < model.rows.length; r++) {
+              for (i = 0; i < model.rows[r].cells.length; i++) {
+                var span = model.rows[r].cells[i];
+                if (span.colSpan < 2) { continue; }
+                var got = 0, want = span.el.getBoundingClientRect().width;
+                for (c = span.col; c < Math.min(cols, span.col + span.colSpan); c++) { got += widths[c]; }
+                if (got > 0 && want > 0) {
+                  var f = want / got;
+                  for (c = span.col; c < Math.min(cols, span.col + span.colSpan); c++) { widths[c] *= f; }
+                }
+              }
+            }
+            var sum = 0;
+            for (c = 0; c < cols; c++) { sum += widths[c]; }
+            if (sum > 0 && total > 0) { for (c = 0; c < cols; c++) { widths[c] *= total / sum; } }
+            return widths;
+          }
+
+          // Каркас фрагмента: копия <table> без строк и старого colgroup; table-layout:fixed и
+          // <colgroup> из долей измеренных ширин — все фрагменты получают одну геометрию колонок.
+          function tableShell(src, widths) {
+            var t = src.cloneNode(false);
+            t.removeAttribute('style');
+            t.removeAttribute('id'); // как у контейнеров: якорь таблицы ведёт на лист через anchorPages
+            t.style.tableLayout = 'fixed';
+            t.style.width = '100%';
+            var cg = document.createElement('colgroup'), total = 0, c;
+            for (c = 0; c < widths.length; c++) { total += widths[c]; }
+            for (c = 0; c < widths.length; c++) {
+              var col = document.createElement('col');
+              col.style.width = (total > 0 ? widths[c] / total * 100 : 100 / widths.length) + '%';
+              cg.appendChild(col);
+            }
+            t.appendChild(cg);
+            return t;
+          }
+
+          // Новый фрагмент на текущем листе: <table> с фиксированными ширинами, шапкой (если
+          // была явная thead — она снята ДО раскладки в model.thead) и пустым tbody.
+          function startTableFragment(state) {
+            var table = tableShell(state.src, state.widths);
+            state.headNotes = [];
+            if (state.model.thead) {
+              var head = state.model.thead.cloneNode(true);
+              if (state.fragmentCount > 0) {
+                head.setAttribute('data-paged-repeat', 'head');
+                head.setAttribute('aria-hidden', 'true');
+              }
+              table.appendChild(head);
+              if (state.fragmentCount === 0) { state.headNotes = addFootnotes(head); }
+            }
+            table.appendChild(state.tbody = document.createElement('tbody'));
+            host().appendChild(table);
+            state.fragment = table;
+            state.start = state.next;
+            state.fragmentCount++;
+          }
+
+          // Первая реально поставленная строка таблицы: только теперь таблица начинается на
+          // этом листе — запоминаем её id и якоря шапки (пустой фрагмент не должен их занимать).
+          function noteTableStart(state) {
+            if (state.anchored) { return; }
+            state.anchored = true;
+            noteOwnId(state.src, sheets.length);
+            var head = state.fragment ? state.fragment.querySelector(':scope > thead') : null;
+            if (head) { noteIds(head, sheets.length); }
+          }
+
+          // Строка r для фрагмента. Строки фрагмента идут подряд; в первой строке фрагмента
+          // (r === state.start) rowspan-ячейки, начавшиеся выше, получают пустые
+          // ячейки-продолжения в тех же колонках (та же область, оформление, colspan).
+          function tableRow(state, r) {
+            var model = state.model, tr = model.rows[r].tr;
+            var row = document.createElement('tr');
+            row.__pagedRow = r;
+            for (var a = 0; a < tr.attributes.length; a++) { row.setAttribute(tr.attributes[a].name, tr.attributes[a].value); }
+            var emitted = {};
+            for (var c = 0; c < model.cols; c++) {
+              var rec = model.grid[r][c];
+              if (!rec) { continue; }
+              var key = rec.row + ':' + rec.col;
+              if (emitted[key]) { continue; }
+              emitted[key] = true;
+              if (rec.row === r) {
+                var cell = rec.el.cloneNode(true);
+                cell.__pagedRec = rec;
+                row.appendChild(cell);
+              } else if (r === state.start) {
+                var cont = rec.el.cloneNode(false);
+                cont.removeAttribute('id');
+                cont.removeAttribute('rowspan');
+                cont.setAttribute('data-paged-cont', 'cell');
+                cont.__pagedRec = rec;
+                row.appendChild(cont);
+              }
+            }
+            return row;
+          }
+
+          // Пробует добавить строки state.next .. toExclusive-1 в текущий фрагмент; при переполнении
+          // убирает их и ничего не фиксирует (state.next не меняется).
+          function appendTableRows(state, toExclusive) {
+            var added = [], notes = [];
+            for (var r = state.next; r < toExclusive; r++) {
+              var tr = tableRow(state, r);
+              state.tbody.appendChild(tr);
+              added.push(tr);
+              var rowNotes = addFootnotes(tr);
+              for (var n = 0; n < rowNotes.length; n++) { notes.push(rowNotes[n]); }
+            }
+            if (fits()) {
+              noteTableStart(state);
+              for (var i = 0; i < added.length; i++) { noteIds(added[i], sheets.length); }
+              markBlockStart();
+              placed++;
+              return true;
+            }
+            removeFootnotes(notes);
+            for (var j = added.length - 1; j >= 0; j--) { state.tbody.removeChild(added[j]); }
+            return false;
+          }
+
+          // Закрывает фрагмент: rowspan ячеек, начатых в нём, усекается до его конца; у
+          // продолжений rowspan — ровно на строки этого фрагмента. Логическая строка берётся из
+          // row.__pagedRow (строки-сегменты Task 4 тоже ей помечены).
+          function finalizeTableFragment(state, endRow) {
+            if (!state.tbody) { return; }
+            var trs = Array.prototype.slice.call(state.tbody.rows);
+            for (var i = 0; i < trs.length; i++) {
+              var r = trs[i].__pagedRow !== undefined ? trs[i].__pagedRow : state.start + i;
+              var cells = trs[i].children;
+              for (var k = 0; k < cells.length; k++) {
+                var cell = cells[k], rec = cell.__pagedRec;
+                if (!rec) { continue; }
+                var span;
+                if (rec.row === r) { span = Math.min(rec.rowSpan, endRow - rec.row); }
+                else { span = Math.min(rec.row + rec.rowSpan, endRow) - state.start; }
+                if (span > 1) { cell.setAttribute('rowspan', String(span)); }
+                else { cell.removeAttribute('rowspan'); }
+              }
+            }
+          }
+
+          // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом. Фрагмент без
+          // строк тела (на листе осталась только шапка) убирается и не считается фрагментом:
+          // следующий станет первым — без пометки повтора шапки и с записью якорей таблицы.
+          function breakTableFragment(state) {
+            if (!state.fragment) { return; }
+            if (state.tbody.rows.length === 0) {
+              state.fragment.parentNode.removeChild(state.fragment);
+              removeFootnotes(state.headNotes || []);
+              state.headNotes = [];
+              state.fragment = null; state.tbody = null;
+              if (state.fragmentCount > 0) { state.fragmentCount--; }
+            } else {
+              finalizeTableFragment(state, state.next);
+            }
+            nextSheet();
+            startTableFragment(state);
+          }
+
+          // Task 4 заменит это делением по содержимому. Пока — последняя мера: строка, не
+          // помещающаяся на пустом листе, ставится как есть с увеличением листа и диагностикой.
+          function placeTallTableRow(state, r) {
+            var tr = tableRow(state, r);
+            state.tbody.appendChild(tr);
+            addFootnotes(tr);
+            noteTableStart(state);
+            noteIds(tr, sheets.length);
+            markBlockStart();
+            placed++;
+            growSheetToContent();
+            warnLayout('enlarged', tr);
+          }
+
+          // Фрагментация таблицы по строкам. Группа строк, связанная rowspan, переносится на
+          // новый лист целиком, если там помещается; иначе — разрыв с ячейками-продолжениями.
+          // Строка, не влезающая и в пустой лист, уходит в placeTallTableRow.
+          function placeTable(node) {
+            var model = buildTableGrid(node);
+            if (!model.rows.length || model.cols === 0) { placeOversized(node); return; }
+            var state = { src: node, model: model, widths: tableColumnWidths(node, model),
+                          next: model.headCount, start: model.headCount,
+                          fragment: null, tbody: null, fragmentCount: 0, headNotes: [], anchored: false };
+            if (state.next >= model.rows.length) { placeOversized(node); return; } // таблица только из шапки
+            startTableFragment(state);
+            while (state.next < model.rows.length) {
+              var r = state.next, g = model.groups[model.groupOf[r]];
+              var groupStart = g.start === r && g.end > r + 1;
+              var sheetBusy = state.tbody.rows.length > 0 || placed > 0;
+              if (groupStart) {
+                if (appendTableRows(state, g.end)) { state.next = g.end; continue; }
+                if (sheetBusy) { breakTableFragment(state); continue; }
+                // Группа выше листа целиком — раскладываем её по строкам.
+              }
+              if (appendTableRows(state, r + 1)) { state.next = r + 1; continue; }
+              if (state.tbody.rows.length > 0 || placed > 0) { breakTableFragment(state); continue; }
+              placeTallTableRow(state, r);
+              state.next = r + 1;
+            }
+            finalizeTableFragment(state, state.next);
+          }
+
           // Пробует поставить блок с ужатыми картинками на лист целиком. Если даже после ужатия по полной
           // области поля и строки вокруг дают перелив, уменьшает картинку по фактическому переливу и пробует снова.
           // Возвращает null, если блок поставлен, иначе — последнюю уменьшенную копию для дальнейшей нарезки.
@@ -563,6 +881,8 @@ public static class PagedPreview
             if (fits()) { placed++; markBlockStart(); noteIds(clone, sheets.length); return; }
             removeFootnotes(notes);
             parent.removeChild(clone);
+
+            if (tag === 'TABLE') { placeTable(node); return; }
 
             if (CONTAINERS.test(tag) && hasBlockChild(node)) {
               var entry = { src: node, el: null, head: null, done: 0 };
@@ -665,7 +985,6 @@ public static class PagedPreview
               }
               place(c);
               if (entry && c.nodeType === 1) {
-                if (c.tagName === 'THEAD' && container.tagName === 'TABLE') { entry.head = c; }
                 if (c.tagName === 'LI') { entry.done++; }
               }
             }
