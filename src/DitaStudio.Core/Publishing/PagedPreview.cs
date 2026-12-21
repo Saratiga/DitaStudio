@@ -816,34 +816,53 @@ public static class PagedPreview
             return !ctx.tall && ctx.next === ctx.model.headCount && ctx.start === ctx.model.headCount;
           }
 
-          // Помещается ли шапка таблицы на ПУСТОМ листе: высота самой таблицы-фрагмента (в ней
-          // только thead и пустой tbody), её внешние отступы и внешние отступы всех предков
-          // (у таблиц публикации margin: 1.2em 0 — его учитывает fits()/scrollHeight, значит,
-          // должен учитывать и прогноз пустого листа), отступы/рамки ячеек-хозяев, обёрток и
-          // повторяемые шапки таблиц-предков, которые на каждом фрагменте тоже занимают лист.
+          // Реальная проверка «поместится ли шапка на ПУСТОМ листе»: временно прячем всё, чего
+          // на свежем сегменте не было бы — прежние блоки листа, соседние ячейки/строки, сноски
+          // этого сегмента, — оставляя только путь от content до нашего фрагмента и повторяемые
+          // шапки таблиц-предков. Размер затем считает сам браузер (со схлопыванием отступов),
+          // поэтому прогноз совпадает с настоящим fits() на новом листе.
           function headerFitsSheet(state) {
             var table = state.fragment;
             if (!table) { return true; }
-            var h = table.getBoundingClientRect().height;
-            var ts = window.getComputedStyle(table);
-            h += (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
-            for (var p = table.parentNode; p && p !== content; p = p.parentNode) {
-              if (p.nodeType !== 1) { continue; }
-              var cs = window.getComputedStyle(p);
-              h += (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
-              if (p.tagName === 'TD' || p.tagName === 'TH') {
-                h += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
-                     (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-              } else if (p.tagName === 'TABLE') {
-                for (var i = 0; i < p.children.length; i++) {
-                  if (p.children[i].tagName === 'THEAD') { h += p.children[i].getBoundingClientRect().height; }
+            var hidden = [], removed = [];
+            function hide(el) {
+              if (!el || el.nodeType !== 1 || el.__pagedHidden) { return; }
+              el.__pagedHidden = true;
+              hidden.push({ el: el, style: el.getAttribute('style') });
+              el.style.display = 'none';
+            }
+            var path = [], p = table;
+            while (p && p !== content) { path.push(p); p = p.parentNode; }
+            for (var i = path.length - 1; i >= 0; i--) {
+              var node = path[i], parent = node.parentNode;
+              if (!parent) { continue; }
+              for (var c = parent.firstChild; c; ) {
+                var next = c.nextSibling;
+                if (c !== node) {
+                  if (c.nodeType === 3) {
+                    if (c.textContent.replace(/\s+/g, '') !== '') {
+                      removed.push({ node: c, parent: parent, next: next });
+                      parent.removeChild(c);
+                    }
+                  } else if (c.nodeType === 1 && !(parent.tagName === 'TABLE' && (c.tagName === 'THEAD' || c.tagName === 'COLGROUP'))) {
+                    hide(c);
+                  }
                 }
-              } else {
-                h += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) +
-                     (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+                c = next;
               }
             }
-            return h <= content.clientHeight + 0.5;
+            var ok = content.scrollHeight <= content.clientHeight + 0.5;
+            for (var j = removed.length - 1; j >= 0; j--) {
+              var r = removed[j];
+              r.parent.insertBefore(r.node, r.next && r.next.parentNode === r.parent ? r.next : null);
+            }
+            for (var k = hidden.length - 1; k >= 0; k--) {
+              var h = hidden[k];
+              delete h.el.__pagedHidden;
+              if (h.style === null) { h.el.removeAttribute('style'); }
+              else { h.el.setAttribute('style', h.style); }
+            }
+            return ok;
           }
 
           // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом.
@@ -1080,13 +1099,12 @@ public static class PagedPreview
                 // целиком: сразу header-split, без пустого сегмента внешней строки. Если же
                 // пустой лист её вмещает — это занятый остаток: убираем пустой фрагмент (одна
                 // шапка) и возвращаем ход внешней строке — её новый сегмент начнётся с нового
-                // листа, там шапка снова проверяется и, если уместится, повторяется. Повторная
-                // неудача на новом листе (оценка пустого листа разошлась с реальным fits()) тоже
-                // ведёт в header-split: число листов ограничено, бесконечного переноса нет.
-                // Уже размещённые строки (headerIsFresh === false) не сбрасываются никогда.
-                if (headerIsFresh(ctx) && (ctx.headerMoved || !headerFitsSheet(ctx))) { break; }
+                // листа, там шапка снова проверяется и, если уместится, повторяется. Сосед,
+                // занявший остаток листа, уступает место сам (его префикс уменьшается с каждым
+                // сегментом), поэтому вмещающуюся шапку не делим. Уже размещённые строки
+                // (headerIsFresh === false) не сбрасываются никогда.
+                if (headerIsFresh(ctx) && !headerFitsSheet(ctx)) { break; }
                 dropEmptyTableFragment(ctx);
-                ctx.headerMoved = true;
                 return true;
               }
               if (ctx.headerMoved || !sheetHasOtherContent(ctx)) { break; }
