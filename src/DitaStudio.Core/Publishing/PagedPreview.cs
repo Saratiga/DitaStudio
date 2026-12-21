@@ -816,53 +816,62 @@ public static class PagedPreview
             return !ctx.tall && ctx.next === ctx.model.headCount && ctx.start === ctx.model.headCount;
           }
 
-          // Реальная проверка «поместится ли шапка на ПУСТОМ листе»: временно прячем всё, чего
-          // на свежем сегменте не было бы — прежние блоки листа, соседние ячейки/строки, сноски
-          // этого сегмента, — оставляя только путь от content до нашего фрагмента и повторяемые
-          // шапки таблиц-предков. Размер затем считает сам браузер (со схлопыванием отступов),
-          // поэтому прогноз совпадает с настоящим fits() на новом листе.
+          // Реальная проверка «поместится ли шапка на ПУСТОМ листе»: временно отсоединяем всё,
+          // чего на свежем сегменте не было бы — прежние блоки листа, соседние ячейки/строки,
+          // текст ячеек и чужие сноски, — оставляя только путь от content до нашего фрагмента,
+          // повторяемые шапки/сетку таблиц-предков и СОБСТВЕННЫЕ сноски шапки (state.headNotes).
+          // Отсоединение, а не display:none: иначе прежние соседи остаются :first-child и
+          // CSS-правило margin-top:0 для первого блока листа сработало бы не так, как на свежем
+          // листе. Размер считает сам браузер (со схлопыванием отступов), поэтому прогноз
+          // совпадает с настоящим fits() на новом листе. Восстановление — в finally.
           function headerFitsSheet(state) {
             var table = state.fragment;
             if (!table) { return true; }
-            var hidden = [], removed = [];
-            function hide(el) {
-              if (!el || el.nodeType !== 1 || el.__pagedHidden) { return; }
-              el.__pagedHidden = true;
-              hidden.push({ el: el, style: el.getAttribute('style') });
-              el.style.display = 'none';
+            var removed = [];
+            function detach(node) {
+              if (!node || !node.parentNode) { return; }
+              removed.push({ node: node, parent: node.parentNode, next: node.nextSibling });
+              node.parentNode.removeChild(node);
             }
-            var path = [], p = table;
-            while (p && p !== content) { path.push(p); p = p.parentNode; }
-            for (var i = path.length - 1; i >= 0; i--) {
-              var node = path[i], parent = node.parentNode;
-              if (!parent) { continue; }
-              for (var c = parent.firstChild; c; ) {
-                var next = c.nextSibling;
-                if (c !== node) {
-                  if (c.nodeType === 3) {
-                    if (c.textContent.replace(/\s+/g, '') !== '') {
-                      removed.push({ node: c, parent: parent, next: next });
-                      parent.removeChild(c);
+            function keepNote(li) {
+              return !!state.headNotes && state.headNotes.indexOf(li) >= 0;
+            }
+            try {
+              var path = [], p = table;
+              while (p && p !== content) { path.push(p); p = p.parentNode; }
+              for (var i = path.length - 1; i >= 0; i--) {
+                var node = path[i], parent = node.parentNode;
+                if (!parent) { continue; }
+                for (var c = parent.firstChild; c; ) {
+                  var next = c.nextSibling;
+                  if (c !== node) {
+                    if (c.nodeType === 3) {
+                      if (c.textContent.replace(/\s+/g, '') !== '') { detach(c); }
+                    } else if (c.nodeType === 1) {
+                      if (parent.tagName === 'TABLE' && (c.tagName === 'THEAD' || c.tagName === 'COLGROUP')) {
+                        // шапка и сетка таблицы-предка повторяются на каждом фрагменте — остаются
+                      } else if ((' ' + (c.className || '') + ' ').indexOf(' fnarea ') >= 0) {
+                        // Сноски: на свежем листе остаются только собственные сноски шапки.
+                        var notes = c.querySelectorAll('li'), kept = 0;
+                        for (var q = 0; q < notes.length; q++) {
+                          if (keepNote(notes[q])) { kept++; } else { detach(notes[q]); }
+                        }
+                        if (!kept) { detach(c); }
+                      } else {
+                        detach(c);
+                      }
                     }
-                  } else if (c.nodeType === 1 && !(parent.tagName === 'TABLE' && (c.tagName === 'THEAD' || c.tagName === 'COLGROUP'))) {
-                    hide(c);
                   }
+                  c = next;
                 }
-                c = next;
+              }
+              return content.scrollHeight <= content.clientHeight + 0.5;
+            } finally {
+              for (var j = removed.length - 1; j >= 0; j--) {
+                var r = removed[j];
+                r.parent.insertBefore(r.node, r.next && r.next.parentNode === r.parent ? r.next : null);
               }
             }
-            var ok = content.scrollHeight <= content.clientHeight + 0.5;
-            for (var j = removed.length - 1; j >= 0; j--) {
-              var r = removed[j];
-              r.parent.insertBefore(r.node, r.next && r.next.parentNode === r.parent ? r.next : null);
-            }
-            for (var k = hidden.length - 1; k >= 0; k--) {
-              var h = hidden[k];
-              delete h.el.__pagedHidden;
-              if (h.style === null) { h.el.removeAttribute('style'); }
-              else { h.el.setAttribute('style', h.style); }
-            }
-            return ok;
           }
 
           // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом.

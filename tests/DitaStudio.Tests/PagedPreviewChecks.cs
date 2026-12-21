@@ -64,9 +64,11 @@ internal static partial class CoreChecks
         Check(api.Contains("function headerFitsSheet(state)", StringComparison.Ordinal) &&
               api.Contains("headerIsFresh(ctx) && !headerFitsSheet(ctx)", StringComparison.Ordinal),
             "вложенная шапка: header-split только если она не помещается на пустом листе");
-        Check(api.Contains("__pagedHidden", StringComparison.Ordinal) && api.Contains("parent.removeChild(c)", StringComparison.Ordinal) &&
+        Check(api.Contains("node.parentNode.removeChild(node)", StringComparison.Ordinal) &&
+              api.Contains("} finally {", StringComparison.Ordinal) &&
+              api.Contains("state.headNotes.indexOf(li)", StringComparison.Ordinal) &&
               api.Contains("content.scrollHeight <= content.clientHeight + 0.5", StringComparison.Ordinal),
-            "высота шапки на пустом листе измеряется реальной раскладкой: содержимое сегмента скрывается, отступы схлопывает браузер");
+            "шапка на пустом листе измеряется реальной раскладкой: соседи отсоединяются (first-child как на свежем листе), свои сноски шапки учитываются, восстановление в finally");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);
