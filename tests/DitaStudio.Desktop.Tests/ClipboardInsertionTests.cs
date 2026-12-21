@@ -642,7 +642,7 @@ public sealed class ClipboardInsertionTests
     }
 
     [AvaloniaFact]
-    public async Task RefusedDirectImageAtStepSlot_LeavesNoMediaFolderOrFile()
+    public async Task DirectImageAtStepSlot_WritesOneFileAndCreatesStepWithImage()
     {
         var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -652,6 +652,61 @@ public sealed class ClipboardInsertionTests
                 "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Первый шаг.</cmd></step></steps></taskbody></task>", root);
             var steps = document.Root.Descendants().First(n => n.Name == "steps");
             var first = steps.ElementChildren().First();
+            Assert.True(author.PlaceInsertPointAfter(first));
+            var png = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+            Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Image: png)));
+
+            Assert.Equal(2, steps.ElementChildren().Count());
+            Assert.Same(first, steps.ElementChildren().First());
+            var inserted = steps.ElementChildren().ElementAt(1);
+            Assert.Equal("step", inserted.Name);
+            var cmd = Assert.Single(inserted.ElementChildren());
+            Assert.Equal("cmd", cmd.Name);
+            var image = Assert.Single(cmd.ElementChildren());
+            Assert.Equal("image", image.Name);
+            var href = image.GetAttribute("href")!;
+            Assert.StartsWith(AuthorView.ImagesFolder + "/", href);
+            var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(file));
+            Assert.Equal(png, File.ReadAllBytes(file));
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.Combine(root, AuthorView.ImagesFolder), "*", SearchOption.AllDirectories)));
+            Assert.Equal("Первый шаг.", first.FirstElement("cmd")!.InnerText);
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            window.Close();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (IOException)
+            {
+                // Временные файлы удалит система.
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RefusedDirectImageAtInvalidSlot_LeavesNoMediaFolderOrFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioClipboard", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("conbody", "- topic/body concept/conbody ", DisplayKind.Container, "(p, fig)",
+                new Dictionary<string, AttributeDef>(), "Тело: абзац, затем рисунок")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p></conbody></concept>", root);
+            var body = document.Root.FirstElement("conbody")!;
+            var first = body.ElementChildren().First();
             var before = XmlSerializer.ToXml(document.Root);
             var status = new List<string>();
             author.StatusRequested += (_, message) => status.Add(message);
@@ -671,6 +726,7 @@ public sealed class ClipboardInsertionTests
         }
         finally
         {
+            DitaCatalog.Activate(null);
             try
             {
                 Directory.Delete(root, true);

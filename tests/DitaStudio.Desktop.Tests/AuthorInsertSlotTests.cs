@@ -13,6 +13,9 @@ namespace DitaStudio.Desktop.Tests;
 
 public sealed class AuthorInsertSlotTests
 {
+    private const string SingleStepTask =
+        "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Шаг.</cmd></step></steps></taskbody></task>";
+
     private static (Window Window, AuthorView Author, DitaDocument Document, List<string> Undo) Show(string xml)
     {
         var document = DitaDocument.Parse(xml);
@@ -24,6 +27,19 @@ public sealed class AuthorInsertSlotTests
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return (window, author, document, undo);
+    }
+
+    private static void AssertInNewStep(DitaNode steps, DitaNode originalStep, DitaNode inline)
+    {
+        Assert.Equal(2, steps.ElementChildren().Count());
+        Assert.Same(originalStep, steps.ElementChildren().First());
+        var inserted = steps.ElementChildren().ElementAt(1);
+        Assert.Equal("step", inserted.Name);
+        var cmd = Assert.Single(inserted.ElementChildren());
+        Assert.Equal("cmd", cmd.Name);
+        Assert.Same(inline, Assert.Single(cmd.ElementChildren()));
+        Assert.Equal("Шаг.", originalStep.FirstElement("cmd")!.InnerText);
+        Assert.Empty(originalStep.ElementChildren().Skip(1));
     }
 
     [AvaloniaFact]
@@ -371,10 +387,9 @@ public sealed class AuthorInsertSlotTests
     }
 
     [AvaloniaFact]
-    public void InsertUnnumberedImage_AtStepSlot_NoPlace_ReturnsFalse_NoUndo()
+    public void InsertUnnumberedImage_AtStepSlot_CreatesStepWithImageInCmd()
     {
-        var (window, author, document, undo) = Show(
-            "<task id=\"t\"><title>Т</title><taskbody><steps><step><cmd>Шаг.</cmd></step></steps></taskbody></task>");
+        var (window, author, document, undo) = Show(SingleStepTask);
         var taskbody = document.Root.FirstElement("taskbody")!;
         var steps = taskbody.FirstElement("steps")!;
         var step = steps.FirstElement("step")!;
@@ -382,14 +397,145 @@ public sealed class AuthorInsertSlotTests
         var image = DitaNode.Element("image");
         image.SetAttribute("href", "x.png");
 
-        Assert.False(author.Surface.InsertUnnumberedImage(image));
+        Assert.True(author.Surface.InsertUnnumberedImage(image));
 
-        Assert.Empty(undo);
+        AssertInNewStep(steps, step, image);
+        Assert.Single(undo);
         Assert.Same(steps, taskbody.ElementChildren().Single());
-        Assert.Same(step, steps.ElementChildren().Single());
-        Assert.Null(steps.DescendantsAndSelf().FirstOrDefault(n => n.Name == "image"));
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InlineNodes_AtStepSlot_CreateNewStepWithEditableCmd()
+    {
+        var cases = new (string Name, Action<DitaNode> Configure)[]
+        {
+            ("xref", node => node.SetAttribute("href", "#c/target")),
+            ("keyword", node => node.SetAttribute("keyref", "product-name")),
+            ("image", node => node.SetAttribute("href", "x.png"))
+        };
+
+        foreach (var (name, configure) in cases)
+        {
+            var (window, author, document, undo) = Show(SingleStepTask);
+            var steps = document.Root.Descendants().First(n => n.Name == "steps");
+            var step = steps.FirstElement("step")!;
+            Assert.True(author.PlaceInsertPointAfter(step));
+            var inline = DitaNode.Element(name);
+            configure(inline);
+
+            Assert.True(author.Surface.InsertInlineNode(inline));
+
+            AssertInNewStep(steps, step, inline);
+            Assert.Single(undo);
+            Assert.Null(author.CurrentInsertPoint);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void NumberedImage_AtStepSlot_FallsBackToInlineImageInNewStepCmd()
+    {
+        var (window, author, document, undo) = Show(SingleStepTask);
+        var steps = document.Root.Descendants().First(n => n.Name == "steps");
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+        var figureImage = DitaNode.Element("image");
+        figureImage.SetAttribute("href", "x.png");
+        var fallbackImage = DitaNode.Element("image");
+        fallbackImage.SetAttribute("href", "x.png");
+        fallbackImage.SetAttribute("placement", "break");
+
+        Assert.False(author.Surface.InsertFigure(figureImage));
+        Assert.Empty(undo);
         Assert.NotNull(author.CurrentInsertPoint);
-        Assert.Same(step, author.CurrentNode);
+        Assert.True(author.Surface.InsertInlineNode(fallbackImage));
+
+        AssertInNewStep(steps, step, fallbackImage);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertFootnote_AtStepSlot_CreatesItInNewStepCmd()
+    {
+        var (window, author, document, undo) = Show(SingleStepTask);
+        var steps = document.Root.Descendants().First(n => n.Name == "steps");
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+
+        Assert.True(author.Surface.InsertElement("fn"));
+
+        var inserted = steps.ElementChildren().ElementAt(1);
+        Assert.Equal("step", inserted.Name);
+        var cmd = Assert.Single(inserted.ElementChildren());
+        Assert.Equal("cmd", cmd.Name);
+        var fn = Assert.Single(cmd.ElementChildren());
+        Assert.Equal("fn", fn.Name);
+        Assert.NotEmpty(fn.InnerText);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertInlineEquation_AtStepSlot_CreatesItInNewStepCmd()
+    {
+        var (window, author, document, undo) = Show(SingleStepTask);
+        var steps = document.Root.Descendants().First(n => n.Name == "steps");
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+        var equation = DitaNode.Element("equation-inline");
+
+        Assert.True(author.Surface.InsertInlineElement(equation, "Место для уравнения"));
+
+        AssertInNewStep(steps, step, equation);
+        Assert.Equal("Место для уравнения", equation.InnerText);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertBuiltInEquation_AtStepSlot_CreatesItInNewStepCmd()
+    {
+        var (window, author, document, undo) = Show(SingleStepTask);
+        var steps = document.Root.Descendants().First(n => n.Name == "steps");
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+        var equation = Equations.Build("circle")!;
+
+        Assert.True(author.Surface.InsertInlineFragment(equation));
+
+        AssertInNewStep(steps, step, equation);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void InsertEquationBlock_AtStepSlot_CreatesStepWithNestedEquation()
+    {
+        var (window, author, document, undo) = Show(SingleStepTask);
+        var steps = document.Root.Descendants().First(n => n.Name == "steps");
+        var step = steps.FirstElement("step")!;
+        Assert.True(author.PlaceInsertPointAfter(step));
+
+        Assert.True(author.Surface.InsertElement("equation-block"));
+
+        Assert.Equal(2, steps.ElementChildren().Count());
+        Assert.Same(step, steps.ElementChildren().First());
+        var inserted = steps.ElementChildren().ElementAt(1);
+        Assert.Equal("step", inserted.Name);
+        Assert.Equal(new[] { "cmd", "info" }, inserted.ElementChildren().Select(n => n.Name).ToArray());
+        var info = inserted.FirstElement("info")!;
+        var equation = Assert.Single(info.ElementChildren());
+        Assert.Equal("equation-block", equation.Name);
+        Assert.Equal("Шаг.", step.FirstElement("cmd")!.InnerText);
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
         window.Close();
     }
 

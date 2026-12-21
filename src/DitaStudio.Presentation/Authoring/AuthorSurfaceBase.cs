@@ -131,7 +131,9 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         var place = InsertionPlanner.PlaceBlock(CurrentNode, name, CurrentInsertPoint);
         if (place is not { } p)
         {
-            return false;
+            // step допускает только cmd и служебные блоки: выключная формула идёт в info нового шага,
+            // а не теряет допустимую позицию после шага. Прочие блоки по-прежнему отказывают.
+            return name == "equation-block" && TryInsertNestedBlockAtInsertPoint(name);
         }
 
         FlushPendingEdits();
@@ -245,7 +247,12 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
-        block.Add(node);
+        if (!TryAddInlineToBlock(block, node))
+        {
+            block.RemoveSelf();
+            return false;
+        }
+
         Changed(FirstEditable(block), block.Parent);
         return true;
     }
@@ -318,8 +325,183 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     private static bool AcceptsInline(string blockName, string inlineName)
     {
-        var probe = DitaCatalog.Default.CreateElement(blockName);
-        return DitaCatalog.Default.CanInsert(probe, inlineName, probe.ElementChildren().Count());
+        return MaterializeInlineBlock(blockName, inlineName) is not null;
+    }
+
+    /// <summary>Новый блок и его редактируемый смешанный потомок, куда вставлено содержимое.</summary>
+    private readonly record struct MaterializedBlock(DitaNode Block, DitaNode Editable);
+
+    /// <summary>
+    /// Пробный новый блок с содержимым: p/li/dd/entry сами смешанные, у step обязательный cmd —
+    /// его первое (и единственное) текстовое поле. Блок с несколькими обязательными полями (dlentry)
+    /// не материализуется: для него сохраняется прежний подъём к предку.
+    /// </summary>
+    private static MaterializedBlock? MaterializeInlineBlock(string blockName, string inlineName)
+    {
+        var block = DitaCatalog.Default.CreateElement(blockName);
+        if (EditableTextField(block) is not { } editable ||
+            !DitaCatalog.Default.CanInsert(editable, inlineName, editable.ElementChildren().Count()))
+        {
+            return null;
+        }
+
+        editable.Add(DitaCatalog.Default.CreateElement(inlineName));
+        return IsValidTree(block) ? new MaterializedBlock(block, editable) : null;
+    }
+
+    private static bool TryAddInlineToBlock(DitaNode block, DitaNode inline)
+    {
+        if (EditableTextField(block) is not { } editable ||
+            !DitaCatalog.Default.CanInsert(editable, inline.Name, editable.ElementChildren().Count()))
+        {
+            return false;
+        }
+
+        editable.Add(inline);
+        if (IsValidTree(block))
+        {
+            return true;
+        }
+
+        inline.RemoveSelf();
+        return false;
+    }
+
+    /// <summary>Сам смешанный блок или его единственное обязательное смешанное поле (cmd у step).</summary>
+    private static DitaNode? EditableTextField(DitaNode block)
+    {
+        if (DitaCatalog.Default.Get(block.Name) is { IsMixed: true })
+        {
+            return block;
+        }
+
+        var required = block.ElementChildren().ToList();
+        return required.Count == 1 && DitaCatalog.Default.Get(required[0].Name) is { IsMixed: true }
+            ? required[0]
+            : null;
+    }
+
+    private static bool IsValidTree(DitaNode node)
+    {
+        if (node.Kind != NodeKind.Element)
+        {
+            return true;
+        }
+
+        if (DitaCatalog.Default.Get(node.Name) is not { } def ||
+            !def.Automaton.Validate(DitaCatalog.ChildNames(node), out _, out _))
+        {
+            return false;
+        }
+
+        return node.ElementChildren().All(IsValidTree);
+    }
+
+    /// <summary>
+    /// Создаёт допустимый блок в точке вставки и вкладывает выключную формулу в его смешанный
+    /// потомок (у step это info после обязательного cmd). Сначала пробует уже существующего
+    /// потомка, затем разрешённый необязательный смешанный контейнер; дерево проверяется целиком.
+    /// </summary>
+    private bool TryInsertNestedBlockAtInsertPoint(string name)
+    {
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is not { } point ||
+            InsertionPlanner.DefaultTextBlock(point) is not { } blockName ||
+            InsertionPlanner.PlaceBlock(CurrentNode, blockName, point) is not { } place ||
+            MaterializeBlockWithBlock(blockName, name) is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Author_Insert0", name));
+        var block = EditCommands.InsertInto(place.Parent, blockName, place.ElementIndex);
+        if (block is null)
+        {
+            return false;
+        }
+
+        var content = DitaCatalog.Default.CreateElement(name);
+        if (!TryAddNestedBlock(block, content, out _))
+        {
+            content.RemoveSelf();
+            block.RemoveSelf();
+            return false;
+        }
+
+        Changed(FirstEditable(block), block.Parent);
+        return true;
+    }
+
+    private static MaterializedBlock? MaterializeBlockWithBlock(string blockName, string contentName)
+    {
+        var block = DitaCatalog.Default.CreateElement(blockName);
+        if (EditableTextField(block) is null)
+        {
+            return null;
+        }
+
+        return TryAddNestedBlock(block, DitaCatalog.Default.CreateElement(contentName), out var target)
+            ? new MaterializedBlock(block, target)
+            : null;
+    }
+
+    private static bool TryAddNestedBlock(DitaNode block, DitaNode content, out DitaNode target)
+    {
+        target = block;
+        foreach (var candidate in block.DescendantsAndSelf())
+        {
+            if (DitaCatalog.Default.Get(candidate.Name) is not { IsMixed: true } ||
+                !DitaCatalog.Default.CanInsert(candidate, content.Name, candidate.ElementChildren().Count()))
+            {
+                continue;
+            }
+
+            candidate.Add(content);
+            if (IsValidTree(block))
+            {
+                target = candidate;
+                return true;
+            }
+
+            content.RemoveSelf();
+        }
+
+        var last = block.ElementChildren().Count();
+        for (var index = 0; index <= last; index++)
+        {
+            foreach (var def in DitaCatalog.Default.InsertableAt(block, index))
+            {
+                if (!def.IsMixed)
+                {
+                    continue;
+                }
+
+                var container = DitaCatalog.Default.CreateElement(def.Name);
+                if (!DitaCatalog.Default.CanInsert(container, content.Name, container.ElementChildren().Count()))
+                {
+                    continue;
+                }
+
+                container.Add(content);
+                if (!IsValidTree(container))
+                {
+                    content.RemoveSelf();
+                    continue;
+                }
+
+                block.Insert(EditCommands.ChildIndexForElementIndex(block, index), container);
+                if (IsValidTree(block))
+                {
+                    target = container;
+                    return true;
+                }
+
+                container.RemoveSelf();
+                content.RemoveSelf();
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Заготовка названия нового рисунка — сразу видна и выделена для замены.</summary>
@@ -409,14 +591,13 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
-        if (!DitaCatalog.Default.CanInsert(created, "image", created.ElementChildren().Count()))
+        if (!TryAddInlineToBlock(created, image))
         {
             created.RemoveSelf();
             return false;
         }
 
-        created.Add(image);
-        Changed(created, created.Parent);
+        Changed(FirstEditable(created), created.Parent);
         return true;
     }
 
