@@ -152,6 +152,7 @@ public sealed class CoreTests
     [Fact] public void NonBreakingSpaceTests() => Run(CoreChecks.NonBreakingSpaceTests);
     [Fact] public void HtmlPasteTests() => Run(CoreChecks.HtmlPasteTests);
     [Fact] public void HtmlPasteFlattenTests() => Run(CoreChecks.HtmlPasteFlattenTests);
+    [Fact] public void FootnoteTests() => Run(CoreChecks.FootnoteTests);
     [Fact] public void WordColorTests() => Run(CoreChecks.WordColorTests);
     [Fact] public void WordStyleRulesTests() => Run(CoreChecks.WordStyleRulesTests);
     [Fact] public void WordInlineFormattingTests() => Run(CoreChecks.WordInlineFormattingTests);
