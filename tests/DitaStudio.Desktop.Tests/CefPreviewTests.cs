@@ -2935,6 +2935,303 @@ public sealed class CefPreviewTests
         Ran("LivePages_Table_NestedHeader_FootnoteWithNestedList_TooTall_SplitsBounded");
     }
 
+    /// <summary>Длинная первая строка pre (минифицированный JSON без пробелов) с обычными строками
+    /// после неё: переносы pre-wrap не должны превращать всю строку в неделимый блок. Строка
+    /// режется и по границам слов/символов внутри строки; весь текст по разу, несколько листов,
+    /// увеличения листа нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Pre_LongFirstLine_WithFollowingLines_IsFragmentedWithoutEnlarging()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var json = "{" + string.Join(",", Enumerable.Range(1, 160).Select(i =>
+            $"\"ключ_{i:000}\":\"значение_{i:000}_{new string('Ж', 12)}\"")) + "}";
+        var lines = string.Concat(Enumerable.Range(1, 35).Select(i => $"ОБЫЧНАЯ_СТРОКА_{i:000} значение {i}\n"));
+        var body = "<pre>ДЛИННАЯ_ПЕРВАЯ_СТРОКА_НАЧАЛО" + json + "ДЛИННАЯ_ПЕРВАЯ_СТРОКА_КОНЕЦ\n" + lines +
+                   "ПОСЛЕДНЯЯ_СТРОКА_КОНЕЦ</pre><p>КОНЕЦ_ДОКУМЕНТА</p>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "pre с длинной строкой разложен");
+        var pages = int.Parse(await pane.EvaluateAsync("ditaPageCount()") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(pages >= 3, "длинная первая строка pre занимает несколько листов, листов: " + pages);
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages pre').length") ?? "0") >= 2,
+            "pre разрезан на несколько листов");
+        foreach (var marker in new[]
+                 {
+                     "ДЛИННАЯ_ПЕРВАЯ_СТРОКА_НАЧАЛО", "ДЛИННАЯ_ПЕРВАЯ_СТРОКА_КОНЕЦ",
+                     "ОБЫЧНАЯ_СТРОКА_001", "ОБЫЧНАЯ_СТРОКА_020", "ОБЫЧНАЯ_СТРОКА_035",
+                     "ПОСЛЕДНЯЯ_СТРОКА_КОНЕЦ", "КОНЕЦ_ДОКУМЕНТА"
+                 })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split(" + Core.Publishing.PagedPreview.JsString(marker) + ").length - 1"));
+        }
+
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").EnumerateArray().All(x => x.GetProperty("kind").GetString() != "enlarged"),
+            "длинная строка pre не увеличивает лист: " + report);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Pre_LongFirstLine_WithFollowingLines_IsFragmentedWithoutEnlarging");
+    }
+
+    /// <summary>Смешанное содержимое ячейки: абзац до вложенной таблицы, сама таблица и абзац после
+    /// неё идут в порядке документа; после окончания таблицы хвост продолжается на том же листе,
+    /// а не отдельным сегментом.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedInCell_TextTableText_PreservesOrderAndSameSegmentTail()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = "<table><tbody>" +
+                    string.Concat(Enumerable.Range(0, 45).Select(i => $"<tr><td>ВНУТРЕННЯЯ_СТРОКА_{i:000}</td><td>значение {i}</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<table><tbody><tr><td><p>ДО_ВЛОЖЕННОЙ_ТАБЛИЦЫ</p>" + inner +
+                   "<p>ПОСЛЕ_ВЛОЖЕННОЙ_ТАБЛИЦЫ</p></td><td>СОСЕДНЯЯ_ЯЧЕЙКА</td></tr></tbody></table>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "ячейка со смешанным содержимым разложена");
+
+        var order = (await pane.EvaluateAsync(
+            "(function(){var t=document.getElementById('pages').textContent;" +
+            "return [t.indexOf('ДО_ВЛОЖЕННОЙ_ТАБЛИЦЫ'),t.indexOf('ВНУТРЕННЯЯ_СТРОКА_000'),t.indexOf('ВНУТРЕННЯЯ_СТРОКА_044')," +
+            "t.indexOf('ПОСЛЕ_ВЛОЖЕННОЙ_ТАБЛИЦЫ')].join('|');})()") ?? string.Empty).Split('|').Select(int.Parse).ToArray();
+        Assert.True(order[0] >= 0 && order[0] < order[1] && order[1] < order[2] && order[2] < order[3],
+            "абзац до, строки вложенной таблицы и абзац после идут в порядке документа: " + string.Join("|", order));
+        foreach (var marker in new[]
+                 {
+                     "ДО_ВЛОЖЕННОЙ_ТАБЛИЦЫ", "ВНУТРЕННЯЯ_СТРОКА_000", "ВНУТРЕННЯЯ_СТРОКА_044",
+                     "ПОСЛЕ_ВЛОЖЕННОЙ_ТАБЛИЦЫ"
+                 })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split(" + Core.Publishing.PagedPreview.JsString(marker) + ").length - 1"));
+        }
+
+        var tailSameSheet = await pane.EvaluateAsync(
+            "(function(){var p=Array.prototype.find.call(document.querySelectorAll('#pages p'),function(x){return x.textContent.indexOf('ПОСЛЕ_ВЛОЖЕННОЙ_ТАБЛИЦЫ')>=0;});" +
+            "var cell=Array.prototype.find.call(document.querySelectorAll('#pages table table td'),function(x){return x.textContent.indexOf('ВНУТРЕННЯЯ_СТРОКА_044')>=0;});" +
+            "if(!p||!cell)return 'нет';return p.closest('.sheet')===cell.closest('.sheet')?'да':'нет';})()");
+        Assert.Equal("да", tailSameSheet);
+        Assert.True(int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0") >= 2,
+            "вложенная таблица занимает несколько фрагментов");
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").EnumerateArray().All(x => x.GetProperty("kind").GetString() != "enlarged"),
+            "смешанная ячейка не увеличивает лист: " + report);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedInCell_TextTableText_PreservesOrderAndSameSegmentTail");
+    }
+
+    /// <summary>Вложенная таблица внутри обёртки (заметка/li/div) сохраняет предка на всех своих
+    /// фрагментах, а содержимое обёртки до и после таблицы остаётся в порядке документа.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedInsideWrapper_KeepsWrapperAndOrder()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = "<table><tbody>" +
+                    string.Concat(Enumerable.Range(0, 45).Select(i => $"<tr><td>ВНУТРЕННЯЯ_СТРОКА_{i:000}</td><td>значение {i}</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<table><tbody><tr><td><div class=\"nested-wrap\" style=\"border:2px solid rgb(10, 20, 30);padding:6px\">" +
+                   "<p>ДО_В_ОБЁРТКЕ</p>" + inner + "<p>ПОСЛЕ_В_ОБЁРТКЕ</p></div></td></tr></tbody></table>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "обёрнутая вложенная таблица разложена");
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(nested >= 2, "вложенная таблица разбита на несколько фрагментов: " + nested);
+        Assert.Equal("0", await pane.EvaluateAsync(
+            "(function(){var bad=0;Array.prototype.forEach.call(document.querySelectorAll('#pages table table'),function(t){" +
+            "if(!t.closest('.nested-wrap'))bad++;});return bad;})()"));
+        var order = (await pane.EvaluateAsync(
+            "(function(){var t=document.getElementById('pages').textContent;" +
+            "return [t.indexOf('ДО_В_ОБЁРТКЕ'),t.indexOf('ВНУТРЕННЯЯ_СТРОКА_000'),t.indexOf('ВНУТРЕННЯЯ_СТРОКА_044')," +
+            "t.indexOf('ПОСЛЕ_В_ОБЁРТКЕ')].join('|');})()") ?? string.Empty).Split('|').Select(int.Parse).ToArray();
+        Assert.True(order[0] >= 0 && order[0] < order[1] && order[1] < order[2] && order[2] < order[3],
+            "содержимое обёртки до и после таблицы сохраняет порядок: " + string.Join("|", order));
+        foreach (var marker in new[]
+                 {
+                     "ДО_В_ОБЁРТКЕ", "ВНУТРЕННЯЯ_СТРОКА_000", "ВНУТРЕННЯЯ_СТРОКА_044", "ПОСЛЕ_В_ОБЁРТКЕ"
+                 })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split(" + Core.Publishing.PagedPreview.JsString(marker) + ").length - 1"));
+        }
+
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").EnumerateArray().All(x => x.GetProperty("kind").GetString() != "enlarged"),
+            "обёрнутая вложенная таблица не увеличивает лист: " + report);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedInsideWrapper_KeepsWrapperAndOrder");
+    }
+
+    /// <summary>Две вложенные таблицы подряд в одной ячейке: обе измеряются, пока присоединены к
+    /// листу, поэтому заданные доли колонок (70/30 и 25/75) сохраняются на всех фрагментах; текст
+    /// идёт по порядку и по одному разу.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_TwoNestedTables_KeepWidthsAndOrder()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var firstRows = string.Concat(Enumerable.Range(0, 30).Select(i =>
+            $"<tr><td>ПЕРВАЯ_ТАБЛИЦА_{i:000}</td><td>значение {i}</td></tr>"));
+        var secondRows = string.Concat(Enumerable.Range(0, 30).Select(i =>
+            $"<tr><td>ВТОРАЯ_ТАБЛИЦА_{i:000}</td><td>значение {i}</td></tr>"));
+        var first = "<table style=\"width:100%\"><colgroup><col style=\"width:70%\"><col style=\"width:30%\"></colgroup><tbody>" +
+                    firstRows + "</tbody></table>";
+        var second = "<table style=\"width:100%\"><colgroup><col style=\"width:25%\"><col style=\"width:75%\"></colgroup><tbody>" +
+                     secondRows + "</tbody></table>";
+        var body = "<table><tbody><tr><td><p>ДО_ДВУХ_ТАБЛИЦ</p>" + first +
+                   "<p>МЕЖДУ_ТАБЛИЦАМИ</p>" + second + "<p>ПОСЛЕ_ДВУХ_ТАБЛИЦ</p></td></tr></tbody></table>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }), "две вложенные таблицы разложены");
+        var ratios = (await pane.EvaluateAsync(
+            "(function(){var out=[];Array.prototype.forEach.call(document.querySelectorAll('#pages table table'),function(t){" +
+            "var kind=t.textContent.indexOf('ВТОРАЯ_ТАБЛИЦА')>=0?'2':'1';var tr=t.querySelector('tbody tr');if(!tr)return;" +
+            "var w=tr.children[0].getBoundingClientRect().width+tr.children[1].getBoundingClientRect().width;" +
+            "if(w>0)out.push(kind+':'+(tr.children[0].getBoundingClientRect().width/w).toFixed(3));});return out.join(',');})()")) ?? string.Empty;
+        var parts = ratios.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(parts.Count(x => x.StartsWith("1:")) >= 2 && parts.Count(x => x.StartsWith("2:")) >= 2,
+            "обе таблицы имеют несколько фрагментов: " + ratios);
+        foreach (var part in parts)
+        {
+            var pieces = part.Split(':');
+            var actual = double.Parse(pieces[1], CultureInfo.InvariantCulture);
+            var expected = pieces[0] == "1" ? 0.70 : 0.25;
+            Assert.True(Math.Abs(actual - expected) < 0.06, "доли колонок сохранены на фрагменте " + part + " (ожидалось " + expected + ")");
+        }
+
+        var order = (await pane.EvaluateAsync(
+            "(function(){var t=document.getElementById('pages').textContent;return [t.indexOf('ДО_ДВУХ_ТАБЛИЦ')," +
+            "t.indexOf('ПЕРВАЯ_ТАБЛИЦА_000'),t.indexOf('ПЕРВАЯ_ТАБЛИЦА_029'),t.indexOf('МЕЖДУ_ТАБЛИЦАМИ')," +
+            "t.indexOf('ВТОРАЯ_ТАБЛИЦА_000'),t.indexOf('ВТОРАЯ_ТАБЛИЦА_029'),t.indexOf('ПОСЛЕ_ДВУХ_ТАБЛИЦ')].join('|');})()") ?? string.Empty)
+            .Split('|').Select(int.Parse).ToArray();
+        Assert.True(order[0] >= 0 && order.Zip(order.Skip(1), (a, b) => a < b).All(x => x),
+            "две таблицы и текст вокруг них идут в порядке документа: " + string.Join("|", order));
+        foreach (var marker in new[]
+                 {
+                     "ДО_ДВУХ_ТАБЛИЦ", "ПЕРВАЯ_ТАБЛИЦА_000", "ПЕРВАЯ_ТАБЛИЦА_029", "МЕЖДУ_ТАБЛИЦАМИ",
+                     "ВТОРАЯ_ТАБЛИЦА_000", "ВТОРАЯ_ТАБЛИЦА_029", "ПОСЛЕ_ДВУХ_ТАБЛИЦ"
+                 })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split(" + Core.Publishing.PagedPreview.JsString(marker) + ").length - 1"));
+        }
+
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").EnumerateArray().All(x => x.GetProperty("kind").GetString() != "enlarged"),
+            "две вложенные таблицы не увеличивают лист: " + report);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_TwoNestedTables_KeepWidthsAndOrder");
+    }
+
+    /// <summary>Шапка вложенной таблицы влезает в остаток занятого листа сама, но не вместе с первой
+    /// строкой тела. Первая логическая строка целиком помещается на пустом листе, поэтому таблица
+    /// переносится туда с шапкой, а не режется/не увеличивает лист: на первом листе вложенной
+    /// таблицы нет, на следующем — шапка и целая первая строка.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedHeader_FirstRowFitsFreshSheet_IsMovedWithHeader()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = "<table><thead><tr><th style=\"height:120px\">ВНУТРЕННЯЯ_ШАПКА_ВЫСОТА</th></tr></thead><tbody>" +
+                    "<tr><td><div style=\"height:200px\">ПЕРВАЯ_СТРОКА_ЦЕЛИКОМ</div></td></tr>" +
+                    string.Concat(Enumerable.Range(1, 4).Select(i => $"<tr><td>ВНУТРЕННЯЯ_СТРОКА_{i:000}</td></tr>")) +
+                    "</tbody></table>";
+        var body = "<table><tbody><tr><td><div style=\"height:270px\">ПРЕФИКС_ПЕРЕД_ВЛОЖЕННОЙ</div>" + inner +
+                   "</td></tr></tbody></table>";
+        var before = int.Parse(await pane.EvaluateAsync("ditaLayoutReport().layouts") ?? "-1", CultureInfo.InvariantCulture);
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "JSON.stringify(ditaLayoutReport())", value =>
+        {
+            if (value is null) { return false; }
+            using var d = JsonDocument.Parse(value);
+            return !d.RootElement.GetProperty("pending").GetBoolean() && d.RootElement.GetProperty("layouts").GetInt32() > before;
+        }, tries: 100), "вложенная шапка с первой строкой разложена");
+        var firstSheet = (await pane.EvaluateAsync(
+            "(function(){var s=document.querySelectorAll('#pages .sheet')[0];return s?s.querySelectorAll('table table').length:-1;})()") ?? "-1");
+        Assert.Equal("0", firstSheet);
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.Equal(1, nested);
+        Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages table table thead').length"));
+        Assert.Equal("1", await pane.EvaluateAsync(
+            "(function(){var t=document.querySelector('#pages table table');return t&&t.querySelector('thead')&&t.querySelector('tbody tr')?'1':'0';})()"));
+        foreach (var marker in new[]
+                 {
+                     "ПРЕФИКС_ПЕРЕД_ВЛОЖЕННОЙ", "ВНУТРЕННЯЯ_ШАПКА_ВЫСОТА", "ПЕРВАЯ_СТРОКА_ЦЕЛИКОМ",
+                     "ВНУТРЕННЯЯ_СТРОКА_001", "ВНУТРЕННЯЯ_СТРОКА_004"
+                 })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split(" + Core.Publishing.PagedPreview.JsString(marker) + ").length - 1"));
+        }
+
+        var report = JsonDocument.Parse((await pane.EvaluateAsync("JSON.stringify(ditaLayoutReport())"))!).RootElement;
+        Assert.True(report.GetProperty("overflow").EnumerateArray().All(x => x.GetProperty("kind").GetString() != "enlarged"),
+            "перенос шапки с первой строкой не увеличивает лист: " + report);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedHeader_FirstRowFitsFreshSheet_IsMovedWithHeader");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 

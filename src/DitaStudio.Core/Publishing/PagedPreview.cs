@@ -387,15 +387,41 @@ public static class PagedPreview
             return false;
           }
 
-          // Где можно резать текстовый блок: смещения в его textContent. Для PRE — концы строк,
-          // иначе — концы слов; если слово одно (длинный идентификатор/URL) — между символами.
+          // Где можно резать текстовый блок: смещения в его textContent. Для PRE — концы строк
+          // (предпочтительные границы) и границы слов/символов внутри каждой строки: длинная
+          // строка pre-wrap переносится и сама может быть выше листа, поэтому одних переводов
+          // строк недостаточно. Внутри обычного слова (длинный идентификатор/URL без пробелов)
+          // добавляем посимвольные границы; иначе — концы слов.
           function cutOffsets(el) {
             var text = el.textContent, out = [], i, re, m;
-            if (el.tagName === 'PRE' && text.indexOf('\n') >= 0) {
-              for (i = 0; i < text.length; i++) {
-                if (text.charAt(i) === '\n' && i + 1 < text.length) { out.push(i + 1); }
+            if (el.tagName === 'PRE') {
+              var start = 0;
+              for (var p = 0; p <= text.length; p++) {
+                if (p !== text.length && text.charAt(p) !== '\n') { continue; }
+                re = /\S+/g;
+                re.lastIndex = start;
+                while ((m = re.exec(text)) && m.index < p) {
+                  var tokenStart = m.index, tokenEnd = tokenStart + m[0].length;
+                  if (tokenStart > start) { out.push(tokenStart); }
+                  if (tokenEnd < p) { out.push(tokenEnd); }
+                  if (tokenEnd - tokenStart > 24) {
+                    for (i = tokenStart + 1; i < tokenEnd; i++) { out.push(i); }
+                  }
+                  if (re.lastIndex >= p) { break; }
+                }
+                if (p < text.length && p + 1 < text.length) { out.push(p + 1); }
+                start = p + 1;
               }
-              if (out.length) { return out; }
+              // Смещения собраны по строкам; сортируем и убираем дубли (границы слов и
+              // переводов строк могут совпасть), чтобы двоичный поиск шёл по возрастанию.
+              if (out.length) {
+                out.sort(function (a, b) { return a - b; });
+                var uniq = [], last = -1;
+                for (i = 0; i < out.length; i++) {
+                  if (out[i] > last && out[i] < text.length) { uniq.push(out[i]); last = out[i]; }
+                }
+                if (uniq.length) { return uniq; }
+              }
             }
             re = /\s+/g;
             while ((m = re.exec(text))) {
@@ -824,8 +850,7 @@ public static class PagedPreview
           // CSS-правило margin-top:0 для первого блока листа сработало бы не так, как на свежем
           // листе. Размер считает сам браузер (со схлопыванием отступов), поэтому прогноз
           // совпадает с настоящим fits() на новом листе. Восстановление — в finally.
-          function headerFitsSheet(state) {
-            var table = state.fragment;
+          function freshSheetFits(table, keepNotes) {
             if (!table) { return true; }
             var removed = [];
             function detach(node) {
@@ -834,7 +859,7 @@ public static class PagedPreview
               node.parentNode.removeChild(node);
             }
             function keepNote(li) {
-              return !!state.headNotes && state.headNotes.indexOf(li) >= 0;
+              return !!keepNotes && keepNotes(li);
             }
             try {
               var path = [], p = table;
@@ -881,6 +906,46 @@ public static class PagedPreview
                 r.parent.insertBefore(r.node, r.next && r.next.parentNode === r.parent ? r.next : null);
               }
             }
+          }
+          function headerFitsSheet(state) {
+            return freshSheetFits(state.fragment, function (li) { return state.headNotes.indexOf(li) >= 0; });
+          }
+
+          // Шапка вложенной таблицы вместе с первыми строками тела на ПУСТОМ листе: временно
+          // добавляем строки в tbody и меряем той же отсоединённой раскладкой, что и шапку;
+          // после замера обязательно убираем и строки, и их сноски. Нужно, чтобы таблица
+          // переносилась целиком с шапкой, а не резала первую строку из-за занятого остатка.
+          function headerWithRowsFitsSheet(ctx, toExclusive) {
+            var rows = [], notes = [], r, i;
+            try {
+              for (r = ctx.next; r < toExclusive; r++) {
+                var tr = tableRow(ctx, r);
+                ctx.tbody.appendChild(tr);
+                rows.push(tr);
+                var rn = addFootnotes(tr);
+                for (i = 0; i < rn.length; i++) { notes.push(rn[i]); }
+              }
+              var keep = (ctx.headNotes || []).concat(notes);
+              return freshSheetFits(ctx.fragment, function (li) { return keep.indexOf(li) >= 0; });
+            } finally {
+              removeFootnotes(notes);
+              for (i = rows.length - 1; i >= 0; i--) {
+                if (rows[i].parentNode === ctx.tbody) { ctx.tbody.removeChild(rows[i]); }
+              }
+            }
+          }
+
+          // Не делить первую строку/группу строк вложенной таблицы, если шапка с ней
+          // помещается на следующем (пустом) листе: убираем пустой фрагмент-шапку и отдаём
+          // ход внешнему драйверу, который откроет новый лист. Одна попытка переноса на
+          // таблицу, чтобы неточная оценка не зациклила раскладку.
+          function moveFirstRowsToFreshSheet(ctx, toExclusive) {
+            if (!ctx.isNested || ctx.tallHeader || !ctx.model.thead || ctx.firstRowMoved ||
+                ctx.tbody.rows.length > 0 || !headerIsFresh(ctx)) { return false; }
+            if (!headerWithRowsFitsSheet(ctx, toExclusive)) { return false; }
+            dropEmptyTableFragment(ctx);
+            ctx.firstRowMoved = true;
+            return true;
           }
 
           // Закрывает текущий фрагмент и начинает новый лист с новым фрагментом.
@@ -978,6 +1043,200 @@ public static class PagedPreview
             return null;
           }
 
+          // Смещения для одиночного текстового узла (смешанное содержимое ячейки): концы слов,
+          // а если слово одно — между символами. Для элементов-блоков работает cutOffsets.
+          function textOffsets(text) {
+            var out = [], i, re = /\s+/g, m;
+            while ((m = re.exec(text))) {
+              if (m.index > 0 && re.lastIndex < text.length) { out.push(re.lastIndex); }
+            }
+            if (!out.length) { for (i = 1; i < text.length; i++) { out.push(i); } }
+            return out;
+          }
+
+          // Ячейка с вложенной таблицей — упорядоченный поток: блоки/текст до таблицы, сама
+          // таблица, затем следующие братья (в том числе внутри обёрток note/li/div). Кадры
+          // потока хранят текущий источник и индекс следующего ребёнка; el — живая оболочка
+          // этого кадра на текущем сегменте. Между сегментами кадры пересоздаются по цепочке
+          // предков, поэтому форматирование обёрток сохраняется на каждом листе.
+          function streamBindFrames(stream, cell) {
+            for (var i = 0; i < stream.frames.length; i++) { stream.frames[i].el = null; }
+            stream.frames[0].el = cell;
+            for (i = 1; i < stream.frames.length; i++) {
+              var f = stream.frames[i], p = stream.frames[i - 1];
+              var w = shallow(f.node, f);
+              p.el.appendChild(w);
+              f.el = w;
+            }
+          }
+
+          function placeStreamText(frame, child) {
+            var host = frame.el, text = child.data, cuts = textOffsets(text), i, best = 0;
+            host.appendChild(document.createTextNode(text));
+            if (fits()) {
+              frame.index++;
+              frame.retryNode = null;
+              return 'placed';
+            }
+            host.removeChild(host.lastChild);
+            var lo = 1, hi = cuts.length;
+            while (lo <= hi) {
+              var mid = (lo + hi) >> 1;
+              host.appendChild(document.createTextNode(text.slice(0, cuts[mid - 1])));
+              var ok = fits();
+              host.removeChild(host.lastChild);
+              if (ok) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
+            }
+            if (best > 0) {
+              host.appendChild(document.createTextNode(text.slice(0, cuts[best - 1])));
+              var tail = text.slice(cuts[best - 1]);
+              if (tail) { frame.node.replaceChild(document.createTextNode(tail), child); }
+              else { frame.index++; }
+              frame.retryNode = null;
+              return 'placed';
+            }
+            if (frame.retryNode !== child) {
+              frame.retryNode = child;
+              return 'more';
+            }
+            host.appendChild(document.createTextNode(text));
+            growSheetToContent();
+            warnLayout('enlarged', frame.node);
+            frame.index++;
+            frame.retryNode = null;
+            return 'placed';
+          }
+
+          function placeStreamElement(frame, child) {
+            var host = frame.el, i, best = 0;
+            var clone = child.cloneNode(true);
+            host.appendChild(clone);
+            var notes = addFootnotes(clone);
+            if (fits()) {
+              noteIds(clone, sheets.length);
+              frame.index++;
+              frame.retryNode = null;
+              return 'placed';
+            }
+            removeFootnotes(notes);
+            host.removeChild(clone);
+            if (splittable(child)) {
+              var cuts = cutOffsets(child);
+              var lo = 1, hi = cuts.length;
+              while (lo <= hi) {
+                var mid = (lo + hi) >> 1;
+                var part = cutAt(child, cuts[mid - 1], true);
+                host.appendChild(part);
+                var pn = addFootnotes(part);
+                var ok = fits();
+                removeFootnotes(pn);
+                host.removeChild(part);
+                if (ok) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
+              }
+              if (best > 0) {
+                var head = cutAt(child, cuts[best - 1], true);
+                host.appendChild(head);
+                addFootnotes(head);
+                noteIds(head, sheets.length);
+                var rest = cutAt(child, cuts[best - 1], false);
+                if (rest) { frame.node.replaceChild(rest, child); }
+                else { frame.index++; }
+                frame.retryNode = null;
+                return 'placed';
+              }
+            }
+            if (frame.retryNode !== child) {
+              var fresh = false;
+              if (!splittable(child)) {
+                // Неделимый блок: если он целиком помещается на пустом листе (с учётом обёрток
+                // и шапок предков), просим новый сегмент, а не увеличиваем текущий лист.
+                var probe = child.cloneNode(true);
+                host.appendChild(probe);
+                var probeNotes = addFootnotes(probe);
+                fresh = freshSheetFits(probe, function (li) { return probeNotes.indexOf(li) >= 0; });
+                removeFootnotes(probeNotes);
+                host.removeChild(probe);
+              }
+              if (splittable(child) || fresh) {
+                frame.retryNode = child;
+                return 'more';
+              }
+            }
+            var whole = child.cloneNode(true);
+            host.appendChild(whole);
+            addFootnotes(whole);
+            noteIds(whole, sheets.length);
+            growSheetToContent();
+            warnLayout('enlarged', child);
+            frame.index++;
+            frame.retryNode = null;
+            return 'placed';
+          }
+
+          // Наполняет текущую (пустую) оболочку ячейки очередным сегментом потока. Вложенная
+          // таблица измеряется, пока её клон присоединён к своему месту в обёртке: ширины
+          // колонок и геометрия считаются по фактической ширине ячейки, а не у detached-узла.
+          // Возврат управления наружу — когда таблица или блок просят новый сегмент листа.
+          function fillCellStream(state, cell, k) {
+            var stream = state.streams[k];
+            streamBindFrames(stream, cell);
+            for (;;) {
+              if (state.nested[k]) {
+                var hostFrame = stream.frames[stream.frames.length - 1];
+                var nestedDone = placeNestedTable(state, hostFrame.el, k);
+                if (!nestedDone) { return false; }
+                continue;
+              }
+              var frames = stream.frames;
+              if (!frames.length) {
+                state.streams[k] = null;
+                return true;
+              }
+              var frame = frames[frames.length - 1];
+              if (frame.index >= frame.node.childNodes.length) {
+                frames.pop();
+                if (frame.node.nodeType === 1 && frame.node.tagName === 'LI' && frames.length) {
+                  frames[frames.length - 1].done++;
+                }
+                continue;
+              }
+              var child = frame.node.childNodes[frame.index];
+              if (child.nodeType === 3) {
+                if (placeStreamText(frame, child) === 'more') { return false; }
+                continue;
+              }
+              if (child.nodeType !== 1) {
+                frame.index++;
+                continue;
+              }
+              if (child.tagName === 'TABLE') {
+                frame.index++;
+                frame.retryNode = null;
+                var measured = child.cloneNode(true);
+                frame.el.appendChild(measured);
+                var ctx = tableBegin(measured);
+                frame.el.removeChild(measured);
+                ctx.isNested = true;
+                state.nested[k] = ctx;
+                if (!placeNestedTable(state, frame.el, k)) { return false; }
+                continue;
+              }
+              if (child.querySelector('table')) {
+                frame.index++;
+                frame.retryNode = null;
+                if (!frame.anchored) {
+                  noteOwnId(child, sheets.length);
+                  frame.anchored = true;
+                }
+                var w = shallow(child, { done: 0 });
+                frame.el.appendChild(w);
+                frames.push({ node: child, index: 0, el: w, done: 0, anchored: true, retryNode: null });
+                continue;
+              }
+              if (placeStreamElement(frame, child) === 'more') { return false; }
+            }
+          }
+
           // Строка r не помещается штатно: делим её содержимое на сегменты по страницам.
           // В каждом сегменте у каждой ячейки — максимальный префикс, помещающийся в остаток
           // листа (restFor); высоту сегмента задаёт самая высокая ячейка, остальные получают
@@ -1020,8 +1279,14 @@ public static class PagedPreview
               for (var ord = 0; ord < order.length; ord++) {
                 var k = order[ord];
                 var cell = row.__pagedCells[k];
+                if (state.streams[k]) {
+                  // Ячейка уже разбирается как упорядоченный поток: продолжаем с того места,
+                  // где остановились (ожидающая вложенная таблица, её хвост или новый блок).
+                  if (fillCellStream(state, cell, k)) { rests[k] = null; }
+                  wrote++;
+                  continue;
+                }
                 if (state.nested[k]) {
-                  // Прошлый сегмент оставил незаконченную вложенную таблицу: её продолжение.
                   placeNestedTable(state, cell, k);
                   wrote++;
                   continue;
@@ -1029,16 +1294,11 @@ public static class PagedPreview
                 var src = rests[k];
                 if (!src) { continue; }
                 if (src.querySelector('table')) {
-                  // Вложенная таблица — первый блок ячейки: её куски строит драйвер таблицы.
-                  // Из рабочей копии ячейки таблицу убираем; хвост после неё (если есть) уйдёт
-                  // в новые сегменты, когда вложенная таблица закончится.
-                  var restClone = src.cloneNode(true);
-                  var innerEl = restClone.querySelector('table');
-                  innerEl.parentNode.removeChild(innerEl);
-                  rests[k] = restClone.textContent.trim() !== '' || restClone.querySelector('*') ? restClone : null;
-                  state.nested[k] = tableBegin(src.querySelector('table'));
-                  state.nested[k].isNested = true;
-                  placeNestedTable(state, cell, k);
+                  // Содержимое с вложенной таблицей разбираем по детям в порядке документа:
+                  // префикс, таблица, её следующие братья; обёртки сохраняются кадрами потока.
+                  state.streams[k] = { frames: [{ node: src.cloneNode(true), index: 0, el: null,
+                    done: 0, anchored: false, retryNode: null }] };
+                  if (fillCellStream(state, cell, k)) { rests[k] = null; }
                   wrote++;
                   continue;
                 }
@@ -1051,7 +1311,7 @@ public static class PagedPreview
               markBlockStart();
               placed++;
               var left = 0;
-              for (i = 0; i < rests.length; i++) { if (rests[i] || state.nested[i]) { left++; } }
+              for (i = 0; i < rests.length; i++) { if (rests[i] || state.nested[i] || state.streams[i]) { left++; } }
               if (left === 0) {
                 // Сегменты — одна логическая строка r: finalize не должен пересчитывать их
                 // rowspan. Последнему сегменту возвращаем исходные охваты (свои rowspan и
@@ -1093,7 +1353,8 @@ public static class PagedPreview
             return { src: table, model: model, widths: tableColumnWidths(table, model),
                      next: model.headCount, start: model.headCount,
                      fragment: null, tbody: null, fragmentCount: 0, headNotes: [], anchored: false,
-                     nested: {}, isNested: false, hostEl: null, tallHeader: false, headerMoved: false, tall: null };
+                     nested: {}, streams: {}, isNested: false, hostEl: null, tallHeader: false,
+                     headerMoved: false, firstRowMoved: false, tall: null };
           }
 
           // Продолжает таблицу на ТЕКУЩЕМ листе (фрагмент открывает startTableFragment):
@@ -1159,12 +1420,14 @@ public static class PagedPreview
                   if (ctx.isNested) { finalizeTableFragment(ctx, ctx.next); return true; }
                   breakTableFragment(ctx); continue; // breakTableFragment сам открывает новый лист и фрагмент
                 }
+                if (moveFirstRowsToFreshSheet(ctx, g.end)) { return true; }
               }
               if (appendTableRows(ctx, r + 1)) { ctx.next = r + 1; continue; }
               if (sheetBusy) {
                 if (ctx.isNested) { finalizeTableFragment(ctx, ctx.next); return true; }
                 breakTableFragment(ctx); continue;
               }
+              if (moveFirstRowsToFreshSheet(ctx, r + 1)) { return true; }
               if (ctx.isNested) {
                 if (placeTallTableRow(ctx, r)) {
                   finalizeTableFragment(ctx, ctx.next);
