@@ -76,4 +76,73 @@ internal static partial class CoreChecks
         var noRules = WordStyleRules.Empty.Resolve("span", "", root);
         Check(!noRules.Text.Bold && noRules.Text.Color is null, "пустой набор правил ничего не навязывает");
     }
+
+    internal static void WordInlineFormattingTests()
+    {
+        Section("Word HTML → DITA: эффективное оформление текста");
+        var styled = HtmlToDita.Convert("""
+            <style>
+              .WordBold { font-weight: bold; }
+              .NoPrint { font-style: italic; }
+            </style>
+            <p class=MsoNormal style='font-weight:bold;font-style:italic;text-decoration:underline line-through;
+                 vertical-align:super;color:#123456;font-size:14pt'>Стиль</p>
+            """).Single();
+        Check(styled.Descendants().Any(n => n.Name == "b" && n.InnerText == "Стиль") &&
+              styled.Descendants().Any(n => n.Name == "i" && n.InnerText == "Стиль") &&
+              styled.Descendants().Any(n => n.Name == "u" && n.InnerText == "Стиль") &&
+              styled.Descendants().Any(n => n.Name == "line-through" && n.InnerText == "Стиль") &&
+              styled.Descendants().Any(n => n.Name == "sup" && n.InnerText == "Стиль"),
+            "style на p применяется ко всему прогону: b/i/u/line-through/sup, а не только к span");
+        var styledPh = styled.Descendants().First(n => n.Name == "ph" && n.InnerText == "Стиль");
+        Check(TextFormatting.ColorOf(styledPh) == "#123456" && TextFormatting.SizeOf(styledPh) == 14,
+            "произвольный цвет и размер с p стоят на ph прогона");
+
+        var reset = HtmlToDita.Convert(
+            "<p style='font-weight:bold;color:#112233'><span style='font-weight:normal;color:#445566'>Обычный</span> жирный</p>")[0];
+        var ordinary = reset.Descendants().First(n => n.Name == "ph" && n.InnerText == "Обычный");
+        Check(ordinary.Closest("b") is null && TextFormatting.ColorOf(ordinary) == "#445566",
+            "font-weight:normal и цвет потомка отменяют наследование жирного и цвета");
+        var boldPart = reset.Descendants().First(n => n.Name == "b" && n.InnerText == "жирный");
+        Check(boldPart.Descendants().Any(n => n.Name == "ph" && TextFormatting.ColorOf(n) == "#112233"),
+            "следующий за сбросом текст снова получает оформление родителя");
+
+        var semantic = HtmlToDita.Convert(
+            "<p><strong>Ж</strong> <em>К</em> <u>Ч</u> <sup>В</sup> <sub>Н</sub> <del>З</del></p>")[0];
+        Check(new[] { "b", "i", "u", "sup", "sub", "line-through" }
+                .All(name => semantic.Descendants().Any(n => n.Name == name)),
+            "дефолты semantic-тегов дают штатные фразовые элементы DITA");
+
+        var font = HtmlToDita.Convert(
+            "<p><font color='#c00000' size=5>Имя</font> <span style='font-size:1pt'>Мало</span> " +
+            "<span style='font-size:999pt'>Много</span></p>")[0];
+        var named = font.Descendants().First(n => n.Name == "ph" && n.InnerText == "Имя");
+        Check(named.GetAttribute("outputclass") == "size-18 color-red",
+            "именованный RGB из Word остаётся color-red; font size=5 даёт size-18");
+        var small = font.Descendants().First(n => n.Name == "ph" && n.InnerText == "Мало");
+        var large = font.Descendants().First(n => n.Name == "ph" && n.InnerText == "Много");
+        Check(TextFormatting.SizeOf(small) == TextFormatting.MinCustomSize &&
+              TextFormatting.SizeOf(large) == TextFormatting.MaxCustomSize,
+            "размеры вне 4–200 пт прижаты к границам без потери текста");
+
+        var unsafeStyle = HtmlToDita.Convert(
+            "<p style='position:absolute;background-image:url(javascript:alert(1));font-weight:bold'>Текст</p>")[0];
+        Check(unsafeStyle.InnerText == "Текст" && unsafeStyle.Descendants().Any(n => n.Name == "b") &&
+              !XmlSerializer.ToXml(unsafeStyle).Contains("javascript") &&
+              !XmlSerializer.ToXml(unsafeStyle).Contains("background"),
+            "опасные и неизвестные свойства не попадают в XML, поддерживаемый жирный и текст сохранены");
+
+        var flat = HtmlToDita.Convert(
+            "<ul><li><span style='font-weight:bold;color:#123456'>Пункт</span></li></ul>",
+            options: new HtmlToDitaOptions(FlattenLists: true))[0];
+        Check(flat.Name == "p" &&
+              flat.Descendants().Any(n => n.Name == "b" && n.InnerText == "Пункт") &&
+              flat.Descendants().Any(n => n.Name == "ph" && TextFormatting.ColorOf(n) == "#123456"),
+            "flatten-режим разворачивает список, но не теряет эффективное оформление пункта");
+
+        var merged = HtmlToDita.Convert("<p><b><a name=x>foo</a>bar</b></p>")[0];
+        Check(merged.Descendants().Count(n => n.Name == "b") == 1 &&
+              merged.Descendants().Single(n => n.Name == "b").InnerText == "foobar",
+            "соседние одинаково оформленные прогоны склеиваются, как до появления каскада");
+    }
 }

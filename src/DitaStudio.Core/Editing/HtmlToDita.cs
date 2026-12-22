@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 
 namespace DitaStudio.Core.Editing;
 
@@ -42,7 +43,8 @@ public static class HtmlToDita
     public static IReadOnlyList<DitaNode> Convert(string html,
         Func<string, string?>? imageResolver = null, HtmlToDitaOptions? options = null)
     {
-        var blocks = new Parser(Fragment(html), imageResolver).Parse();
+        var rules = WordStyleRules.Parse(html);
+        var blocks = new Parser(Fragment(html), imageResolver, rules).Parse();
         return options?.FlattenLists == true ? FlattenLists(blocks) : blocks;
     }
 
@@ -170,11 +172,13 @@ public static class HtmlToDita
         Cell
     }
 
-    private sealed class Parser(string html, Func<string, string?>? imageResolver)
+    private sealed class Parser(string html, Func<string, string?>? imageResolver, WordStyleRules rules)
     {
         private readonly List<DitaNode> _root = new();
         private readonly Stack<(Open Kind, DitaNode Node)> _stack = new();
-        private readonly Stack<DitaNode> _inline = new();
+        private readonly WordStyleRules _rules = rules;
+        private readonly Stack<(string Tag, WordComputedStyle Style, string? Href)> _styles = new();
+        private string? _skipRawTag;
         private TableBuilder? _table;
         private DitaNode? _block;
 
@@ -184,13 +188,69 @@ public static class HtmlToDita
         private int _msoLevel;
         private string? _msoMarker;
         private bool _skipMarker;
-        private bool _linkPushed;
+
+        private static readonly HashSet<string> StyledTags = new(StringComparer.Ordinal)
+        {
+            "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "dd", "dt",
+            "b", "strong", "i", "em", "cite", "u", "ins", "s", "strike", "del", "sup", "sub",
+            "span", "font", "small", "big", "a", "ul", "ol", "li", "table", "thead", "tbody",
+            "tr", "td", "th"
+        };
+
+        private WordComputedStyle CurrentStyle => _styles.Count > 0 ? _styles.Peek().Style : WordComputedStyle.Default;
+
+        private void PushStyle(string name, string attributes)
+        {
+            if (!StyledTags.Contains(name))
+            {
+                return;
+            }
+
+            var parent = _styles.Count > 0 ? _styles.Peek().Style : WordComputedStyle.Default;
+            var href = name == "a" ? Attribute(attributes, "href") : null;
+            _styles.Push((name, _rules.Resolve(name, attributes, parent), string.IsNullOrEmpty(href) ? null : href));
+        }
+
+        private void PopStyle(string name)
+        {
+            if (_styles.Count > 0 && _styles.Peek().Tag == name)
+            {
+                _styles.Pop();
+            }
+        }
+
+        private string? CurrentHref()
+        {
+            foreach (var (tag, _, href) in _styles)
+            {
+                if (tag == "a")
+                {
+                    return href;
+                }
+            }
+
+            return null;
+        }
 
         public IReadOnlyList<DitaNode> Parse()
         {
             var index = 0;
             while (index < html.Length)
             {
+                if (_skipRawTag is { } skipTag)
+                {
+                    var close = html.IndexOf("</" + skipTag, index, StringComparison.OrdinalIgnoreCase);
+                    if (close < 0)
+                    {
+                        break;
+                    }
+
+                    var end = html.IndexOf('>', close);
+                    index = end < 0 ? html.Length : end + 1;
+                    _skipRawTag = null;
+                    continue;
+                }
+
                 var lt = html.IndexOf('<', index);
                 if (lt < 0)
                 {
@@ -275,6 +335,19 @@ public static class HtmlToDita
 
         private void OpenTag(string name, string attributes)
         {
+            if (name is "style" or "script")
+            {
+                _skipRawTag = name;
+                return;
+            }
+
+            if (name == "span" && Regex.IsMatch(attributes, @"mso-list\s*:\s*Ignore", RegexOptions.IgnoreCase))
+            {
+                _skipMarker = true; // маркер списка — не текст пункта
+                return;
+            }
+
+            PushStyle(name, attributes);
             if (BlockTags.Contains(name))
             {
                 StartBlock(name);
@@ -290,13 +363,7 @@ public static class HtmlToDita
             }
             else if (InlineTags.Contains(name))
             {
-                if (name == "span" && Regex.IsMatch(attributes, @"mso-list\s*:\s*Ignore", RegexOptions.IgnoreCase))
-                {
-                    _skipMarker = true; // маркер списка — не текст пункта
-                    return;
-                }
-
-                PushInline(name, attributes);
+                // Оформление уже вычислено стеком _styles (PushStyle выше); обёртки выпускаются при выпуске текста.
             }
             else
             {
@@ -331,50 +398,54 @@ public static class HtmlToDita
 
         private void Close(string name)
         {
-            if (BlockTags.Contains(name) || name == "li")
+            var tracked = StyledTags.Contains(name) && !(name == "span" && _skipMarker);
+            try
             {
-                FlushBlock();
-            }
-            else if (InlineTags.Contains(name))
-            {
-                if (name == "span" && _skipMarker)
+                if (BlockTags.Contains(name) || name == "li")
                 {
-                    _skipMarker = false; // закрылся служебный span с маркером списка
-                    return;
+                    FlushBlock();
                 }
-
-                if (name == "a" && !_linkPushed)
+                else if (InlineTags.Contains(name))
                 {
-                    return; // <a> без href не создавал обёртку — снимать нечего
+                    if (name == "span" && _skipMarker)
+                    {
+                        _skipMarker = false; // закрылся служебный span с маркером списка
+                        return;
+                    }
                 }
-
-                PopInline();
-            }
-            else if (name is "ul" or "ol")
-            {
-                FlushBlock();
-                PopUntil(Open.List);
-            }
-            else if (name is "td" or "th")
-            {
-                FlushBlock();
-                _table?.EndCell();
-                PopUntil(Open.Cell);
-            }
-            else if (name == "table")
-            {
-                FlushBlock();
-                if (_table is { } table && table.Build() is { } node)
+                else if (name is "ul" or "ol")
                 {
-                    Attach(node, asTable: true);
+                    FlushBlock();
+                    PopUntil(Open.List);
                 }
+                else if (name is "td" or "th")
+                {
+                    FlushBlock();
+                    _table?.EndCell();
+                    PopUntil(Open.Cell);
+                }
+                else if (name == "table")
+                {
+                    FlushBlock();
+                    if (_table is { } table && table.Build() is { } node)
+                    {
+                        Attach(node, asTable: true);
+                    }
 
-                _table = null;
-                PopUntil(Open.Table);
+                    _table = null;
+                    PopUntil(Open.Table);
+                }
+                else if (name == "tr")
+                {
+                    _table?.StartRow();
+                }
             }
-            else if (name == "tr")
+            finally
             {
-                _table?.StartRow();
+                if (tracked)
+                {
+                    PopStyle(name);
+                }
             }
         }
 
@@ -488,7 +559,6 @@ public static class HtmlToDita
             }
 
             _block = null;
-            _inline.Clear();
 
             // Абзац со стилем mso-list — это пункт списка Word, а не обычный абзац: собираем список по уровням.
             if (_msoPending)
@@ -646,35 +716,9 @@ public static class HtmlToDita
                 return;
             }
 
-            var parent = _inline.Count > 0 ? _inline.Peek() : block;
-            if (parent.Children.LastOrDefault() is { Kind: NodeKind.Text } last)
+            var href = CurrentHref();
+            if (href is not null)
             {
-                last.Value += value;
-            }
-            else
-            {
-                parent.Add(DitaNode.Text(value));
-            }
-        }
-
-        private void PushInline(string name, string attributes)
-        {
-            // Ссылка <a href="…">: xref с href; абсолютный адрес — ещё scope="external" и format="html".
-            // Без href обёртку не создаём — текст внутри обработается как обычный.
-            if (name == "a")
-            {
-                var href = Attribute(attributes, "href");
-                if (string.IsNullOrEmpty(href))
-                {
-                    _linkPushed = false; // обёртки нет — Close("a") не должен снимать чужой уровень
-                    return;
-                }
-
-                if (_block is null)
-                {
-                    StartBlock("p");
-                }
-
                 var xref = DitaNode.Element("xref");
                 xref.SetAttribute("href", href);
                 if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
@@ -685,109 +729,156 @@ public static class HtmlToDita
                     xref.SetAttribute("format", "html");
                 }
 
-                (_inline.Count > 0 ? _inline.Peek() : _block!).Add(xref);
-                _inline.Push(xref);
-                _spanDepth.Push(1);
-                _linkPushed = true;
+                xref.Add(DitaNode.Text(value));
+                AppendRun(block, WrapRun(CurrentStyle.Text, xref));
                 return;
             }
 
-            var wrappers = new List<string>();
-            switch (name)
+            // Пробелы по краям оформленного прогона остаются обычным текстом абзаца: начертание
+            // относится к словам, а не к разделителям между ними.
+            var start = 0;
+            while (start < value.Length && value[start] == ' ')
             {
-                case "b" or "strong":
-                    wrappers.Add("b");
-                    break;
-                case "i" or "em" or "cite":
-                    wrappers.Add("i");
-                    break;
-                case "u" or "ins":
-                    wrappers.Add("u");
-                    break;
-                case "s" or "strike" or "del":
-                    wrappers.Add("line-through");
-                    break;
-                case "sup":
-                    wrappers.Add("sup");
-                    break;
-                case "sub":
-                    wrappers.Add("sub");
-                    break;
-                case "span" or "font" or "small" or "big":
-                    wrappers.AddRange(StyledWrappers(Attribute(attributes, "style")));
-                    break;
+                start++;
             }
 
-            if (wrappers.Count == 0)
+            var end = value.Length;
+            while (end > start && value[end - 1] == ' ')
             {
-                return; // <a> без ссылки и <span> без оформления — просто текст
+                end--;
             }
 
-            if (_block is null)
+            if (start > 0)
             {
-                StartBlock("p");
+                AppendRun(block, DitaNode.Text(value[..start]));
             }
 
-            foreach (var wrapper in wrappers)
+            if (end > start)
             {
-                var node = DitaNode.Element(wrapper);
-                (_inline.Count > 0 ? _inline.Peek() : _block!).Add(node);
-                _inline.Push(node);
+                AppendRun(block, WrapRun(CurrentStyle.Text, DitaNode.Text(value[start..end])));
             }
 
-            // Компенсация: PopInline вызывается один раз на закрывающий тег, поэтому лишние вложенные обёртки
-            // складываются в одну запись — закрываем их все сразу в Close (см. _spanDepth).
-            _spanDepth.Push(wrappers.Count);
-        }
-
-        private readonly Stack<int> _spanDepth = new();
-
-        /// <summary>Оформление Word задаётся стилем: <c>font-weight:bold</c>, <c>font-style:italic</c>, <c>text-decoration:underline</c>.</summary>
-        private static IEnumerable<string> StyledWrappers(string? style)
-        {
-            if (string.IsNullOrWhiteSpace(style))
+            if (end < value.Length)
             {
-                yield break;
-            }
-
-            if (Regex.IsMatch(style, @"font-weight\s*:\s*(bold|bolder|[6-9]00)", RegexOptions.IgnoreCase))
-            {
-                yield return "b";
-            }
-
-            if (Regex.IsMatch(style, @"font-style\s*:\s*italic", RegexOptions.IgnoreCase))
-            {
-                yield return "i";
-            }
-
-            if (Regex.IsMatch(style, @"text-decoration[^;]*underline", RegexOptions.IgnoreCase))
-            {
-                yield return "u";
-            }
-
-            if (Regex.IsMatch(style, @"text-decoration[^;]*line-through", RegexOptions.IgnoreCase))
-            {
-                yield return "line-through";
-            }
-
-            if (Regex.IsMatch(style, @"vertical-align\s*:\s*super", RegexOptions.IgnoreCase))
-            {
-                yield return "sup";
-            }
-
-            if (Regex.IsMatch(style, @"vertical-align\s*:\s*sub", RegexOptions.IgnoreCase))
-            {
-                yield return "sub";
+                AppendRun(block, DitaNode.Text(value[end..]));
             }
         }
 
-        private void PopInline()
+        private static DitaNode Wrap(string name, DitaNode child, string? outputclass = null)
         {
-            var count = _spanDepth.Count > 0 ? _spanDepth.Pop() : 1;
-            for (var i = 0; i < count && _inline.Count > 0; i++)
+            var wrapper = DitaNode.Element(name);
+            if (outputclass is not null)
             {
-                _inline.Pop();
+                wrapper.SetAttribute("outputclass", outputclass);
             }
+
+            wrapper.Add(child);
+            return wrapper;
+        }
+
+        private static DitaNode WrapRun(WordTextStyle style, DitaNode content)
+        {
+            var node = content;
+            var classes = new List<string>();
+            if (style.SizePt is { } points)
+            {
+                classes.Add(TextFormatting.SizeToken(points));
+            }
+
+            if (style.Color is { } color && TextFormatting.ColorToken(color) is { } token)
+            {
+                classes.Add(token);
+            }
+
+            if (classes.Count > 0)
+            {
+                node = Wrap("ph", node, string.Join(' ', classes));
+            }
+
+            if (style.Vertical is "sup" or "sub")
+            {
+                node = Wrap(style.Vertical, node);
+            }
+
+            if (style.Strike)
+            {
+                node = Wrap("line-through", node);
+            }
+
+            if (style.Underline)
+            {
+                node = Wrap("u", node);
+            }
+
+            if (style.Italic)
+            {
+                node = Wrap("i", node);
+            }
+
+            if (style.Bold)
+            {
+                node = Wrap("b", node);
+            }
+
+            return node;
+        }
+
+        private static bool SameShape(DitaNode left, DitaNode right)
+        {
+            if (left.Kind != NodeKind.Element || right.Kind != NodeKind.Element ||
+                left.Name != right.Name || left.Children.Count != 1 || right.Children.Count != 1)
+            {
+                return false;
+            }
+
+            var leftAttributes = left.Attributes.OrderBy(a => a.Name, StringComparer.Ordinal)
+                .Select(a => a.Name + "=" + a.Value);
+            var rightAttributes = right.Attributes.OrderBy(a => a.Name, StringComparer.Ordinal)
+                .Select(a => a.Name + "=" + a.Value);
+            if (!leftAttributes.SequenceEqual(rightAttributes, StringComparer.Ordinal))
+            {
+                return false;
+            }
+
+            var leftChild = left.Children[0];
+            var rightChild = right.Children[0];
+            return leftChild.Kind == NodeKind.Text && rightChild.Kind == NodeKind.Text ||
+                   SameShape(leftChild, rightChild);
+        }
+
+        private static DitaNode DeepestText(DitaNode node)
+        {
+            while (node.Kind != NodeKind.Text)
+            {
+                node = node.Children[0];
+            }
+
+            return node;
+        }
+
+        private static void AppendRun(DitaNode block, DitaNode run)
+        {
+            if (run.Kind == NodeKind.Text)
+            {
+                if (block.Children.LastOrDefault() is { Kind: NodeKind.Text } text)
+                {
+                    text.Value += run.Value;
+                }
+                else
+                {
+                    block.Add(run);
+                }
+
+                return;
+            }
+
+            if (block.Children.LastOrDefault() is { Kind: NodeKind.Element } previous && SameShape(previous, run))
+            {
+                DeepestText(previous).Value += DeepestText(run).Value;
+                return;
+            }
+
+            block.Add(run);
         }
 
         private void AddImage(string attributes)
@@ -810,7 +901,7 @@ public static class HtmlToDita
                 StartBlock("p");
             }
 
-            (_inline.Count > 0 ? _inline.Peek() : _block!).Add(image);
+            _block!.Add(image);
         }
 
         // ------------------------------------------------------------------ атрибуты
