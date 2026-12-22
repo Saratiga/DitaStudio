@@ -3203,6 +3203,51 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    [AvaloniaFact]
+    public async Task FootnoteCommand_AtActiveInsertPoint_CreatesWrapperBlockInSlot()
+    {
+        var (window, vm) = await OpenAsync();
+        var path = Path.Combine(_project, "concepts", "footnote-slot.dita");
+        File.WriteAllText(path,
+            "<concept id=\"slot\"><title>Сноски</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>");
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var body = pane.Document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+        Assert.True(pane.AuthorEditor.PlaceInsertPointBefore(second));
+        Dispatcher.UIThread.RunJobs();
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(pane.Document.Root);
+
+        var running = vm.Insert.InsertFootnoteCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var note = Assert.Single(dialog.GetLogicalDescendants().OfType<BlockEditor>());
+        Assert.Equal(string.Empty, note.Text);
+        Assert.True(note.IsPlaceholderVisible);
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(pane.Document.Root));
+        note.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        dialog.KeyTextInput("Пояснение.");
+        Dispatcher.UIThread.RunJobs();
+        dialog.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await running;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new[] { "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var wrapper = body.ElementChildren().ElementAt(1);
+        Assert.NotSame(second, wrapper);
+        var fn = wrapper.FirstElement("fn");
+        Assert.NotNull(fn);
+        Assert.Equal("Пояснение.", fn!.InnerText);
+        Assert.Same(first, body.ElementChildren().First());
+        Assert.Equal("Второй.", second.InnerText);
+        Assert.Null(pane.AuthorEditor.CurrentInsertPoint);
+        Assert.Contains("fn", pane.Undo.NextUndoDescription);
+        window.Close();
+    }
+
     private async Task<(MainWindow Window, MainViewModel Vm)> OpenAsync()
     {
         var window = new MainWindow();
