@@ -35,4 +35,42 @@ public sealed class FootnoteClipboardTests
 
         window.Close();
     }
+
+    [Fact]
+    public void BuildCfHtml_OffsetsSliceTheUtf8FragmentExactly()
+    {
+        // Многобайтовая кириллица: смещения обязаны быть байтовыми (UTF-8), а не символьными.
+        const string html = "<p>Сноска <b>один</b> и «ёлка»</p>";
+        var cfHtml = ClipboardContent.BuildCfHtml(html);
+
+        // Заголовок CF_HTML и обёртка <html>…</html> с маркерами фрагмента на месте.
+        Assert.StartsWith("Version:0.9\r\nStartHTML:", cfHtml);
+        Assert.Contains("<html><body>\r\n<!--StartFragment-->", cfHtml);
+        Assert.Contains("<!--EndFragment-->\r\n</body></html>", cfHtml);
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(cfHtml);
+        var startHtml = ParseCfHtmlOffset(cfHtml, "StartHTML");
+        var endHtml = ParseCfHtmlOffset(cfHtml, "EndHTML");
+        var startFragment = ParseCfHtmlOffset(cfHtml, "StartFragment");
+        var endFragment = ParseCfHtmlOffset(cfHtml, "EndFragment");
+
+        // Контекст от StartHTML до EndHTML — это <html>…</html> целиком.
+        var context = System.Text.Encoding.UTF8.GetString(bytes, startHtml, endHtml - startHtml);
+        Assert.StartsWith("<html>", context);
+        Assert.EndsWith("</html>", context);
+
+        // Фрагмент между смещениями — ровно исходный HTML: это проверяет именно байтовые смещения.
+        var fragment = System.Text.Encoding.UTF8.GetString(bytes, startFragment, endFragment - startFragment);
+        Assert.Equal(html, fragment);
+    }
+
+    private static int ParseCfHtmlOffset(string cfHtml, string name)
+    {
+        var prefix = name + ":";
+        var start = cfHtml.IndexOf(prefix, StringComparison.Ordinal);
+        Assert.True(start >= 0, "нет поля " + name);
+        start += prefix.Length;
+        var end = cfHtml.IndexOf("\r\n", start, StringComparison.Ordinal);
+        return int.Parse(cfHtml[start..end], System.Globalization.CultureInfo.InvariantCulture);
+    }
 }

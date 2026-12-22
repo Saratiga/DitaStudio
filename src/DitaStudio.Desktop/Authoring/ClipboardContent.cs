@@ -79,8 +79,9 @@ internal static class ClipboardContent
     }
 
     /// <summary>CF_HTML-обёртка для «HTML Format»: заголовок с десятичными смещениями в байтах UTF-8 и фрагмент
-    /// между маркерами StartFragment/EndFragment.</summary>
-    private static string BuildCfHtml(string fragment)
+    /// между маркерами StartFragment/EndFragment. Вынесена internal, чтобы тест проверял корректность смещений
+    /// независимо от платформенного пути записи (в CI Desktop-тесты идут на Linux, где ветка «HTML Format» не пишется).</summary>
+    internal static string BuildCfHtml(string fragment)
     {
         const string headerFormat =
             "Version:0.9\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
