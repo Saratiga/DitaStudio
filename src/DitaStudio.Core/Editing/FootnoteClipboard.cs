@@ -26,6 +26,12 @@ public static class FootnoteClipboard
     /// чтобы пробелы между фразовыми узлами не терялись при чтении XML.</summary>
     private const string ServiceRoot = "ph";
 
+    /// <summary>Предел размера декодированного фрагмента (байт): защита от неограниченного Base64 из чужого буфера.</summary>
+    public const int MaxDecodedBytes = 512 * 1024;
+
+    /// <summary>Максимальная длина Base64 для <see cref="MaxDecodedBytes"/> байт (4 символа кодируют 3 байта).</summary>
+    private const int MaxEncodedChars = MaxDecodedBytes / 3 * 4 + 4;
+
     private static readonly Regex MarkerRegex = new(
         MarkerAttribute + @"\s*=\s*""([^""]*)""",
         RegexOptions.Compiled);
@@ -60,11 +66,18 @@ public static class FootnoteClipboard
             return false;
         }
 
+        var encoded = match.Groups[1].Value;
+        if (encoded.Length > MaxEncodedChars)
+        {
+            error = "Внутренний маркер DitaStudio слишком велик";
+            return false;
+        }
+
         string xml;
         try
         {
             xml = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
-                .GetString(Convert.FromBase64String(match.Groups[1].Value));
+                .GetString(Convert.FromBase64String(encoded));
         }
         catch (Exception e) when (e is FormatException or DecoderFallbackException)
         {
@@ -107,14 +120,19 @@ public static class FootnoteClipboard
     public static bool ContainsFootnote(IEnumerable<DitaNode> nodes) =>
         nodes.Any(ContainsFootnote);
 
-    /// <summary>Фразовое содержимое: элементы (кроме <c>fn</c>) и их потомки — только inline из каталога;
-    /// тело <c>fn</c> может содержать блоки, поэтому в него не спускаемся.</summary>
+    /// <summary>Фразовое содержимое: элементы (кроме <c>fn</c>) и их потомки — только inline из каталога.
+    /// Тело <c>fn</c> может содержать блоки, но все его элементы должны быть известны каталогу (без неизвестных тегов).</summary>
     private static bool IsInlineContent(DitaNode container)
     {
         foreach (var child in container.ElementChildren())
         {
             if (child.Name == "fn")
             {
+                if (!IsKnownContent(child))
+                {
+                    return false;
+                }
+
                 continue;
             }
 
@@ -124,6 +142,26 @@ public static class FootnoteClipboard
             }
 
             if (!IsInlineContent(child))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Внутри <c>fn</c>: каждый элемент на любой глубине должен быть известен каталогу
+    /// (допустимы блочные p/списки/note, но не неизвестные имена вроде script).</summary>
+    private static bool IsKnownContent(DitaNode container)
+    {
+        foreach (var child in container.ElementChildren())
+        {
+            if (!DitaCatalog.Default.IsKnown(child.Name))
+            {
+                return false;
+            }
+
+            if (!IsKnownContent(child))
             {
                 return false;
             }

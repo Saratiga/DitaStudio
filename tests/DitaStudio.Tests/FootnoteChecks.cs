@@ -160,6 +160,24 @@ internal static partial class CoreChecks
               !string.IsNullOrEmpty(unknownError),
             "неизвестный каталогу элемент отклоняется: " + unknownError);
 
+        // --- Неизвестный элемент внутри fn тоже отклоняется: тело сноски может содержать блоки, но не чужие теги.
+        var fnForged = Convert.ToBase64String(Encoding.UTF8.GetBytes("<fn><script>alert(1)</script></fn>"));
+        Check(!FootnoteClipboard.TryDecode($"<div data-ditastudio-inline=\"{fnForged}\">x</div>", out var fnForgedNodes, out var fnForgedError) &&
+              !string.IsNullOrEmpty(fnForgedError) && fnForgedNodes.Count == 0,
+            "неизвестный элемент внутри fn отклоняется: " + fnForgedError);
+
+        // --- Предел размера Base64: слишком большой маркер отклоняется до декодирования.
+        var oversized = new string('A', FootnoteClipboard.MaxDecodedBytes / 3 * 4 + 8);
+        Check(!FootnoteClipboard.TryDecode($"<div data-ditastudio-inline=\"{oversized}\">x</div>", out _, out var oversizedError) &&
+              !string.IsNullOrEmpty(oversizedError),
+            "слишком большой маркер отклоняется: " + oversizedError);
+
+        // --- Значение чуть ниже предела декодируется без ошибки размера.
+        var nearCap = new string('x', FootnoteClipboard.MaxDecodedBytes - 1000);
+        var nearCapEncoded = FootnoteClipboard.Encode(new DitaNode[] { DitaNode.Text(nearCap) }, nearCap);
+        Check(FootnoteClipboard.TryDecode(nearCapEncoded.Html, out _, out var nearCapError) && nearCapError is null,
+            "маркер чуть ниже предела декодируется: " + nearCapError);
+
         // --- Обычный HTML без маркера — не наше выделение.
         Check(!FootnoteClipboard.TryDecode("<p>обычный</p>", out _, out _), "обычный HTML без маркера не декодируется");
     }
