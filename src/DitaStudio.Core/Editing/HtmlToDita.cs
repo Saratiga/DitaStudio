@@ -379,12 +379,18 @@ public static class HtmlToDita
                     case "table":
                         StartTable();
                         break;
+                    case "thead":
+                        _table?.StartHead();
+                        break;
+                    case "tbody":
+                        _table?.StartBody();
+                        break;
                     case "tr":
                         _table?.StartRow();
                         break;
                     case "td":
                     case "th":
-                        StartCell(attributes, header: name == "th");
+                        StartCell(attributes, header: name == "th", style: CurrentStyle);
                         break;
                     case "br":
                         AddText(" ");
@@ -435,9 +441,17 @@ public static class HtmlToDita
                     _table = null;
                     PopUntil(Open.Table);
                 }
+                else if (name is "thead" or "tbody")
+                {
+                    _table?.EndRow();
+                    if (name == "thead")
+                    {
+                        _table?.EndHead();
+                    }
+                }
                 else if (name == "tr")
                 {
-                    _table?.StartRow();
+                    _table?.EndRow();
                 }
             }
             finally
@@ -458,6 +472,12 @@ public static class HtmlToDita
             if (source.Length == 2 && source[0] == 'h' && source[1] is >= '1' and <= '6')
             {
                 _block.SetAttribute("outputclass", "heading-" + source[1]);
+            }
+
+            if (CurrentStyle.Text.Align is { } align &&
+                TextFormatting.Alignments.Any(a => a.Css == align))
+            {
+                TextFormatting.SetToken(_block, TextFormatting.AlignPrefix, "align-" + align);
             }
 
             Attach(_block);
@@ -500,10 +520,10 @@ public static class HtmlToDita
             _stack.Push((Open.Table, DitaNode.Element("table")));
         }
 
-        private void StartCell(string attributes, bool header)
+        private void StartCell(string attributes, bool header, WordComputedStyle style)
         {
             FlushBlock();
-            _table?.StartCell(Number(attributes, "colspan"), Number(attributes, "rowspan"), header);
+            _table?.StartCell(Number(attributes, "colspan"), Number(attributes, "rowspan"), header, style);
             _stack.Push((Open.Cell, DitaNode.Element("entry")));
         }
 
@@ -934,55 +954,31 @@ public static class HtmlToDita
     /// <summary>
     /// Таблица из HTML: строки и ячейки с объединениями. В DITA (CALS) объединение по горизонтали — <c>namest</c>/<c>nameend</c>
     /// по именам столбцов <c>colspec</c>, по вертикали — <c>morerows</c>. Объединённая ячейка — одна запись в строке, а столбцы,
-    /// которые она накрывает ниже, пропускаются: иначе на каждую строку появлялись «лишние» ячейки.
+    /// которые она накрывает ниже, пропускаются: иначе на каждую строку появлялись «лишние» ячейки. Шапка Word
+    /// (<c>thead</c> или идущие сверху строки из одних <c>th</c>) становится настоящей <c>thead</c> CALS.
     /// </summary>
     private sealed class TableBuilder
     {
-        private sealed record Cell(List<DitaNode> Blocks, int Width, int Height, bool Header);
+        private sealed record Cell(List<DitaNode> Blocks, int Width, int Height, bool Header, WordComputedStyle Style);
 
-        private readonly List<List<Cell>> _rows = new();
-        private List<Cell>? _row;
+        private sealed record Row(List<Cell> Cells, bool InHead)
+        {
+            public bool IsHeader => InHead || Cells.Count > 0 && Cells.All(c => c.Header);
+        }
+
+        private readonly List<Row> _rows = new();
+        private Row? _row;
         private List<DitaNode>? _blocks;
+        private bool _inHead;
         private int _width = 1;
         private int _height = 1;
         private bool _header;
+        private WordComputedStyle _style = WordComputedStyle.Default;
 
         /// <summary>Идёт текст внутрь ячейки (между &lt;td&gt; и &lt;/td&gt;).</summary>
         public bool InCell => _blocks is not null;
 
-        public void StartRow()
-        {
-            EndRow();
-            _row = new List<Cell>();
-        }
-
-        public void StartCell(int width, int height, bool header)
-        {
-            EndCell();
-            _row ??= new List<Cell>();
-            _blocks = new List<DitaNode>();
-            _width = width;
-            _height = height;
-            _header = header;
-        }
-
-        public void EndCell()
-        {
-            if (_blocks is null)
-            {
-                return;
-            }
-
-            _row ??= new List<Cell>();
-            _row.Add(new Cell(_blocks, _width, _height, _header));
-            _blocks = null;
-        }
-
-        public void AddBlock(DitaNode block) => _blocks?.Add(block);
-
-        public void RemoveBlock(DitaNode block) => _blocks?.Remove(block);
-
-        private void EndRow()
+        public void EndRow()
         {
             EndCell();
             if (_row is { } row)
@@ -992,10 +988,61 @@ public static class HtmlToDita
             }
         }
 
+        public void StartRow()
+        {
+            EndRow();
+            _row = new Row(new List<Cell>(), _inHead);
+        }
+
+        public void StartHead()
+        {
+            EndRow();
+            _inHead = true;
+        }
+
+        public void EndHead()
+        {
+            EndRow();
+            _inHead = false;
+        }
+
+        public void StartBody()
+        {
+            EndRow();
+            _inHead = false;
+        }
+
+        public void StartCell(int width, int height, bool header, WordComputedStyle style)
+        {
+            EndCell();
+            _row ??= new Row(new List<Cell>(), _inHead);
+            _blocks = new List<DitaNode>();
+            _width = width;
+            _height = height;
+            _header = header;
+            _style = style;
+        }
+
+        public void EndCell()
+        {
+            if (_blocks is null)
+            {
+                return;
+            }
+
+            _row ??= new Row(new List<Cell>(), _inHead);
+            _row.Cells.Add(new Cell(_blocks, _width, _height, _header, _style));
+            _blocks = null;
+        }
+
+        public void AddBlock(DitaNode block) => _blocks?.Add(block);
+
+        public void RemoveBlock(DitaNode block) => _blocks?.Remove(block);
+
         public DitaNode? Build()
         {
             EndRow();
-            var rows = _rows.Where(row => row.Count > 0).ToList();
+            var rows = _rows.Where(row => row.Cells.Count > 0).ToList();
             if (rows.Count == 0)
             {
                 return null;
@@ -1008,7 +1055,7 @@ public static class HtmlToDita
             for (var rowIndex = 0; rowIndex < rows.Count; rowIndex++)
             {
                 var column = 0;
-                foreach (var cell in rows[rowIndex])
+                foreach (var cell in rows[rowIndex].Cells)
                 {
                     while (taken.Contains((rowIndex, column)))
                     {
@@ -1039,6 +1086,18 @@ public static class HtmlToDita
                 tgroup.Add(colspec);
             }
 
+            var headerCount = 0;
+            while (headerCount < rows.Count && rows[headerCount].IsHeader)
+            {
+                headerCount++;
+            }
+
+            if (headerCount == rows.Count)
+            {
+                headerCount = Math.Max(0, headerCount - 1); // tbody обязателен для DITA
+            }
+
+            var thead = headerCount > 0 ? DitaNode.Element("thead") : null;
             var tbody = DitaNode.Element("tbody");
             for (var rowIndex = 0; rowIndex < rows.Count; rowIndex++)
             {
@@ -1047,7 +1106,6 @@ public static class HtmlToDita
                 {
                     if (!starts.TryGetValue((rowIndex, column), out var cell))
                     {
-                        // Место занято объединением сверху — своей ячейки в строке нет.
                         if (!taken.Contains((rowIndex, column)))
                         {
                             row.Add(DitaNode.Element("entry"));
@@ -1057,7 +1115,7 @@ public static class HtmlToDita
                     }
 
                     var entry = DitaNode.Element("entry");
-                    if (cell.Header)
+                    if (cell.Header && rowIndex >= headerCount)
                     {
                         entry.SetAttribute("outputclass", "header");
                     }
@@ -1073,6 +1131,7 @@ public static class HtmlToDita
                         entry.SetAttribute("morerows", (cell.Height - 1).ToString(CultureInfo.InvariantCulture));
                     }
 
+                    ApplyCellFormatting(entry, cell);
                     foreach (var block in cell.Blocks)
                     {
                         entry.Add(block);
@@ -1081,12 +1140,57 @@ public static class HtmlToDita
                     row.Add(entry);
                 }
 
-                tbody.Add(row);
+                if (rowIndex < headerCount)
+                {
+                    thead!.Add(row);
+                }
+                else
+                {
+                    tbody.Add(row);
+                }
+            }
+
+            if (thead is not null)
+            {
+                tgroup.Add(thead);
             }
 
             tgroup.Add(tbody);
             table.Add(tgroup);
             return table;
+        }
+
+        /// <summary>
+        /// Выравнивание ячейки: одинаковый класс align-* всех её абзацев переносится на entry/@align,
+        /// вертикальное выравнивание — на entry/@valign. Списки, таблицы и разные классы не трогаем.
+        /// </summary>
+        private static void ApplyCellFormatting(DitaNode entry, Cell cell)
+        {
+            if (cell.Style.CellValign is "top" or "middle" or "bottom")
+            {
+                entry.SetAttribute("valign", cell.Style.CellValign);
+            }
+
+            if (cell.Blocks.Count == 0 || cell.Blocks.Any(b => b.Kind != NodeKind.Element || b.Name != "p"))
+            {
+                return;
+            }
+
+            var tokens = cell.Blocks.Select(p => TextFormatting.Token(p, TextFormatting.AlignPrefix)).ToList();
+            var token = tokens[0];
+            if (token is null || tokens.Any(t => t != token) ||
+                tokens.Count != cell.Blocks.Count ||
+                !TextFormatting.Alignments.Any(a => a.Token == token))
+            {
+                return;
+            }
+
+            foreach (var paragraph in cell.Blocks)
+            {
+                TextFormatting.SetToken(paragraph, TextFormatting.AlignPrefix, null);
+            }
+
+            entry.SetAttribute("align", token[TextFormatting.AlignPrefix.Length..]);
         }
     }
 }

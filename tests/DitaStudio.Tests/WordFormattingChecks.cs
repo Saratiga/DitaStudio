@@ -145,4 +145,73 @@ internal static partial class CoreChecks
               merged.Descendants().Single(n => n.Name == "b").InnerText == "foobar",
             "соседние одинаково оформленные прогоны склеиваются, как до появления каскада");
     }
+
+    internal static void WordTableFormattingTests()
+    {
+        Section("Word HTML → DITA: выравнивание и CALS-шапка");
+        var table = HtmlToDita.Convert("""
+            <style>td.CellCenter { text-align:center; vertical-align:middle; }</style>
+            <table>
+              <thead><tr><th>Заголовок</th></tr></thead>
+              <tbody><tr><td class=CellCenter><p>Ячейка</p></td></tr></tbody>
+            </table>
+            """).First(n => n.Name == "table");
+        var group = table.FirstElement("tgroup")!;
+        var head = group.FirstElement("thead");
+        var body = group.FirstElement("tbody")!;
+        Check(head is not null && head.ElementChildren().Single(n => n.Name == "row").InnerText == "Заголовок" &&
+              body.ElementChildren().Count(n => n.Name == "row") == 1,
+            "thead из Word стал настоящим thead, строка тела осталась в tbody");
+        Check(head!.Descendants().Any(n => n.Name == "b" && n.InnerText == "Заголовок"),
+            "th по умолчанию даёт жирный текст шапки");
+        var entry = body.Descendants().Single(n => n.Name == "entry");
+        var paragraph = entry.ElementChildren().Single(n => n.Name == "p");
+        Check(entry.GetAttribute("align") == "center" && entry.GetAttribute("valign") == "middle" &&
+              TextFormatting.Token(paragraph, TextFormatting.AlignPrefix) is null,
+            "одинаковое выравнивание всех абзацев ячейки ушло в entry/@align, вертикальное — в @valign");
+
+        var implicitHead = HtmlToDita.Convert(
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>")[0];
+        var implicitGroup = implicitHead.FirstElement("tgroup")!;
+        Check(implicitGroup.FirstElement("thead") is not null &&
+              implicitGroup.FirstElement("thead")!.InnerText == "AB" &&
+              implicitGroup.FirstElement("tbody")!.ElementChildren().Count(n => n.Name == "row") == 1 &&
+              implicitGroup.ElementChildren().Select(n => n.Name).SequenceEqual(new[] { "colspec", "colspec", "thead", "tbody" }),
+            "строка только из th стала первой строкой thead, порядок CALS colspec/thead/tbody сохранён");
+
+        var mixed = HtmlToDita.Convert("""
+            <table align=center>
+            <tr>
+              <td style='text-align:center'><p>Центр</p><p style='text-align:left'>Слева</p></td>
+              <td style='text-align:center'><p>Весь центр</p></td>
+              <td valign=bottom><p>Низ</p></td>
+            </tr>
+            </table>
+            """)[0];
+        var entries = mixed.Descendants().Where(n => n.Name == "entry").ToList();
+        var mixedParagraphs = entries[0].ElementChildren().Where(n => n.Name == "p").ToList();
+        Check(entries[0].GetAttribute("align") is null &&
+              TextFormatting.Token(mixedParagraphs[0], TextFormatting.AlignPrefix) == "align-center" &&
+              TextFormatting.Token(mixedParagraphs[1], TextFormatting.AlignPrefix) == "align-left",
+            "разное выравнивание абзацев ячейки остаётся классами каждого абзаца, entry/@align не ставится");
+        Check(entries[1].GetAttribute("align") == "center" &&
+              entries[1].ElementChildren().Single(n => n.Name == "p").GetAttribute("outputclass") is null,
+            "одинаковый центр ячейки удалён с абзаца и записан один раз в entry/@align");
+        Check(entries[2].GetAttribute("valign") == "bottom" &&
+              entries[2].GetAttribute("align") == "center" &&
+              TextFormatting.Token(entries[2].ElementChildren().Single(n => n.Name == "p"),
+                  TextFormatting.AlignPrefix) is null,
+            "valign=bottom даёт @valign, а наследуемый от table align=center остаётся @align");
+
+        var onlyHeads = HtmlToDita.Convert("<table><tr><th>A</th></tr><tr><th>B</th></tr></table>")[0];
+        var onlyHeadGroup = onlyHeads.FirstElement("tgroup")!;
+        Check(onlyHeadGroup.FirstElement("thead")?.ElementChildren().Count(n => n.Name == "row") == 1 &&
+              onlyHeadGroup.FirstElement("tbody")?.ElementChildren().Count(n => n.Name == "row") == 1,
+            "если все строки размечены th, таблица остаётся валидной: последняя строка нужна tbody");
+        var document = DitaDocument.Parse("<concept id=\"c\"><title>Т</title><conbody/></concept>");
+        document.Root.FirstElement("conbody")!.Add(onlyHeads);
+        Check(new DitaValidator { CheckStyleRules = false }.Validate(document)
+                .All(i => i.Severity != IssueSeverity.Error),
+            "таблица только из th проходит контент-модель DITA");
+    }
 }
