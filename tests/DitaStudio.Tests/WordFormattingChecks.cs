@@ -214,4 +214,39 @@ internal static partial class CoreChecks
                 .All(i => i.Severity != IssueSeverity.Error),
             "таблица только из th проходит контент-модель DITA");
     }
+
+    internal static void LeadingFormatTransferTests()
+    {
+        Section("Ведущий абзац Word при вставке в строку");
+        static DitaNode P(string? outputclass = null)
+        {
+            var node = DitaNode.Element("p");
+            if (outputclass is not null) node.SetAttribute("outputclass", outputclass);
+            return node;
+        }
+
+        var protectedTarget = P("align-right size-14");
+        Check(!LeadingFormatTransfer.TryApply(protectedTarget, new[] { P("align-center") }, hasTextOutsideSelection: true) &&
+              protectedTarget.GetAttribute("outputclass") == "align-right size-14",
+            "посреди строки центр вставки не переформатирует существующий абзац справа");
+        var empty = P("color-red");
+        Check(LeadingFormatTransfer.TryApply(empty, new[] { P("align-center") }, hasTextOutsideSelection: false) &&
+              TextFormatting.Token(empty, TextFormatting.AlignPrefix) == "align-center" &&
+              TextFormatting.Token(empty, TextFormatting.ColorPrefix) == "color-red",
+            "пустой или полностью заменяемый абзац получает центр, прочие его классы сохраняются");
+        var mixed = P();
+        Check(!LeadingFormatTransfer.TryApply(mixed, new[] { P("align-center"), P("align-right") }, false) &&
+              mixed.GetAttribute("outputclass") is null,
+            "разные стили ведущих абзацев не выбираются наугад и не меняют целевой абзац");
+        var plain = P();
+        Check(!LeadingFormatTransfer.TryApply(plain, new[] { P(), P("align-center") }, false) &&
+              plain.GetAttribute("outputclass") is null,
+            "если хотя бы часть вставки без выравнивания, атрибут целевого абзаца не меняется");
+        Check(!LeadingFormatTransfer.TryApply(P(), new[] { DitaNode.Element("ul") }, false),
+            "не-абзац не участвует в переносе");
+        var same = P("align-center");
+        Check(!LeadingFormatTransfer.TryApply(same, new[] { P("align-center") }, true) &&
+              same.GetAttribute("outputclass") == "align-center",
+            "совпадающее оформление уже достигнуто и не считается изменением");
+    }
 }

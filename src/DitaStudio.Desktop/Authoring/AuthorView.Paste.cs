@@ -188,6 +188,19 @@ public sealed partial class AuthorView
 
         BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_PasteBlocks0", blocks.Count));
 
+        // Абзацное оформление Word переносим на целевой абзац до первой записи текста и уже после
+        // снимка отмены: изменение выравнивания входит в тот же шаг отмены, что и сама вставка.
+        if (leading.Count > 0)
+        {
+            var selection = editor.TextArea.Selection;
+            var start = selection.IsEmpty ? editor.CaretOffset : selection.SurroundingSegment.Offset;
+            var end = selection.IsEmpty ? editor.CaretOffset : start + selection.SurroundingSegment.Length;
+            if (LeadingFormatTransfer.TryApply(editor.Node, leading, start > 0 || end < editor.Document.TextLength))
+            {
+                ApplyBlockFormat(editor, editor.Node);
+            }
+        }
+
         DitaNode? createdBlock = null;
         var caretAfterPaste = editor.CaretOffset;
         if (rest.Count > 0)

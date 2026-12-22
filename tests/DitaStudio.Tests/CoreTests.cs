@@ -151,6 +151,7 @@ public sealed class CoreTests
     [Fact] public void WordStyleRulesTests() => Run(CoreChecks.WordStyleRulesTests);
     [Fact] public void WordInlineFormattingTests() => Run(CoreChecks.WordInlineFormattingTests);
     [Fact] public void WordTableFormattingTests() => Run(CoreChecks.WordTableFormattingTests);
+    [Fact] public void LeadingFormatTransferTests() => Run(CoreChecks.LeadingFormatTransferTests);
     [Fact] public void WeatherTests() => Run(CoreChecks.WeatherTests);
     [Fact] public void PagePlacementTests() => Run(CoreChecks.PagePlacementTests);
     [Fact] public void RemarksTests() => Run(CoreChecks.RemarksTests);
