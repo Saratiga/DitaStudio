@@ -75,6 +75,22 @@ internal static partial class CoreChecks
         Check(orphan.HadFootnotes && orphan.Error is not null && orphan.Blocks.Count == 0,
             "определение без ссылки — ошибка: " + orphan.Error);
 
+        // --- Ссылка внутри распознанного определения — пересекающиеся диапазоны: ошибка, а не исключение.
+        var refInsideDef = FootnoteHtml.Convert(
+            "<p>Текст<sup><a href=\"#_ftn1\">[1]</a></sup>.</p>" +
+            "<div style='mso-element:footnote' id=ftn1><p>Определение со ссылкой <a href=\"#_ftn2\">[2]</a>.</p></div>" +
+            "<div style='mso-element:footnote' id=ftn2><p>Вторая.</p></div>");
+        Check(refInsideDef.HadFootnotes && refInsideDef.Error is not null && refInsideDef.Blocks.Count == 0,
+            "ссылка внутри определения сноски — ошибка без исключения: " + refInsideDef.Error);
+
+        // --- Вложенные распознанные определения — пересекающиеся диапазоны: ошибка, а не исключение.
+        var nestedDefs = FootnoteHtml.Convert(
+            "<p>Текст<sup><a href=\"#_ftn1\">[1]</a></sup> и <sup><a href=\"#_ftn2\">[2]</a></sup>.</p>" +
+            "<div style='mso-element:footnote' id=ftn1><p>Внешняя." +
+            "<div style='mso-element:footnote' id=ftn2><p>Вложенная.</p></div></p></div>");
+        Check(nestedDefs.HadFootnotes && nestedDefs.Error is not null && nestedDefs.Blocks.Count == 0,
+            "вложенные определения сносок — ошибка без исключения: " + nestedDefs.Error);
+
         // --- Несколько абзацев в определении.
         var multi = FootnoteHtml.Convert(
             "<p>Текст<sup><a href=\"#_ftn1\">[1]</a></sup>.</p>" +

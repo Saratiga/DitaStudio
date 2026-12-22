@@ -105,7 +105,13 @@ public static class FootnoteHtml
                 return Error("Повторное определение сноски (" + div.Id + ")");
             }
 
-            definitions[div.Anchor] = new Definition(div.Anchor, CleanInner(fragment, div, backlinks), div.IsFootnote, div.Open, div.Close);
+            var inner = CleanInner(fragment, div, backlinks);
+            if (inner is null)
+            {
+                return Error("Пересекающаяся или вложенная разметка сносок Word");
+            }
+
+            definitions[div.Anchor] = new Definition(div.Anchor, inner, div.IsFootnote, div.Open, div.Close);
         }
 
         foreach (var reference in references)
@@ -137,6 +143,11 @@ public static class FootnoteHtml
         }
 
         edits.Sort((left, right) => left.Start.CompareTo(right.Start));
+        if (Overlaps(edits.Select(e => (e.Start, e.End)).ToList()))
+        {
+            return Error("Пересекающаяся или вложенная разметка сносок Word");
+        }
+
         var modified = html[..fragmentStart] + ApplyEdits(fragment, edits) + html[fragmentEnd..];
 
         var blocks = HtmlToDita.Convert(modified, imageResolver, options);
@@ -441,8 +452,8 @@ public static class FootnoteHtml
             : match.Groups[4].Value;
     }
 
-    /// <summary>Внутренний HTML определения без обратных ссылок <c>_ftnref…</c>.</summary>
-    private static string CleanInner(string fragment, Div div, IReadOnlyList<(int Open, int Close)> backlinks)
+    /// <summary>Внутренний HTML определения без обратных ссылок <c>_ftnref…</c>; null — ссылки пересекаются.</summary>
+    private static string? CleanInner(string fragment, Div div, IReadOnlyList<(int Open, int Close)> backlinks)
     {
         var inner = fragment[div.OpenEnd..div.CloseOpen];
         var spans = new List<(int Start, int End)>();
@@ -454,7 +465,30 @@ public static class FootnoteHtml
             }
         }
 
+        spans.Sort((left, right) => left.Start.CompareTo(right.Start));
+        if (Overlaps(spans))
+        {
+            return null;
+        }
+
         return RemoveSpans(inner, spans);
+    }
+
+    /// <summary>Отсортированные диапазоны не должны пересекаться или вкладываться — иначе разборка строки невозможна.</summary>
+    private static bool Overlaps(IReadOnlyList<(int Start, int End)> spans)
+    {
+        var previousEnd = -1;
+        foreach (var (start, end) in spans)
+        {
+            if (end < start || start < previousEnd)
+            {
+                return true;
+            }
+
+            previousEnd = end;
+        }
+
+        return false;
     }
 
     private static string RemoveSpans(string source, IReadOnlyList<(int Start, int End)> spans)
