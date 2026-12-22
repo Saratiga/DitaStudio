@@ -178,86 +178,33 @@ public partial class InsertViewModel
             return;
         }
 
-        // Цели берутся из документа вкладки, если файл открыт (с несохранёнными правками), иначе — из проекта.
         pane.CommitPendingEdits();
-        DitaDocument? DocumentFor(string path) =>
-            _docs.Panes.TryGetValue(Path.GetFullPath(path), out var open) ? open.Document : project.TryGetDocument(path);
-
-        var choice = await _ui.Dialogs.InsertCrossReferenceAsync(project, pane.FilePath, DocumentFor);
-        if (choice is { IsExternal: true })
-        {
-            InsertExternalLink(pane, choice);
-            return;
-        }
-
-        if (choice?.Target is null || DocumentFor(choice.FilePath) is not { } targetDocument)
+        var service = new CrossReferenceService(project, _docs, text => _shell.StatusText = text);
+        var tx = service.BeginTransaction();
+        var choice = await _ui.Dialogs.InsertCrossReferenceAsync(project, pane.FilePath, tx.DocumentFor);
+        if (choice is null)
         {
             return;
         }
 
-        // Ссылке нужен id цели: нет его — добавляется (в открытом документе — правкой вкладки, в закрытом — сразу на диск).
-        var (id, added) = XrefTargets.EnsureId(targetDocument, choice.Target);
-        if (added)
+        var xref = tx.Create(pane.FilePath, choice);
+        if (xref is null)
         {
-            if (_docs.Panes.TryGetValue(Path.GetFullPath(choice.FilePath), out var targetPane))
+            if (choice.IsExternal)
             {
-                targetPane.Author.RefreshAttributeNotes(choice.Target.Node);
-            }
-            else
-            {
-                targetDocument.Save();
+                _shell.StatusText = Loc.T("Xref_ExternalAddressEmpty");
             }
 
-            _shell.StatusText = Loc.T("Msg_XrefTargetIdAdded", id, Path.GetFileName(choice.FilePath));
+            return;
         }
 
-        var xref = DitaNode.Element("xref");
-        xref.SetAttribute("href", XrefTargets.Href(pane.FilePath, choice.FilePath, choice.Target, id));
-        xref.SetAttribute("format", "dita");
-        if (CrossReferenceLabels.ClassOf(choice.Form) is { } formClass)
-        {
-            xref.SetAttribute("outputclass", formClass);
-        }
-
-        if (!string.IsNullOrWhiteSpace(choice.Text))
-        {
-            xref.SetText(choice.Text);
-        }
-
+        tx.ApplyPending(); // для основного редактора — как прежний EnsureId до вставки
         if (!pane.Author.InsertInlineNode(xref))
         {
             _shell.StatusText = Loc.T("Msg_PutTheCursorInTheText");
             return;
         }
 
-        _docs.RefreshAllTabTitles();
-    }
-
-    /// <summary>Ссылка на сторонний ресурс: <c>&lt;xref href="https://…" scope="external" format="html"&gt;</c>.</summary>
-    private void InsertExternalLink(IDocumentView pane, CrossReferenceChoice choice)
-    {
-        if (XrefTargets.ExternalHref(choice.ExternalAddress) is not { } link)
-        {
-            _shell.StatusText = Loc.T("Xref_ExternalAddressEmpty");
-            return;
-        }
-
-        var xref = DitaNode.Element("xref");
-        xref.SetAttribute("href", link.Href);
-        xref.SetAttribute("scope", "external");
-        xref.SetAttribute("format", link.Format);
-        if (!string.IsNullOrWhiteSpace(choice.Text))
-        {
-            xref.SetText(choice.Text);
-        }
-
-        if (!pane.Author.InsertInlineNode(xref))
-        {
-            _shell.StatusText = Loc.T("Msg_PutTheCursorInTheText");
-            return;
-        }
-
-        _shell.StatusText = Loc.T("Xref_ExternalInserted", link.Href);
         _docs.RefreshAllTabTitles();
     }
 
