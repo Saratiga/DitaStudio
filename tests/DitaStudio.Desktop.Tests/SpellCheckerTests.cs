@@ -49,6 +49,51 @@ public sealed class SpellCheckerTests
         Assert.Empty(checker.Find(text));
     }
 
+    [Fact]
+    public void AddedUserWord_IsAcceptedByACheckerLoadedAgain()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "Dictionaries");
+        var path = Path.Combine(Path.GetTempPath(), "DitaStudioDictionaryTests",
+            Guid.NewGuid().ToString("N") + ".txt");
+        var first = new SpellChecker(dir, new UserWordDictionary(path));
+        first.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        Assert.False(first.Check("документацыя"));
+        Assert.Equal(AddWordResult.Added, first.TryAddUserWord("документацыя"));
+        Assert.True(first.Check("документацыя"));
+        Assert.True(first.Check("Документацыя"));
+
+        var second = new SpellChecker(dir, new UserWordDictionary(path));
+        second.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        Assert.True(second.Check("документацыя"));
+    }
+
+    [Fact]
+    public void FailedUserWordWrite_DoesNotMakeWordCorrect()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir); // путь словаря — каталог, запись файла невозможна
+        var checker = new SpellChecker(Path.Combine(AppContext.BaseDirectory, "Dictionaries"),
+            new UserWordDictionary(dir));
+        checker.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        Assert.Equal(AddWordResult.Failed, checker.TryAddUserWord("документацыя"));
+        Assert.False(checker.Check("документацыя"));
+    }
+
+    [Fact]
+    public void IsUserWord_ReportsOnlyPersistentUserWords()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "Dictionaries");
+        var path = Path.Combine(Path.GetTempPath(), "DitaStudioDictionaryTests",
+            Guid.NewGuid().ToString("N") + ".txt");
+        var checker = new SpellChecker(dir, new UserWordDictionary(path));
+        checker.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        Assert.False(checker.IsUserWord("документация"));
+        Assert.Equal(AddWordResult.Added, checker.TryAddUserWord("документацыя"));
+        Assert.True(checker.IsUserWord("документацыя"));
+        Assert.True(checker.IsUserWord("ДОКУМЕНТАЦЫЯ"));
+        Assert.False(checker.IsUserWord("documentation"));
+    }
+
     [AvaloniaFact]
     public void BlockEditor_SkipsCode_AndFixesWordFromMenu_KeepingFormatting()
     {
