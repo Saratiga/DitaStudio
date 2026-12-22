@@ -3,6 +3,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using DitaStudio.Core.Project;
+using DitaStudio.Core.Localization;
 using DitaStudio.Desktop.Preview;
 using DitaStudio.Presentation.Services;
 using Xunit;
@@ -35,6 +36,24 @@ public sealed class PreviewPaneTests : IDisposable
 
     private static T Named<T>(Control root, string name) where T : Control =>
         root.GetLogicalDescendants().OfType<T>().Single(c => c.Name == name);
+
+    [Fact]
+    public void LayoutWarning_OnlyEnlargedSheets_NotHeaderSplitDiagnostics()
+    {
+        // header-split — чисто диагностическая запись: лист не увеличивался, предупреждения
+        // «лист увеличен» в строке состояния быть не должно.
+        Assert.Equal(string.Empty, PreviewPane.LayoutWarning(Array.Empty<string>()));
+        Assert.Equal(string.Empty, PreviewPane.LayoutWarning(new[] { "header-split" }));
+        Assert.Equal(string.Empty, PreviewPane.LayoutWarning(new[] { "header-split", "header-split" }));
+
+        var enlarged = PreviewPane.LayoutWarning(new[] { "enlarged" });
+        Assert.Equal(Loc.T("Preview_LivePagesEnlargedSheet", 1), enlarged);
+        Assert.Contains("1", enlarged);
+
+        var both = PreviewPane.LayoutWarning(new[] { "header-split", "enlarged", "enlarged" });
+        Assert.Equal(Loc.T("Preview_LivePagesEnlargedSheet", 2), both);
+        Assert.Contains("2", both);
+    }
 
     [AvaloniaFact]
     public async Task Toolbar_HidesPageControlsForHtml_AndShowsForPages()

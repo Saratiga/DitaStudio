@@ -675,7 +675,10 @@ public sealed class PreviewPane : UserControl
         _pageQuerying = true;
         try
         {
-            var value = await EvaluateAsync("ditaCurrentPage() + '|' + ditaPageCount() + '|' + (window.ditaLayoutReport ? ditaLayoutReport().overflow.length : 0)");
+            var value = await EvaluateAsync(
+                "(function(){var r=window.ditaLayoutReport?ditaLayoutReport():null;var k=[];" +
+                "if(r){for(var i=0;i<r.overflow.length;i++){k.push(r.overflow[i].kind);}}" +
+                "return ditaCurrentPage()+'|'+ditaPageCount()+'|'+k.join(',');})()");
             if (value is null)
             {
                 return;
@@ -686,8 +689,10 @@ public sealed class PreviewPane : UserControl
             {
                 _pageBox.Text = parts[0];
                 _pageTotal.Text = " / " + parts[1];
-                var warnings = parts.Length == 3 && int.TryParse(parts[2], out var count) ? count : 0;
-                var warning = warnings > 0 ? Loc.T("Preview_LivePagesEnlargedSheet", warnings) : string.Empty;
+                var kinds = parts.Length >= 3
+                    ? parts[2].Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    : Array.Empty<string>();
+                var warning = LayoutWarning(kinds);
                 if (_status.Text == _layoutWarning)
                 {
                     _status.Text = warning; // не затираем ошибку сборки/печати, показываем только свою диагностику
@@ -699,6 +704,25 @@ public sealed class PreviewPane : UserControl
         {
             _pageQuerying = false;
         }
+    }
+
+    /// <summary>
+    /// Предупреждение строки состояния «Страниц (живой)»: только записи <c>enlarged</c>, когда лист
+    /// действительно увеличился. Чисто диагностические записи вроде <c>header-split</c> в это
+    /// предупреждение не входят; сам отчёт <c>ditaLayoutReport().overflow</c> остаётся полным.
+    /// </summary>
+    internal static string LayoutWarning(IReadOnlyList<string> overflowKinds)
+    {
+        var enlarged = 0;
+        for (var i = 0; i < overflowKinds.Count; i++)
+        {
+            if (overflowKinds[i] == "enlarged")
+            {
+                enlarged++;
+            }
+        }
+
+        return enlarged > 0 ? Loc.T("Preview_LivePagesEnlargedSheet", enlarged) : string.Empty;
     }
 
     /// <summary>Выполняет скрипт в браузере; без браузера — ничего (no-op).</summary>

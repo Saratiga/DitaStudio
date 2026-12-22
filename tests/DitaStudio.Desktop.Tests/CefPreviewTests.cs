@@ -7,6 +7,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
+using DitaStudio.Core.Localization;
 using DitaStudio.Desktop.Preview;
 using Xunit;
 using Xunit.Abstractions;
@@ -1443,6 +1444,7 @@ public sealed class CefPreviewTests
         Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ПОСЛЕ_ВЫСОКОГО').length - 1"));
         await AssertNoClippingAsync(pane);
         Assert.True(await WaitStatusAsync(pane, s => s.Contains('1')), "строка состояния сообщает об увеличении листа: " + pane.StatusText);
+        Assert.Equal(Loc.T("Preview_LivePagesEnlargedSheet", 1), pane.StatusText);
         pane.DisposeBrowser();
         window.Close();
         Ran("LivePages_UnbreakableBlock_EnlargesSheet_AndReports");
@@ -2225,6 +2227,24 @@ public sealed class CefPreviewTests
         }
 
         Assert.True(headerSplit >= 1, "шапка выше листа отмечена как header-split: " + report);
+        var enlarged = 0;
+        for (var i = 0; i < overflow.GetArrayLength(); i++)
+        {
+            if (overflow[i].GetProperty("kind").GetString() == "enlarged") { enlarged++; }
+        }
+
+        Assert.Equal(0, enlarged); // fixture: шапка выше листа делится без увеличения листа
+
+        // Чистый header-split не показывает в строке состояния предупреждение «лист увеличен»:
+        // даём таймеру страниц пройти уже после раскладки.
+        await Task.Delay(700);
+        for (var i = 0; i < 6; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(40);
+        }
+
+        Assert.Equal(string.Empty, pane.StatusText);
         pane.DisposeBrowser();
         window.Close();
         Ran("LivePages_Table_HeaderTallerThanSheet_IsFragmentedByContentRules");
