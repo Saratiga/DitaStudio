@@ -259,13 +259,13 @@ public abstract partial class AuthorSurfaceBase
 
     private bool SelectWhole(bool row)
     {
-        if (CurrentNode is not { } node || TableCommands.CellOf(node) is not { Name: "entry" } cell || cell.Closest("table") is not { } table ||
-            CellGrid.Of(cell) is not { } grid || grid.CellOf(cell) is not { } gridCell)
+        if (CurrentNode is not { } node || TableCommands.CellOf(node) is not { } cell ||
+            TableCellGrid.Of(cell) is not { } grid || grid.CellOf(cell) is not { } gridCell)
         {
             return false;
         }
 
-        ReselectCells(table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
+        ReselectCells(grid.Table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
         return true;
     }
 }

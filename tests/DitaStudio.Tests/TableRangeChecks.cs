@@ -85,6 +85,44 @@ internal static partial class CoreChecks
         Check(entries.All(e => e.GetAttribute("align") is null), "снятие выравнивания");
         TableRanges.Clear(entries);
         Check(entries.All(e => e.Children.Count == 0) && g4.Cells.Count == 16 && ErrorCount(d4) == 0, "очистка: содержимое ушло, ячейки на месте");
+
+        // Simpletable (и специализации): общая сетка выделения — как у CALS, но без объединений.
+        var simple = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable>" +
+            "<sthead><stentry>H1</stentry><stentry>H2</stentry></sthead>" +
+            "<strow><stentry>A</stentry><stentry>B</stentry></strow>" +
+            "<strow><stentry>C</stentry><stentry>D</stentry></strow>" +
+            "</simpletable></conbody></concept>");
+        var stable = simple.Root.Descendants().Single(n => n.Name == "simpletable");
+        var sgrid = TableCellGrid.Of(stable)!;
+        Check(sgrid.Rows == 3 && sgrid.Columns == 2, "simpletable имеет сетку 3×2");
+        Check(sgrid.Cells.Count == 6 && ReferenceEquals(sgrid.Table, stable), "simpletable: шесть ячеек, Table — сам элемент");
+        Check(sgrid.At(0, 0)?.Entry.InnerText == "H1" && sgrid.At(2, 1)?.Entry.InnerText == "D",
+            "заголовок и тело simpletable занимают свои места");
+        Check(sgrid.At(0, 0) is { RowNode.Name: "sthead" } && sgrid.At(1, 0) is { RowNode.Name: "strow" },
+            "строка шапки — sthead, строки тела — strow");
+        Check(sgrid.CellsIn(new CellRange(1, 1, 0, 1)).Count == 2 &&
+              sgrid.CellsIn(new CellRange(1, 1, 0, 1)).Select(c => c.Entry.InnerText).SequenceEqual(new[] { "A", "B" }),
+            "диапазон simpletable — две ячейки тела по порядку");
+        Check(sgrid.WholeColumn(1) == new CellRange(0, 2, 1, 1) && sgrid.WholeRow(0) == new CellRange(0, 0, 0, 1),
+            "целый столбец и строка simpletable считаются как у CALS");
+        Check(sgrid.RangeBetween(sgrid.At(0, 0)!.Entry, sgrid.At(2, 1)!.Entry) == new CellRange(0, 2, 0, 1) &&
+              sgrid.Expand(new CellRange(1, 1, 0, 0)) == new CellRange(1, 1, 0, 0),
+            "RangeBetween по координатам ячеек; Expand возвращает тот же диапазон");
+        Check(TableCellGrid.Of(sgrid.At(1, 0)!.Entry) is { } byCell && byCell.Rows == 3 && byCell.Columns == 2,
+            "сетку simpletable можно получить от ячейки");
+        Check(TableCellGrid.Of(simple.Root.FirstElement("title")!) is null, "не-таблица не даёт сетку");
+
+        // properties: специализация simpletable — ячейки proptype/propvalue/propdesc.
+        var props = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><properties>" +
+            "<prophead><proptypehd>Тип</proptypehd><propvaluehd>Значение</propvaluehd><propdeschd>Описание</propdeschd></prophead>" +
+            "<property><proptype>alpha</proptype><propvalue>1</propvalue><propdesc>первый</propdesc></property>" +
+            "</properties></conbody></concept>");
+        var ptable = props.Root.Descendants().Single(n => n.Name == "properties");
+        var pgrid = TableCellGrid.Of(ptable)!;
+        Check(pgrid.Rows == 2 && pgrid.Columns == 3 && pgrid.At(1, 2)?.Entry.InnerText == "первый",
+            "properties: шапка и строка, ячейка (1;2) — «первый»");
     }
 
     internal static void ValignTests()

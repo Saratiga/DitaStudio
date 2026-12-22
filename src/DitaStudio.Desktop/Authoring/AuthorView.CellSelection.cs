@@ -84,14 +84,14 @@ public sealed partial class AuthorView
     /// <summary>Выделенные ячейки: таблица и прямоугольник; null — ячейки не выделены.</summary>
     public (DitaNode Table, CellRange Range)? SelectedCells => _cellTable is { } table ? (table, _cellRange) : null;
 
-    /// <summary>Выделенные ячейки (узлы <c>entry</c>) по порядку; пусто — не выделены.</summary>
+    /// <summary>Выделенные ячейки (узлы <c>entry</c>/<c>stentry</c>…) по порядку; пусто — не выделены.</summary>
     public IReadOnlyList<DitaNode> SelectedCellEntries =>
-        _cellTable is { } table && CellGrid.Of(table) is { } grid ? grid.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
+        _cellTable is { } table && TableCellGrid.Of(table) is { } grid ? grid.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
 
     /// <summary>Выделяет прямоугольник ячеек (расширяется до целых объединённых ячеек). false — нет такой таблицы или ячеек.</summary>
     public bool SelectCellRange(DitaNode table, CellRange range, bool focus = false)
     {
-        if (CellGrid.Of(table) is not { } grid)
+        if (TableCellGrid.Of(table) is not { } grid)
         {
             return false;
         }
@@ -155,14 +155,14 @@ public sealed partial class AuthorView
         _cellRange = default;
     }
 
-    // Ячейка CALS-таблицы (entry), в которой лежит узел; null — узел не в ячейке обычной таблицы.
-    private static DitaNode? CalsCellOf(DitaNode node) =>
-        TableCommands.CellOf(node) is { Name: "entry" } cell && cell.Closest("table") is not null ? cell : null;
+    // Ячейка таблицы (entry, stentry, proptype, choption…), в которой лежит узел; null — узел не в ячейке таблицы.
+    private static DitaNode? TableCellOf(DitaNode node) =>
+        TableCommands.CellOf(node) is { } cell && TableCellGrid.Of(cell)?.CellOf(cell) is not null ? cell : null;
 
     // Ячейка таблицы, над которой указатель; вне таблицы (если уже тянем по ячейкам) — ближайшая.
     private DitaNode? CellAtPoint(DitaNode table, Point point, bool nearestIfOutside)
     {
-        if (CellGrid.Of(table) is not { } grid)
+        if (TableCellGrid.Of(table) is not { } grid)
         {
             return null;
         }
@@ -201,14 +201,15 @@ public sealed partial class AuthorView
     // Протяжка и Shift+щелчок: true — это выделение ячеек, событие обработано.
     private bool TryDragCells(PointerEventArgs e, BlockEditor start)
     {
-        if (CalsCellOf(start.Node) is not { } startCell || startCell.Closest("table") is not { } table)
+        if (TableCellOf(start.Node) is not { } startCell || TableCellGrid.Of(startCell) is not { } grid)
         {
             return false;
         }
 
+        var table = grid.Table;
         var point = e.GetPosition(this);
         if (CellAtPoint(table, point, nearestIfOutside: _cellDragging) is not { } target || ReferenceEquals(target, startCell) ||
-            CellGrid.Of(table)?.RangeBetween(startCell, target) is not { } range)
+            grid.RangeBetween(startCell, target) is not { } range)
         {
             if (_cellDragging)
             {
@@ -243,12 +244,13 @@ public sealed partial class AuthorView
     public ContextMenu BuildCellMenu()
     {
         var selection = SelectedCells;
-        var grid = selection is { } s ? CellGrid.Of(s.Table) : null;
+        var grid = selection is { } s ? TableCellGrid.Of(s.Table) : null;
+        var cals = selection is { } c ? CellGrid.Of(c.Table) : null;
         var range = grid is not null && selection is { } sel ? grid.Expand(sel.Range) : default;
         var rows = grid is null ? 0 : range.Rows;
         var columns = grid is null ? 0 : range.Columns;
-        var canMerge = grid is not null && TableRanges.CanMerge(grid.Tgroup, range);
-        var single = grid is not null && grid.CellsIn(range).Count == 1 && grid.CellsIn(range)[0] is { ColSpan: > 1 } or { RowSpan: > 1 };
+        var canMerge = cals is not null && TableRanges.CanMerge(cals.Tgroup, range);
+        var single = cals is not null && grid is not null && grid.CellsIn(range).Count == 1 && grid.CellsIn(range)[0] is { ColSpan: > 1 } or { RowSpan: > 1 };
 
         void Edit(TableOperation operation, string done)
         {
@@ -275,6 +277,7 @@ public sealed partial class AuthorView
         var valign = new MenuItem
         {
             Header = Loc.T("Author_Valign"),
+            IsEnabled = cals is not null,
             ItemsSource = TextFormatting.Valigns.Select(v => (Control)Item(v.Label, () =>
             {
                 Surface.SetCellValign(v.Token);
@@ -306,7 +309,7 @@ public sealed partial class AuthorView
             }),
             align,
             valign,
-            new MenuItem { Header = Loc.T("Menu_Borders"), ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
+            new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
             new Separator(),
             Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()),
             Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()),

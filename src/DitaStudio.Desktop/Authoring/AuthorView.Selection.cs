@@ -192,11 +192,12 @@ public sealed partial class AuthorView
         }
 
         // Shift+щелчок в другой ячейке той же таблицы: прямоугольник от текущей (или выделенной) ячейки до этой.
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && CalsCellOf(editor.Node) is { } clicked && clicked.Closest("table") is { } clickedTable)
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && TableCellOf(editor.Node) is { } clicked && TableCellGrid.Of(clicked) is { } clickedGrid)
         {
-            var from = _cellTable is not null ? SelectedCellEntries.FirstOrDefault() : CurrentNode is { } current ? CalsCellOf(current) : null;
-            if (from is not null && !ReferenceEquals(from, clicked) && ReferenceEquals(from.Closest("table"), clickedTable) &&
-                CellGrid.Of(clickedTable)?.RangeBetween(from, clicked) is { } cellRange && SelectCellRange(clickedTable, cellRange, focus: true))
+            var from = _cellTable is not null ? SelectedCellEntries.FirstOrDefault() : CurrentNode is { } current ? TableCellOf(current) : null;
+            if (from is not null && !ReferenceEquals(from, clicked) &&
+                TableCommands.TableOf(from) is { } fromTable && ReferenceEquals(fromTable, clickedGrid.Table) &&
+                clickedGrid.RangeBetween(from, clicked) is { } cellRange && SelectCellRange(clickedGrid.Table, cellRange, focus: true))
             {
                 e.Handled = true;
                 return;
