@@ -23,7 +23,55 @@ internal static partial class CoreChecks
         Check(api.Contains("ditaGoToPage(anchorPages[id])", StringComparison.Ordinal), "переход к якорю к контейнеру без видимого id идёт по странице из anchorPages");
         Check(api.Contains("lastContent", StringComparison.Ordinal), "ditaSetContent пропускает неизменившееся тело");
         Check(api.Contains("sourceBlocks", StringComparison.Ordinal), "раскладка хранит верхнеуровневые блоки для инкрементального префикса");
+        Check(api.Contains("document.fonts.ready", StringComparison.Ordinal), "раскладка ждёт готовности шрифтов");
+        Check(api.Contains("function requestResources", StringComparison.Ordinal), "раскладка ждёт загрузки/ошибки всех картинок");
+        Check(api.Contains("function scheduleLayout", StringComparison.Ordinal), "пересчёт отложен и объединяет события ресурсов");
+        Check(api.Contains("window.ditaLayoutReport", StringComparison.Ordinal), "есть отчёт о раскладке для тестов");
+        Check(api.Contains("function incrementalLayout(forceFrom)", StringComparison.Ordinal), "инкрементальный путь умеет перезапуск с блока, зависящего от ресурса");
+        Check(api.Contains("loadingdone", StringComparison.Ordinal), "поздняя подгрузка шрифтов ставит пересчёт");
+        Check(api.Contains("function placeOversized", StringComparison.Ordinal), "неделимый блок не ставится вслепую: последняя мера увеличивает лист и пишет диагностику");
+        Check(!api.Contains("function placeWhole", StringComparison.Ordinal), "placeWhole без проверки высоты удалён");
+        Check(api.Contains("function cutOffsets", StringComparison.Ordinal) && api.Contains("function cutAt", StringComparison.Ordinal), "текстовые блоки режутся по смещениям текста с сохранением разметки");
+        Check(api.Contains("function fitImages", StringComparison.Ordinal), "картинки ужимаются по полезной области с сохранением пропорций");
+        Check(api.Contains("function growSheetToContent", StringComparison.Ordinal) && api.Contains("layoutWarnings", StringComparison.Ordinal), "увеличение листа и диагностика");
+        Check(api.Contains("white-space:pre-wrap", StringComparison.Ordinal), "длинные строки pre переносятся, а не режутся краем");
+        Check(api.Contains("hadWarnings", StringComparison.Ordinal), "увеличенный лист в сохранённом префиксе не теряет предупреждение при инкрементальной раскладке");
+        Check(api.Contains("MIN_FIT_IMAGE", StringComparison.Ordinal), "ужатие картинки не допускает исчезающе малого размера");
+        Check(api.Contains(".sheet main{overflow-wrap:anywhere;}", StringComparison.Ordinal), "длинные слова переносятся во всех текстовых блоках, включая note и blockquote");
+        Check(api.Contains("function hasBlockChild", StringComparison.Ordinal), "контейнеры только с inline-содержимым режутся как один текстовый блок");
         Check(api.Contains("sheetPool", StringComparison.Ordinal), "листы переиспользуются из пула");
+        Check(api.Contains("function buildTableGrid", StringComparison.Ordinal), "таблица анализируется как сетка строк/колонок с colspan/rowspan");
+        Check(api.Contains("function tableColumnWidths", StringComparison.Ordinal) && api.Contains("tableLayout = 'fixed'", StringComparison.Ordinal), "ширины колонок измеряются один раз и фиксируются на фрагментах");
+        Check(api.Contains("data-paged-cont", StringComparison.Ordinal), "ячейки-продолжения помечаются");
+        Check(api.Contains("function placeTable", StringComparison.Ordinal), "таблица раскладывается по строкам своей моделью");
+        Check(!api.Contains("entry.head = c", StringComparison.Ordinal), "шапка больше не назначается после попытки размещения строки");
+        Check(api.Contains("function splitRowShell", StringComparison.Ordinal), "высокая строка делится на сегменты-оболочки тех же колонок");
+        Check(api.Contains("function tableNextFragment", StringComparison.Ordinal) && api.Contains("function tableBegin", StringComparison.Ordinal), "драйвер таблицы переиспользуется вложенной таблицей");
+        Check(api.Contains("function placeNestedTable", StringComparison.Ordinal), "вложенная таблица фрагментируется рекурсивно");
+        Check(!api.Contains("Task 4 заменит", StringComparison.Ordinal), "временная последняя мера Task 3 для высокой строки заменена делением");
+        Check(!api.Contains("stack[i].head", StringComparison.Ordinal), "старый повтор шапки из startSheet удалён");
+        Check(!api.Contains("entry.head", StringComparison.Ordinal) && !api.Contains("head: null", StringComparison.Ordinal),
+            "шапка больше не назначается и не хранится в stack-записи");
+        Check(api.Contains("data-paged-repeat", StringComparison.Ordinal) && api.Contains("aria-hidden", StringComparison.Ordinal),
+            "клоны шапки презентационные");
+        Check(api.Contains("tallHeader", StringComparison.Ordinal), "шапка выше листа фрагментируется, а не обрезается");
+        Check(api.Contains("model.thead.cloneNode(true)", StringComparison.Ordinal) ||
+              api.Contains("state.model.thead.cloneNode(true)", StringComparison.Ordinal),
+            "шапка клонируется целиком из снятого до раскладки model.thead");
+        Check(api.Contains("function headerIsFresh(ctx)", StringComparison.Ordinal) &&
+              api.Contains("!fits() && headerIsFresh(ctx)", StringComparison.Ordinal),
+            "снятие шапки (tallHeader) и сброс next/start — только пока строки ещё не размещены");
+        Check(api.Contains("function headerFitsSheet(state)", StringComparison.Ordinal) &&
+              api.Contains("headerIsFresh(ctx) && !headerFitsSheet(ctx)", StringComparison.Ordinal),
+            "вложенная шапка: header-split только если она не помещается на пустом листе");
+        Check(api.Contains("node.parentNode.removeChild(node)", StringComparison.Ordinal) &&
+              api.Contains("} finally {", StringComparison.Ordinal) &&
+              api.Contains("state.headNotes.indexOf(li)", StringComparison.Ordinal) &&
+              api.Contains("content.scrollHeight <= content.clientHeight + 0.5", StringComparison.Ordinal),
+            "шапка на пустом листе измеряется реальной раскладкой: соседи отсоединяются (first-child как на свежем листе), свои сноски шапки учитываются, восстановление в finally");
+        Check(api.Contains("ol.children", StringComparison.Ordinal) &&
+              api.Contains("notes[q].tagName !== 'LI'", StringComparison.Ordinal),
+            "замер учитывает сноски шапки целиком: только верхние li .fnarea > ol, вложенные списки внутри сноски остаются");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);
