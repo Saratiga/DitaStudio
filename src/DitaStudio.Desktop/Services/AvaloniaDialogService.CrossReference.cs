@@ -54,7 +54,11 @@ public sealed partial class AvaloniaDialogService
         }
     };
 
-    public async Task<CrossReferenceChoice?> InsertCrossReferenceAsync(DitaProject project, string currentFile, Func<string, DitaDocument?> documentFor)
+    public Task<CrossReferenceChoice?> InsertCrossReferenceAsync(
+        DitaProject project, string currentFile, Func<string, DitaDocument?> documentFor) =>
+        PickCrossReferenceAsync(project, currentFile, documentFor, owner: null);
+
+    private async Task<CrossReferenceChoice?> PickCrossReferenceAsync(DitaProject project, string currentFile, Func<string, DitaDocument?> documentFor, Window? owner)
     {
         var labels = Labels.For(Loc.Instance.Language);
         // Последний тип — «Сторонний ресурс» (null): сайт, программа или файл вне проекта.
@@ -183,6 +187,6 @@ public sealed partial class AvaloniaDialogService
         root.Children.Add(targets);
 
         window.Opened += (_, _) => kind.Focus();
-        return await ShowAsync(window) ? result : null;
+        return await ShowAsync(window, owner) ? result : null;
     }
 }

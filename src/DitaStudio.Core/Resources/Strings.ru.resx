@@ -5601,4 +5601,19 @@
   <data name="Key_GlossaryHint" xml:space="preserve">
     <value>Термин глоссария — отдельная статья глоссария (glossentry) с термином (glossterm) и определением (glossdef). Ключ указывает на файл такой статьи; при keyref в тексте подставляется термин.</value>
   </data>
+  <data name="Author_EditFootnote" xml:space="preserve">
+    <value>Изменение сноски</value>
+  </data>
+  <data name="Btn_InsertCrossReference" xml:space="preserve">
+    <value>Вставить перекрёстную ссылку…</value>
+  </data>
+  <data name="Msg_FootnoteNotAllowed" xml:space="preserve">
+    <value>Сноску нельзя вставить в это место: контент-модель DITA не допускает fn здесь. Документ не изменён.</value>
+  </data>
+  <data name="Msg_PutCursorForFootnote" xml:space="preserve">
+    <value>Поставьте курсор в текст, куда вставить сноску.</value>
+  </data>
+  <data name="Msg_FootnoteCrossReferenceFailed" xml:space="preserve">
+    <value>Не удалось создать перекрёстную ссылку: выберите цель внутри проекта или укажите адрес внешнего ресурса.</value>
+  </data>
 </root>

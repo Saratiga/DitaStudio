@@ -555,7 +555,14 @@ public sealed class BlockEditor : TextEditor
     /// <summary>Вставляет готовый элемент (ссылку, изображение, сноску) плашкой в позицию курсора.</summary>
     public void InsertInlineNode(DitaNode node)
     {
-        var offset = TextArea.Selection.IsEmpty ? CaretOffset : TextArea.Selection.SurroundingSegment.Offset;
+        if (!TextArea.Selection.IsEmpty)
+        {
+            var selected = TextArea.Selection.SurroundingSegment;
+            Document.Remove(selected.Offset, selected.Length);
+            CaretOffset = selected.Offset;
+        }
+
+        var offset = CaretOffset;
 
         // Ссылка со своим текстом (<xref>текст</xref>) — не плашка: плашкой рисуется только пустая ссылка, а у непустой
         // в строке оставался голый символ U+FFFC. Её текст вставляется как текст элемента — так же, как набранный руками.

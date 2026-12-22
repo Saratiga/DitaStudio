@@ -3,13 +3,16 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Desktop.Authoring;
 using DitaStudio.Desktop.Views;
+using DitaStudio.Presentation.Services;
 using DitaStudio.Presentation.ViewModels;
 using Xunit;
 
@@ -2905,6 +2908,102 @@ public sealed class MainWindowTests : IDisposable
 
         Assert.True(add.IsVisible);
         Assert.True(edit.IsVisible);
+        window.Close();
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(10);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(condition());
+    }
+
+    private static async Task AddFootnoteReferenceAsync(Window footnote, string targetTitle)
+    {
+        var add = footnote.GetLogicalDescendants().OfType<Button>()
+            .Single(b => b.Content as string == "Вставить перекрёстную ссылку…");
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await WaitForAsync(() => footnote.OwnedWindows.Count > 0);
+
+        var picker = Assert.Single(footnote.OwnedWindows); // вложенное окно принадлежит сноске
+        ComboBox Combo(string name) => picker.GetLogicalDescendants().OfType<ComboBox>()
+            .First(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
+        var kinds = Combo("Тип ссылки:");
+        kinds.SelectedItem = kinds.Items.Cast<object>().First(i => i.ToString() == "Рисунок");
+        Dispatcher.UIThread.RunJobs();
+        var targets = picker.GetLogicalDescendants().OfType<ListBox>().First();
+        targets.SelectedItem = targets.Items.Cast<object>().First(i => i.ToString() == targetTitle);
+        var forms = Combo("Вставить ссылку на:");
+        // Подпись вида включает пример «(«Рисунок 3. Схема»)» — как и в соседнем тесте выбора xref.
+        forms.SelectedItem = forms.Items.Cast<object>().First(i => i.ToString()!.StartsWith("Название целиком"));
+        picker.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await WaitForAsync(() => footnote.OwnedWindows.Count == 0);
+        await Task.Delay(20);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task FootnoteDialog_EditsDraftWithSeveralXrefs_AndAppliesTargetsOnlyOnInsert()
+    {
+        var (window, vm) = await OpenAsync();
+        var path = Path.Combine(_project, "concepts", "footnote-dialog.dita");
+        File.WriteAllText(path,
+            "<concept id=\"fd\"><title>Сноски</title><conbody><p>Основной текст.</p>" +
+            "<fig><title>Первая схема</title></fig><fig><title>Вторая схема</title></fig>" +
+            "</conbody></concept>");
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(pane.Document.Root);
+        var draft = DitaNode.Element("fn");
+        var commits = 0;
+        var session = new FootnoteEditSession(draft, () =>
+        {
+            commits++;
+            return null;
+        });
+        var xrefs = new CrossReferenceService(vm.Project!, vm.Documents, text => vm.StatusText = text).BeginTransaction();
+        var running = vm.Dialogs.EditFootnoteAsync(new FootnoteDialogRequest(session, vm.Project, pane.FilePath, xrefs));
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        Assert.Equal("Сноска", dialog.Title);
+        Assert.Contains(dialog.GetLogicalDescendants().OfType<Button>(),
+            b => b.Content as string == "Вставить перекрёстную ссылку…");
+        var note = Assert.Single(dialog.GetLogicalDescendants().OfType<BlockEditor>());
+        note.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        dialog.KeyTextInput("Пояснение ");
+        Dispatcher.UIThread.RunJobs();
+        await AddFootnoteReferenceAsync(dialog, "Рисунок 1. Первая схема");
+        note.FocusEditor(note.Text.Length);
+        Dispatcher.UIThread.RunJobs();
+        dialog.KeyTextInput(" и ");
+        Dispatcher.UIThread.RunJobs();
+        await AddFootnoteReferenceAsync(dialog, "Рисунок 2. Вторая схема");
+
+        Assert.Equal(2, draft.Descendants().Count(n => n.Name == "xref"));
+        Assert.Contains("Пояснение", draft.InnerText);
+        Assert.Contains(" и ", draft.InnerText);
+        Assert.All(pane.Document.Root.Descendants().Where(n => n.Name == "fig"),
+            f => Assert.Null(f.GetAttribute("id")));
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(pane.Document.Root));
+        Assert.Equal(0, commits);
+
+        dialog.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var accepted = await running;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(accepted);
+        Assert.Equal(1, commits);
+        Assert.Empty(window.OwnedWindows);
+        Assert.Equal(new[] { "fig_1", "fig_2" }, pane.Document.Root.Descendants()
+            .Where(n => n.Name == "fig").Select(f => f.GetAttribute("id")).ToArray());
         window.Close();
     }
 

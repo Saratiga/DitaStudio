@@ -64,6 +64,9 @@ public interface IDialogService
     /// </summary>
     Task<CrossReferenceChoice?> InsertCrossReferenceAsync(DitaProject project, string currentFile, Func<string, DitaDocument?> documentFor);
 
+    /// <summary>Модальное окно сноски: редактирует черновик и вызывает Commit только по «Вставить».</summary>
+    Task<bool> EditFootnoteAsync(FootnoteDialogRequest request) => Task.FromResult(false);
+
     Task<List<List<RelTableCell>>?> EditRelTableAsync(DitaProject project, List<List<RelTableCell>> initialRows);
 
     Task<string?> RenameIdAsync(string currentId);

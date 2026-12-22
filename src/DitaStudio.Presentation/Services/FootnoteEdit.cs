@@ -21,3 +21,10 @@ public sealed class FootnoteEditSession
 
     public string? Commit() => _commit();
 }
+
+/// <summary>Запрос окна сноски: черновик, проект/файл для xref и транзакция целей (может быть null вне проекта).</summary>
+public sealed record FootnoteDialogRequest(
+    FootnoteEditSession Session,
+    DitaStudio.Core.Project.DitaProject? Project,
+    string? SourceFile,
+    CrossReferenceTransaction? CrossReferences);

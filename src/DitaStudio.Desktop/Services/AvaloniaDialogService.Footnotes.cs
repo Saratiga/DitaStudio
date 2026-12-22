@@ -1,0 +1,109 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using DitaStudio.Core.Localization;
+using DitaStudio.Desktop.Authoring;
+using DitaStudio.Presentation.Authoring;
+using DitaStudio.Presentation.Services;
+
+namespace DitaStudio.Desktop.Services;
+
+public sealed partial class AvaloniaDialogService
+{
+    public async Task<bool> EditFootnoteAsync(FootnoteDialogRequest request)
+    {
+        var editor = new BlockEditor(InlineContent.FromNode(request.Session.Draft))
+        {
+            PlaceholderText = Loc.T("Msg_FootnoteText"),
+            Height = 150,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+        };
+        AutomationProperties.SetName(editor, Loc.T("Msg_FootnoteText"));
+        var error = WithBrush(Wrapped(string.Empty, 0), "Danger");
+        error.IsVisible = false;
+        var crossReference = new Button
+        {
+            Content = Loc.T("Btn_InsertCrossReference"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            IsEnabled = request.CrossReferences is not null && request.Project is not null && request.SourceFile is not null
+        };
+        var cancel = new Button { Content = Loc.T("Dlg_Cancel"), Padding = new Thickness(18, 5, 18, 5), IsCancel = true };
+        var insert = new Button { Content = Loc.T("Author_Paste"), Padding = new Thickness(18, 5, 18, 5) };
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        actions.Children.Add(cancel);
+        actions.Children.Add(insert);
+
+        var bottom = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        bottom.Children.Add(error);
+        bottom.Children.Add(crossReference);
+        bottom.Children.Add(actions);
+        var frame = new Border
+        {
+            Child = editor,
+            Padding = new Thickness(6),
+            BorderThickness = new Thickness(1),
+            MinHeight = 150,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        frame.Bind(Border.BackgroundProperty, frame.GetResourceObservable("Surface"));
+        frame.Bind(Border.BorderBrushProperty, frame.GetResourceObservable("Line"));
+        var root = new DockPanel { Margin = new Thickness(16) };
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        root.Children.Add(bottom);
+        root.Children.Add(frame);
+        var window = Shell(Loc.T("Menu_Footnote"), root, 560, 420, autoHeight: false);
+
+        crossReference.Click += async (_, _) =>
+        {
+            if (request.CrossReferences is null || request.Project is null || request.SourceFile is null)
+            {
+                return;
+            }
+
+            var choice = await PickCrossReferenceAsync(
+                request.Project, request.SourceFile, request.CrossReferences.DocumentFor, owner: window);
+            if (choice is null)
+            {
+                return;
+            }
+
+            var xref = request.CrossReferences.Create(request.SourceFile, choice);
+            if (xref is null)
+            {
+                error.Text = Loc.T("Msg_FootnoteCrossReferenceFailed");
+                error.IsVisible = true;
+                return;
+            }
+
+            editor.InsertInlineNode(xref);
+            error.IsVisible = false;
+            editor.TextArea.Focus();
+        };
+        cancel.Click += (_, _) => window.Close(false);
+        insert.Click += (_, _) =>
+        {
+            editor.Flush(); // текст и xref-плашки сначала попадают в Draft, не в документ
+            var message = request.Session.Commit();
+            if (message is not null)
+            {
+                error.Text = message;
+                error.IsVisible = true;
+                editor.TextArea.Focus();
+                return;
+            }
+
+            // Цель могла не иметь id; она получает зарезервированный id только после успешного Commit.
+            request.CrossReferences?.ApplyPending();
+            window.Close(true);
+        };
+        window.Opened += (_, _) => editor.FocusEditor(0);
+        return await ShowAsync(window);
+    }
+}

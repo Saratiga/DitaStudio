@@ -487,6 +487,20 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
+    public void InsertInlineNode_ReplacesSelection()
+    {
+        var (window, author, document, _) = Show();
+        var second = Paragraphs(document)[1];
+        var editor = Focus(window, author, second, 0);
+        editor.Select("Второй".Length, " абзац".Length);
+        var xref = DitaNode.Element("xref");
+        xref.SetAttribute("href", "other.dita");
+        Assert.True(author.Surface.InsertInlineNode(xref));
+        Assert.Equal("<p>Второй<xref href=\"other.dita\"/>.</p>", DitaStudio.Core.Model.XmlSerializer.ToXml(second));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void InsertInlineNode_LinkWithOwnText_IsTextNotChip()
     {
         // Замечание: при своём тексте ссылки на её месте появлялся непонятный символ (плашка U+FFFC без отрисовки).
