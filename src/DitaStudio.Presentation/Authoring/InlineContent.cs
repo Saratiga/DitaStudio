@@ -261,7 +261,7 @@ public sealed class InlineContent
                 AppendText(child.Value, path.Count == 0 ? InlineChain.Empty : new InlineChain(path.ToArray(), null));
                 break;
 
-            // Сноска — всегда плашка с номером: её текст правится в области «Сноски» внизу топика.
+            // Сноска — всегда плашка с номером: её текст правится в области «Сноски» внизу топика или в модальном окне.
             case NodeKind.Element when IsInline(child) && child.Children.Count > 0 && child.Name != "fn":
                 // В непустой фразовый элемент спускаемся на любую глубину — каждый лист (текст,
                 // картинка, чужая плашка) получает своё представление (как в WPF InlineEditor).

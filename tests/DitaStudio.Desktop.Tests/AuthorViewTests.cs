@@ -523,23 +523,14 @@ public sealed class AuthorViewTests
     [AvaloniaFact]
     public void InsertElement_InlineGoesToCaret_BlockGoesAfter()
     {
-        // Замечание: сноска и картинка из палитры вставлялись блоком после абзаца, а не у курсора.
+        // Старый синхронный InsertElement("fn") больше не пишет литерал: сноска идёт через окно.
         var (window, author, document, undo) = Show();
         var second = Paragraphs(document)[1];
         var editor = Focus(window, author, second, "Второй".Length);
-
-        Assert.True(author.Surface.InsertElement("fn"));
-        Assert.Equal("<p>Второй<fn>Текст сноски</fn> абзац.</p>", XmlSerializer.ToXml(second));
-        Assert.Contains("Вставка <fn>", undo);
-
-        // Курсор — в текст сноски в области «Сноски», заготовка выделена, набор её заменяет.
-        Dispatcher.UIThread.RunJobs();
-        var fn = second.FirstElement("fn")!;
-        Assert.Equal("Текст сноски", author.EditorFor(fn)!.SelectedText);
-        window.KeyTextInput("Пояснение");
-        Dispatcher.UIThread.RunJobs();
-        author.FlushPendingEdits();
-        Assert.Equal("<p>Второй<fn>Пояснение</fn> абзац.</p>", XmlSerializer.ToXml(second));
+        var before = XmlSerializer.ToXml(second);
+        Assert.False(author.Surface.InsertElement("fn"));
+        Assert.Equal(before, XmlSerializer.ToXml(second));
+        Assert.Empty(undo);
 
         // Выделенный текст оборачивается целиком.
         var first = Paragraphs(document)[0];

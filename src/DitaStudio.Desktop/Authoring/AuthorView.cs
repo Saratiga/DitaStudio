@@ -29,7 +29,8 @@ public sealed partial class AuthorView : UserControl
     private readonly StackPanel _panel = new() { Margin = new Thickness(24, 18, 24, 120) };
     private readonly ScrollViewer _scroll;
 
-    // Область «Сноски» внизу топика: текст каждой сноски правится здесь, в строке — плашка с номером.
+    // Область «Сноски» внизу топика — быстрое редактирование; то же окно открывается по щелчку плашки
+    // и командой. Текст правится здесь, а не литералом-заглушкой; в строке — плашка с номером.
     private readonly StackPanel _footnotes = new() { Margin = new Thickness(0, 28, 0, 0) };
     private List<DitaNode> _shownFootnotes = new();
 
@@ -1062,17 +1063,16 @@ public sealed partial class AuthorView : UserControl
 
         public override bool InsertInlineElement(DitaNode element, string placeholder)
         {
+            if (element.Name == "fn")
+            {
+                return false; // новая сноска — только через модальное окно
+            }
+
             // Черта между блоками: фразовый элемент с заготовкой идёт в новый допустимый текстовый блок
             // ровно в её слоте, а не в редактор абзаца-якоря.
             if (_view.CurrentInsertPoint is not null)
             {
-                var inserted = TryInsertInlineElementAtInsertPoint(element, placeholder);
-                if (inserted && element.Name == "fn")
-                {
-                    _view.FocusFootnote(element, selectAll: true);
-                }
-
-                return inserted;
+                return TryInsertInlineElementAtInsertPoint(element, placeholder);
             }
 
             if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor)
@@ -1081,26 +1081,8 @@ public sealed partial class AuthorView : UserControl
             }
 
             _view.BeforeStructuralEdit?.Invoke(_view, Loc.T("Author_Insert0", element.Name));
-            if (element.Name == "fn")
-            {
-                // Сноска — плашкой у курсора, её текст (выделенный или заготовка) — в области
-                // «Сноски» внизу, куда и переходит курсор.
-                var selection = editor.TextArea.Selection;
-                string? selected = null;
-                if (!selection.IsEmpty)
-                {
-                    var segment = selection.SurroundingSegment;
-                    selected = editor.Document.GetText(segment).Replace(InlineContent.ChipChar.ToString(), string.Empty).Trim();
-                    editor.Document.Remove(segment.Offset, segment.Length);
-                }
-
-                element.Add(DitaNode.Text(string.IsNullOrEmpty(selected) ? placeholder : selected));
-                editor.InsertInlineNode(element);
-                _view.FocusFootnote(element, selectAll: string.IsNullOrEmpty(selected));
-                return true;
-            }
-
             editor.InsertInlineElement(element, placeholder);
+            editor.TextArea.Focus();
             return true;
         }
 

@@ -110,6 +110,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     public bool InsertElement(string name)
     {
+        if (name == "fn")
+        {
+            return false; // новая сноска — только через модальное окно; старый синхронный путь удалён
+        }
+
         if (Document is null || CurrentNode is null)
         {
             return false;
@@ -833,6 +838,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     private bool TryInsertInline(DitaNode current, string name)
     {
+        if (name == "fn")
+        {
+            return false; // fn не может обойти окно сноски другим вызовом
+        }
+
         var catalog = DitaCatalog.Default;
         if (catalog.Get(name) is not { Display: DisplayKind.Inline or DisplayKind.Empty } def ||
             catalog.Get(current.Name) is not { IsMixed: true } ||
@@ -850,7 +860,6 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     /// <summary>Заготовка текста нового фразового элемента — выделена, набор её заменяет.</summary>
     public static string PlaceholderFor(ElementDef def) => def.Name switch
     {
-        "fn" => Loc.T("Msg_FootnoteText"),
         _ when def.Description.Length is > 0 and <= 40 => def.Description,
         _ => Loc.T("Author_Text")
     };

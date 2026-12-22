@@ -566,7 +566,7 @@ public sealed class BlockEditor : TextEditor
 
         // Ссылка со своим текстом (<xref>текст</xref>) — не плашка: плашкой рисуется только пустая ссылка, а у непустой
         // в строке оставался голый символ U+FFFC. Её текст вставляется как текст элемента — так же, как набранный руками.
-        // Сноска остаётся плашкой: её текст живёт в области «Сноски».
+        // Сноска остаётся плашкой: её текст живёт в области «Сноски» или в модальном окне.
         if (node.Name != "fn" && node.Children.Count > 0 && node.Children.All(c => c.Kind == NodeKind.Text))
         {
             var text = string.Concat(node.Children.Select(c => c.Value));
