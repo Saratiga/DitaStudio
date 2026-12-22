@@ -792,6 +792,13 @@ public sealed class InlineContent
                 var clone = DitaNode.Element(source.Name);
                 foreach (var attr in source.Attributes)
                 {
+                    // Копия в черновик сосуществует с исходным фрагментом (выделение внутри
+                    // элемента с id), поэтому идентичность не дублируем; оформление сохраняем.
+                    if (copyChips && attr.Name == "id")
+                    {
+                        continue;
+                    }
+
                     clone.SetAttribute(attr.Name, attr.Value);
                 }
 

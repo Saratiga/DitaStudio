@@ -5616,4 +5616,7 @@
   <data name="Msg_FootnoteCrossReferenceFailed" xml:space="preserve">
     <value>Не удалось создать перекрёстную ссылку: выберите цель внутри проекта или укажите адрес внешнего ресурса.</value>
   </data>
+  <data name="Msg_FootnoteCrossReferenceSaveFailed" xml:space="preserve">
+    <value>Не удалось сохранить цель перекрёстной ссылки: {0}. Сноска не вставлена; устраните причину и повторите «Вставить».</value>
+  </data>
 </root>

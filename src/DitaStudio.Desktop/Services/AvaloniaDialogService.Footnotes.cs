@@ -90,7 +90,7 @@ public sealed partial class AvaloniaDialogService
         insert.Click += (_, _) =>
         {
             editor.Flush(); // текст и xref-плашки сначала попадают в Draft, не в документ
-            var message = request.Session.Commit();
+            var message = request.Session.Validate();
             if (message is not null)
             {
                 error.Text = message;
@@ -99,8 +99,32 @@ public sealed partial class AvaloniaDialogService
                 return;
             }
 
-            // Цель могла не иметь id; она получает зарезервированный id только после успешного Commit.
-            request.CrossReferences?.ApplyPending();
+            try
+            {
+                // Сначала сохраняем закрытые цели: при ошибке записи сноска ещё не изменена,
+                // очередь остаётся для повтора, а документ не получает ссылку на чужой id.
+                request.CrossReferences?.ApplyPendingBeforeCommit();
+                message = request.Session.Commit();
+                if (message is not null)
+                {
+                    error.Text = message;
+                    error.IsVisible = true;
+                    editor.TextArea.Focus();
+                    return;
+                }
+
+                // Открытые цели получают id после снимка отмены, чтобы отмена сноски
+                // возвращала и их тоже (одна операция).
+                request.CrossReferences?.ApplyPendingAfterCommit();
+            }
+            catch (Exception ex)
+            {
+                error.Text = Loc.T("Msg_FootnoteCrossReferenceSaveFailed", ex.Message);
+                error.IsVisible = true;
+                editor.TextArea.Focus();
+                return;
+            }
+
             window.Close(true);
         };
         window.Opened += (_, _) => editor.FocusEditor(0);

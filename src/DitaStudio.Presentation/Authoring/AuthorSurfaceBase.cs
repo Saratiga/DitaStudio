@@ -287,6 +287,17 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return TryInsertInlineAtInsertPoint(element);
     }
 
+    /// <summary>Можно ли вставить фразовый элемент в активный слот, не меняя документ.</summary>
+    public bool CanInsertInlineAtInsertPoint(string inlineName)
+    {
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is null)
+        {
+            return false;
+        }
+
+        return TryPlaceInlineBlock(inlineName, out _, out _);
+    }
+
     /// <summary>
     /// Место для нового текстового блока с фразовым узлом: при активной черте — её точный слот, если
     /// стандартный текстовый блок слота принимает узел; иначе абзац ищет место у предков (планировщик).

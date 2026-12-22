@@ -26,4 +26,20 @@ public sealed class FootnoteEditSessionTests
         Assert.Equal(2, calls);
         Assert.Equal("Текст", draft.InnerText);
     }
+
+    [Fact]
+    public void Commit_Success_IsNotRepeatedByRetry()
+    {
+        var calls = 0;
+        var session = new FootnoteEditSession(DitaNode.Element("fn"), () =>
+        {
+            calls++;
+            return null;
+        });
+
+        Assert.Null(session.Commit());
+        Assert.Null(session.Commit());
+
+        Assert.Equal(1, calls);
+    }
 }

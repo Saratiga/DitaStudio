@@ -60,7 +60,7 @@ public sealed class CrossReferenceService
                 external.SetText(choice.Text.Trim());
             }
 
-            tx.Defer(() => _setStatus(Loc.T("Xref_ExternalInserted", link.Href)));
+            tx.DeferAfterCommit(() => _setStatus(Loc.T("Xref_ExternalInserted", link.Href)));
             return external;
         }
 
@@ -88,21 +88,53 @@ public sealed class CrossReferenceService
 
         if (allocated)
         {
-            tx.Defer(() =>
+            var fullTargetPath = Path.GetFullPath(choice.FilePath);
+            if (_docs.Panes.TryGetValue(fullTargetPath, out var targetPane))
             {
-                target.Node.SetAttribute("id", id);
-                targetDocument.IsDirty = true;
-                if (_docs.Panes.TryGetValue(Path.GetFullPath(choice.FilePath), out var targetPane))
+                // Открытый документ не пишется на диск: его id добавляются после Commit, чтобы
+                // снимок отмены текущей сноски включал их (как и раньше — одной операцией).
+                tx.DeferAfterCommit(() =>
                 {
+                    target.Node.SetAttribute("id", id);
+                    targetDocument.IsDirty = true;
                     targetPane.Author.RefreshAttributeNotes(target.Node);
-                }
-                else
+                    _setStatus(Loc.T("Msg_XrefTargetIdAdded", id, Path.GetFileName(choice.FilePath)));
+                });
+            }
+            else
+            {
+                // Закрытую цель сохраняем до фиксации сноски: при ошибке записи документ
+                // ещё не изменён, а действие остаётся в очереди для повтора.
+                tx.Defer(() =>
                 {
-                    targetDocument.Save(); // штатная атомарная запись DitaDocument
-                }
+                    var hadId = target.Node.GetAttribute("id");
+                    var wasDirty = targetDocument.IsDirty;
+                    target.Node.SetAttribute("id", id);
+                    targetDocument.IsDirty = true;
+                    try
+                    {
+                        targetDocument.Save(); // штатная атомарная запись DitaDocument
+                    }
+                    catch
+                    {
+                        // Сохранение не удалось — не оставляем в памяти цель с «висящим» id:
+                        // действие остаётся в очереди и повторится по «Вставить».
+                        if (hadId is null)
+                        {
+                            target.Node.RemoveAttribute("id");
+                        }
+                        else
+                        {
+                            target.Node.SetAttribute("id", hadId);
+                        }
 
-                _setStatus(Loc.T("Msg_XrefTargetIdAdded", id, Path.GetFileName(choice.FilePath)));
-            });
+                        targetDocument.IsDirty = wasDirty;
+                        throw;
+                    }
+
+                    _setStatus(Loc.T("Msg_XrefTargetIdAdded", id, Path.GetFileName(choice.FilePath)));
+                });
+            }
         }
 
         return xref;
@@ -111,12 +143,14 @@ public sealed class CrossReferenceService
 
 /// <summary>
 /// Отложенные изменения целей (новые id и запись закрытых документов) для одного окна сноски.
-/// Резервы уникальны внутри документа и внутри транзакции; ApplyPending идемпотентно очищает очередь.
+/// Резервы уникальны внутри документа и внутри транзакции. Очередь снимает действие только после
+/// успеха, поэтому ошибку записи можно повторить, не повторяя уже выполненные действия.
 /// </summary>
 public sealed class CrossReferenceTransaction
 {
     private readonly CrossReferenceService _service;
     private readonly List<Action> _pending = new();
+    private readonly List<Action> _afterCommit = new();
     private readonly Dictionary<DitaNode, string> _allocated = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DitaDocument, HashSet<string>> _reserved = new(ReferenceEqualityComparer.Instance);
 
@@ -127,6 +161,8 @@ public sealed class CrossReferenceTransaction
     public DitaNode? Create(string sourceFile, CrossReferenceChoice choice) => _service.Build(sourceFile, choice, this);
 
     internal void Defer(Action action) => _pending.Add(action);
+
+    internal void DeferAfterCommit(Action action) => _afterCommit.Add(action);
 
     internal string ReserveId(DitaDocument document, XrefTarget target, out bool added)
     {
@@ -160,14 +196,25 @@ public sealed class CrossReferenceTransaction
         }
     }
 
-    /// <summary>Применить накопленные id/сохранения; без Create или после отмены очередь пуста.</summary>
+    /// <summary>Сохранить на диск закрытые цели до фиксации сноски; очередь не теряет неудачное действие.</summary>
+    public void ApplyPendingBeforeCommit() => Drain(_pending);
+
+    /// <summary>Добавить id открытым целям и показать статус после успешной фиксации сноски.</summary>
+    public void ApplyPendingAfterCommit() => Drain(_afterCommit);
+
+    /// <summary>Применить всё накопленное — для немедленной вставки ссылки без черновика.</summary>
     public void ApplyPending()
     {
-        var actions = _pending.ToList();
-        _pending.Clear();
-        foreach (var action in actions)
+        ApplyPendingBeforeCommit();
+        ApplyPendingAfterCommit();
+    }
+
+    private static void Drain(List<Action> pending)
+    {
+        while (pending.Count > 0)
         {
-            action();
+            pending[0]();
+            pending.RemoveAt(0);
         }
     }
 }

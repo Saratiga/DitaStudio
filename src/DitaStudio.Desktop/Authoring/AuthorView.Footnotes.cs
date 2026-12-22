@@ -21,7 +21,10 @@ public sealed partial class AuthorView
             // слоте (p, cmd шага…) только по «Вставить» — тем же путём, что прочие фразовые элементы.
             FlushPendingEdits();
             var atSlot = DitaNode.Element("fn");
-            return new FootnoteEditSession(atSlot, () => CommitNewFootnoteAtSlot(slot, atSlot));
+            return new FootnoteEditSession(
+                atSlot,
+                () => CommitNewFootnoteAtSlot(slot, atSlot),
+                () => ValidateNewFootnoteAtSlot(slot, atSlot));
         }
 
         if (CurrentNode is null || ActiveEditorFor(CurrentNode) is not { } editor)
@@ -39,7 +42,10 @@ public sealed partial class AuthorView
             draft.Add(node);
         }
 
-        return new FootnoteEditSession(draft, () => CommitNewFootnote(editor, offset, length, draft));
+        return new FootnoteEditSession(
+            draft,
+            () => CommitNewFootnote(editor, offset, length, draft),
+            () => ValidateNewFootnote(editor, offset, length, draft));
     }
 
     /// <summary>Копия детей существующего fn для окна; атрибуты остаются на исходном узле.</summary>
@@ -57,7 +63,10 @@ public sealed partial class AuthorView
             draft.Add(child.CloneDeep());
         }
 
-        return new FootnoteEditSession(draft, () => CommitFootnoteEdit(fn, draft));
+        return new FootnoteEditSession(
+            draft,
+            () => CommitFootnoteEdit(fn, draft),
+            () => ValidateFootnoteEdit(fn, draft));
     }
 
     /// <summary>После записи из окна нижняя область должна перечитать тот же узел, а не остаться со старым Text.</summary>
@@ -78,28 +87,35 @@ public sealed partial class AuthorView
 
     private string? CommitNewFootnoteAtSlot(InsertPoint slot, DitaNode draft)
     {
-        if (Document is null || CurrentInsertPoint is not { } current || !current.Equals(slot) || !DraftFitsFn(draft))
+        var error = ValidateNewFootnoteAtSlot(slot, draft);
+        if (error is not null)
         {
-            return Loc.T("Msg_FootnoteNotAllowed");
+            return error;
         }
 
         return Surface.InsertInlineNode(draft) ? null : Loc.T("Msg_FootnoteNotAllowed");
     }
 
-    private string? CommitNewFootnote(BlockEditor editor, int offset, int length, DitaNode draft)
+    private string? ValidateNewFootnoteAtSlot(InsertPoint slot, DitaNode draft)
     {
-        if (Document is null || !Document.Root.DescendantsAndSelf().Any(n => ReferenceEquals(n, editor.Node)))
+        if (Document is null || CurrentInsertPoint is not { } current || !current.Equals(slot) ||
+            !DraftFitsFn(draft) || !Surface.CanInsertInlineAtInsertPoint(draft.Name))
         {
             return Loc.T("Msg_FootnoteNotAllowed");
         }
 
-        var content = editor.Content;
-        if (!ContentModelAllows(editor.Node, draft, out var error) ||
-            offset < 0 || length < 0 || offset + length > content.Length)
+        return null;
+    }
+
+    private string? CommitNewFootnote(BlockEditor editor, int offset, int length, DitaNode draft)
+    {
+        var error = ValidateNewFootnote(editor, offset, length, draft);
+        if (error is not null)
         {
-            return error ?? Loc.T("Msg_FootnoteNotAllowed");
+            return error;
         }
 
+        var content = editor.Content;
         BeforeStructuralEdit?.Invoke(this, Loc.T("Author_Insert0", "fn"));
         content.Replace(offset, length, string.Empty);
         content.InsertChip(offset, draft);
@@ -109,16 +125,34 @@ public sealed partial class AuthorView
         return null;
     }
 
-    private string? CommitFootnoteEdit(DitaNode original, DitaNode draft)
+    private string? ValidateNewFootnote(BlockEditor editor, int offset, int length, DitaNode draft)
     {
-        if (Document is null || !Document.Root.DescendantsAndSelf().Any(n => ReferenceEquals(n, original)))
+        if (Document is null || !Document.Root.DescendantsAndSelf().Any(n => ReferenceEquals(n, editor.Node)))
         {
             return Loc.T("Msg_FootnoteNotAllowed");
         }
 
-        if (!DraftFitsFn(draft))
+        var content = editor.Content;
+        if (offset < 0 || length < 0 || offset + length > content.Length ||
+            !ContentModelAllows(content, offset, length, draft))
         {
             return Loc.T("Msg_FootnoteNotAllowed");
+        }
+
+        return null;
+    }
+
+    private string? CommitFootnoteEdit(DitaNode original, DitaNode draft)
+    {
+        var error = ValidateFootnoteEdit(original, draft);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        if (SameChildren(original, draft))
+        {
+            return null; // «Вставить» без правок — не повод помечать документ и плодить отмену
         }
 
         BeforeStructuralEdit?.Invoke(this, Loc.T("Author_EditFootnote"));
@@ -137,30 +171,85 @@ public sealed partial class AuthorView
         return null;
     }
 
-    private static bool ContentModelAllows(DitaNode host, DitaNode draft, out string? error)
+    private static bool SameChildren(DitaNode left, DitaNode right)
     {
-        error = null;
-        if (!DraftFitsFn(draft))
+        if (left.Children.Count != right.Children.Count)
         {
-            error = Loc.T("Msg_FootnoteNotAllowed");
             return false;
         }
 
-        var hostDef = DitaCatalog.Default.Get(host.Name);
-        if (hostDef is null || !hostDef.IsMixed ||
-            !DitaCatalog.Default.CanInsert(host, "fn", DitaCatalog.ChildNames(host).Count))
+        for (var i = 0; i < left.Children.Count; i++)
         {
-            error = Loc.T("Msg_FootnoteNotAllowed");
-            return false;
+            if (XmlSerializer.ToXml(left.Children[i]) != XmlSerializer.ToXml(right.Children[i]))
+            {
+                return false;
+            }
         }
 
         return true;
     }
 
+    private string? ValidateFootnoteEdit(DitaNode original, DitaNode draft)
+    {
+        if (Document is null || !Document.Root.DescendantsAndSelf().Any(n => ReferenceEquals(n, original)) ||
+            !DraftFitsFn(draft))
+        {
+            return Loc.T("Msg_FootnoteNotAllowed");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Проверяет контент-модель будущего дерева в точке курсора: фразовые предки внутри абзаца
+    /// (keyword, tm, synph…) могут не допускать fn, хотя сам абзац его разрешает. Пробная замена
+    /// и вставка идут в отдельной копии участка, исходный черновик и документ не меняются.
+    /// </summary>
+    private static bool ContentModelAllows(InlineContent content, int offset, int length, DitaNode draft)
+    {
+        if (DitaCatalog.Default.Get(content.Node.Name) is not { IsMixed: true } || !DraftFitsFn(draft))
+        {
+            return false;
+        }
+
+        var afterIndex = content.After is null ? -1 : content.Node.IndexOf(content.After);
+        var beforeIndex = content.Before is null ? -1 : content.Node.IndexOf(content.Before);
+        if (content.After is not null && afterIndex < 0 || content.Before is not null && beforeIndex < 0)
+        {
+            return false;
+        }
+
+        var host = content.Node.CloneDeep();
+        var probe = InlineContent.Segment(
+            host,
+            afterIndex >= 0 ? host.Children[afterIndex] : null,
+            beforeIndex >= 0 ? host.Children[beforeIndex] : null);
+        probe.Replace(offset, length, string.Empty);
+        probe.InsertChip(offset, draft.CloneDeep());
+        probe.WriteBack();
+        return IsValidTree(host);
+    }
+
+    private static bool IsValidTree(DitaNode node)
+    {
+        if (node.Kind != NodeKind.Element)
+        {
+            return true;
+        }
+
+        if (DitaCatalog.Default.Get(node.Name) is not { } def ||
+            !def.Automaton.Validate(DitaCatalog.ChildNames(node), out _, out _))
+        {
+            return false;
+        }
+
+        return node.ElementChildren().All(IsValidTree);
+    }
+
     private static bool DraftFitsFn(DitaNode draft)
     {
         var def = DitaCatalog.Default.Get(draft.Name);
-        return def is not null &&
+        return draft.Name == "fn" && def is not null &&
                def.Automaton.Validate(DitaCatalog.ChildNames(draft), out _, out _);
     }
 }

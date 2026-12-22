@@ -5616,4 +5616,7 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_FootnoteCrossReferenceFailed" xml:space="preserve">
     <value>Could not create the cross-reference: choose a project target or enter an external address.</value>
   </data>
+  <data name="Msg_FootnoteCrossReferenceSaveFailed" xml:space="preserve">
+    <value>Could not save the cross-reference target: {0}. The footnote was not inserted; fix the cause and click Insert again.</value>
+  </data>
 </root>

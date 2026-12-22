@@ -91,4 +91,46 @@ public sealed class CrossReferenceServiceTests : IDisposable
         Assert.Equal("fig_1", figures[0].Node.GetAttribute("id"));
         Assert.Contains("id=\"fig_1\"", File.ReadAllText(targetPath));
     }
+
+    [Fact]
+    public void ApplyPending_SaveFailure_KeepsFailedAction_AndRetryFinishesOnlyIt()
+    {
+        var firstPath = Path.Combine(_root, "first.dita");
+        var secondPath = Path.Combine(_root, "second.dita");
+        const string xml = "<concept id=\"t\"><title>Цель</title><conbody>" +
+                           "<fig><title>Схема</title></fig></conbody></concept>";
+        File.WriteAllText(firstPath, xml);
+        File.WriteAllText(secondPath, xml);
+        var project = new DitaProject(_root);
+        var statuses = new List<string>();
+        var service = new CrossReferenceService(project, new Host(), statuses.Add);
+        var first = service.DocumentFor(firstPath)!;
+        var second = service.DocumentFor(secondPath)!;
+        var firstFigure = XrefTargets.In(first, XrefTargetKind.Figure).Single();
+        var secondFigure = XrefTargets.In(second, XrefTargetKind.Figure).Single();
+        var source = Path.Combine(_root, "source.dita");
+        var tx = service.BeginTransaction();
+        Assert.NotNull(tx.Create(source, new CrossReferenceChoice(firstPath, firstFigure, XrefForm.Default, "")));
+        Assert.NotNull(tx.Create(source, new CrossReferenceChoice(secondPath, secondFigure, XrefForm.Default, "")));
+
+        second.FilePath = _root; // каталог вместо файла — Save цели падает
+        Assert.ThrowsAny<Exception>(() => tx.ApplyPending());
+
+        Assert.Equal("fig_1", firstFigure.Node.GetAttribute("id"));
+        Assert.Contains("id=\"fig_1\"", File.ReadAllText(firstPath));
+        Assert.Null(secondFigure.Node.GetAttribute("id"));
+        Assert.False(second.IsDirty);
+        Assert.Single(statuses);
+        Assert.DoesNotContain("id=\"fig_1\"", File.ReadAllText(secondPath));
+
+        second.FilePath = secondPath;
+        tx.ApplyPending();
+
+        Assert.Equal("fig_1", secondFigure.Node.GetAttribute("id"));
+        Assert.Contains("id=\"fig_1\"", File.ReadAllText(secondPath));
+        Assert.Equal(2, statuses.Count);
+
+        tx.ApplyPending(); // очередь пуста — повторного статуса и записи нет
+        Assert.Equal(2, statuses.Count);
+    }
 }
