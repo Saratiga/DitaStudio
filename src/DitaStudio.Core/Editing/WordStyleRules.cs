@@ -59,6 +59,9 @@ public sealed class WordStyleRules
         }
 
         css = Regex.Replace(css, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        // Классический Word заворачивает таблицу стилей в HTML-комментарий: <!-- ... -->.
+        // Без снятия этих маркеров первый селектор первого правила (p.MsoNormal) не разбирается.
+        css = css.Replace("<!--", string.Empty).Replace("-->", string.Empty);
         css = AtRule.Replace(css, string.Empty);
         var rules = new List<Rule>();
         var order = 0;

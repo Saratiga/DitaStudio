@@ -75,6 +75,30 @@ internal static partial class CoreChecks
             "без встроенного style inline-стиль всё равно работает");
         var noRules = WordStyleRules.Empty.Resolve("span", "", root);
         Check(!noRules.Text.Bold && noRules.Text.Color is null, "пустой набор правил ничего не навязывает");
+
+        // Классический Word оборачивает содержимое style в HTML-комментарий: <!-- ... -->.
+        var wordSheet = WordStyleRules.Parse("""
+            <style>
+            <!--
+            @font-face
+                {font-family:"Cambria Math";}
+             p.MsoNormal, li.MsoNormal, div.MsoNormal
+                {margin:0cm;font-size:11.0pt;font-family:"Calibri",sans-serif;color:#112233;}
+            p.MyStyle
+                {mso-style-name:"My Style";font-weight:bold;color:#AA0000;font-size:14.0pt;text-align:center;}
+            -->
+            </style>
+            """);
+        var wordNormal = wordSheet.Resolve("p", " class=MsoNormal", root);
+        Check(wordNormal.Text.Color == "#112233" && wordNormal.Text.SizePt == 11,
+            "comment-wrapped style Word: p.MsoNormal из группы селекторов получает цвет и размер");
+        var wordMine = wordSheet.Resolve("p", " class=MyStyle", root);
+        Check(wordMine.Text.Bold && wordMine.Text.Color == "#AA0000" &&
+              wordMine.Text.SizePt == 14 && wordMine.Text.Align == "center",
+            "comment-wrapped style Word: одиночный p.MyStyle даёт жирный, цвет, размер и центр");
+        var wordOnly = WordStyleRules.Parse("<style><!-- p.Only { color:#010203; } --></style>");
+        Check(wordOnly.Resolve("p", " class=Only", root).Text.Color == "#010203",
+            "comment-wrapped style Word: единственное правило p.Only не теряется");
     }
 
     internal static void WordInlineFormattingTests()
@@ -144,6 +168,66 @@ internal static partial class CoreChecks
         Check(merged.Descendants().Count(n => n.Name == "b") == 1 &&
               merged.Descendants().Single(n => n.Name == "b").InnerText == "foobar",
             "соседние одинаково оформленные прогоны склеиваются, как до появления каскада");
+
+        var wrapped = HtmlToDita.Convert("""
+            <style>
+            <!--
+             p.MsoNormal, li.MsoNormal, div.MsoNormal
+                {color:#112233;font-size:11pt;}
+            p.MyStyle
+                {font-weight:bold;color:#AA0000;font-size:14pt;text-align:center;}
+            -->
+            </style>
+            <p class=MsoNormal>Обычный</p>
+            <p class=MyStyle>Свой</p>
+            """);
+        var wrappedNormal = wrapped.Count > 0 ? wrapped[0] : null;
+        var wrappedNormalPh = wrappedNormal?.Descendants().FirstOrDefault(n => n.Name == "ph");
+        Check(wrapped.Count == 2 && wrappedNormalPh is not null &&
+              TextFormatting.ColorOf(wrappedNormalPh) == "#112233" && TextFormatting.SizeOf(wrappedNormalPh) == 11,
+            "comment-wrapped style Word в DITA: p.MsoNormal из группы селекторов даёт цвет и размер");
+        var wrappedOwn = wrapped.Count > 1 ? wrapped[1] : null;
+        var wrappedOwnPh = wrappedOwn?.Descendants().FirstOrDefault(n => n.Name == "ph");
+        Check(wrappedOwn is not null && wrappedOwnPh is not null &&
+              TextFormatting.ColorOf(wrappedOwnPh) == "#AA0000" && TextFormatting.SizeOf(wrappedOwnPh) == 14 &&
+              wrappedOwn.Descendants().Any(n => n.Name == "b" && n.InnerText == "Свой") &&
+              TextFormatting.Token(wrappedOwn, TextFormatting.AlignPrefix) == "align-center",
+            "comment-wrapped style Word в DITA: p.MyStyle даёт жирный, цвет, размер и центр");
+
+        var implicitBlock = HtmlToDita.Convert(
+            "<p style='text-align:center;font-weight:bold'>Первый<p>Второй");
+        Check(implicitBlock.Count == 2 &&
+              TextFormatting.Token(implicitBlock[0], TextFormatting.AlignPrefix) == "align-center" &&
+              implicitBlock[0].Descendants().Any(n => n.Name == "b" && n.InnerText == "Первый") &&
+              TextFormatting.Token(implicitBlock[1], TextFormatting.AlignPrefix) is null &&
+              !implicitBlock[1].ElementChildren().Any() && implicitBlock[1].InnerText == "Второй",
+            "незакрытый p — граница оформления: второй абзац не наследует центр и жирный первого");
+
+        var unbalanced = HtmlToDita.Convert("<p><b>Жирный<i>оба</b>обычный</p><p>Следующий</p>");
+        Check(unbalanced.Count == 2 &&
+              unbalanced[0].InnerText == "Жирныйобаобычный" &&
+              !unbalanced[0].Descendants().Any(n =>
+                  n.Kind == NodeKind.Element && n.InnerText.Contains("обычный")) &&
+              !unbalanced[1].ElementChildren().Any() && unbalanced[1].InnerText == "Следующий",
+            "несбалансированный </b> снимает и вложенный <i>, а следующий абзац остаётся без оформления");
+
+        var linked = HtmlToDita.Convert(
+            "<p><a href='https://example.test'><img src='x.png' alt='Pic'></a></p>",
+            src => src == "x.png" ? "images/x.png" : null);
+        var linkedBlock = linked.FirstOrDefault();
+        var linkedImage = linkedBlock?.Descendants().FirstOrDefault(n => n.Name == "image");
+        var linkedXref = linkedImage?.Parent is { Name: "xref" } parent ? parent : null;
+        Check(linkedXref is not null && linkedImage is not null &&
+              linkedXref.GetAttribute("href") == "https://example.test" &&
+              linkedXref.GetAttribute("scope") == "external" &&
+              linkedXref.GetAttribute("format") == "html" &&
+              linkedImage.GetAttribute("href") == "images/x.png" &&
+              linkedImage.GetAttribute("alt") == "Pic",
+            "картинка внутри <a href> остаётся в xref с теми же атрибутами ссылки, что и текст");
+
+        var selfClosedStyle = HtmlToDita.Convert("<p>До<style/>После</p>");
+        Check(selfClosedStyle.Count == 1 && selfClosedStyle[0].InnerText == "ДоПосле",
+            "самозакрывающийся <style/> не съедает остаток вставляемого фрагмента");
     }
 
     internal static void WordTableFormattingTests()

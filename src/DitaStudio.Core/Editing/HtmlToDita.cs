@@ -177,7 +177,7 @@ public static class HtmlToDita
         private readonly List<DitaNode> _root = new();
         private readonly Stack<(Open Kind, DitaNode Node)> _stack = new();
         private readonly WordStyleRules _rules = rules;
-        private readonly Stack<(string Tag, WordComputedStyle Style, string? Href)> _styles = new();
+        private readonly Stack<(string Tag, WordComputedStyle Style, string? Href, bool Scoped)> _styles = new();
         private string? _skipRawTag;
         private TableBuilder? _table;
         private DitaNode? _block;
@@ -208,20 +208,42 @@ public static class HtmlToDita
 
             var parent = _styles.Count > 0 ? _styles.Peek().Style : WordComputedStyle.Default;
             var href = name == "a" ? Attribute(attributes, "href") : null;
-            _styles.Push((name, _rules.Resolve(name, attributes, parent), string.IsNullOrEmpty(href) ? null : href));
+            // Кадры inline-тегов и листовых блоков (p, заголовки, pre) живут до границы блока.
+            // Кадры контейнеров (div, blockquote, dd/dt, ячейки, список) — до своего закрывающего тега.
+            var scoped = InlineTags.Contains(name) || LeafBlockTags.Contains(name);
+            _styles.Push((name, _rules.Resolve(name, attributes, parent), string.IsNullOrEmpty(href) ? null : href, scoped));
         }
 
         private void PopStyle(string name)
         {
-            if (_styles.Count > 0 && _styles.Peek().Tag == name)
+            var found = false;
+            foreach (var frame in _styles)
             {
-                _styles.Pop();
+                if (frame.Tag == name)
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                return;
+            }
+
+            // Закрывающий тег снимает и вложенные незакрытые кадры: </b> при открытом <i>.
+            while (_styles.Count > 0)
+            {
+                if (_styles.Pop().Tag == name)
+                {
+                    return;
+                }
             }
         }
 
         private string? CurrentHref()
         {
-            foreach (var (tag, _, href) in _styles)
+            foreach (var (tag, _, href, _) in _styles)
             {
                 if (tag == "a")
                 {
@@ -313,6 +335,10 @@ public static class HtmlToDita
                     if (selfClosing)
                     {
                         Close(name);
+                        if (name is "style" or "script")
+                        {
+                            _skipRawTag = null; // <style/> без закрывающего тега не съедает остаток фрагмента
+                        }
                     }
                 }
             }
@@ -326,6 +352,12 @@ public static class HtmlToDita
         private static readonly HashSet<string> BlockTags = new(StringComparer.Ordinal)
         {
             "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "dd", "dt"
+        };
+
+        /// <summary>Блочные теги, которые не оборачивают другие абзацы: их кадр снимается на границе блока.</summary>
+        private static readonly HashSet<string> LeafBlockTags = new(StringComparer.Ordinal)
+        {
+            "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre"
         };
 
         private static readonly HashSet<string> InlineTags = new(StringComparer.Ordinal)
@@ -345,6 +377,14 @@ public static class HtmlToDita
             {
                 _skipMarker = true; // маркер списка — не текст пункта
                 return;
+            }
+
+            // Блок/структура начинает новый абзац: закрываем предыдущий до вычисления стиля нового тега.
+            // Иначе незакрытый </p> или оборванный inline-тег передаст оформление следующему блоку.
+            if (BlockTags.Contains(name) ||
+                name is "ul" or "ol" or "li" or "table" or "thead" or "tbody" or "tr" or "td" or "th")
+            {
+                FlushBlock();
             }
 
             PushStyle(name, attributes);
@@ -580,6 +620,12 @@ public static class HtmlToDita
 
             _block = null;
 
+            // Граница блока — граница стека оформления: inline-рамки и рамка самого абзаца закрываются.
+            while (_styles.Count > 0 && _styles.Peek().Scoped)
+            {
+                _styles.Pop();
+            }
+
             // Абзац со стилем mso-list — это пункт списка Word, а не обычный абзац: собираем список по уровням.
             if (_msoPending)
             {
@@ -739,18 +785,7 @@ public static class HtmlToDita
             var href = CurrentHref();
             if (href is not null)
             {
-                var xref = DitaNode.Element("xref");
-                xref.SetAttribute("href", href);
-                if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                    href.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-                    href.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
-                {
-                    xref.SetAttribute("scope", "external");
-                    xref.SetAttribute("format", "html");
-                }
-
-                xref.Add(DitaNode.Text(value));
-                AppendRun(block, WrapRun(CurrentStyle.Text, xref));
+                AppendRun(block, WrapRun(CurrentStyle.Text, Xref(href, DitaNode.Text(value))));
                 return;
             }
 
@@ -794,6 +829,23 @@ public static class HtmlToDita
 
             wrapper.Add(child);
             return wrapper;
+        }
+
+        /// <summary>Ссылка <c>&lt;a href&gt;</c>: xref с href; абсолютный адрес — ещё scope="external" и format="html".</summary>
+        private static DitaNode Xref(string href, DitaNode content)
+        {
+            var xref = DitaNode.Element("xref");
+            xref.SetAttribute("href", href);
+            if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                href.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                href.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+            {
+                xref.SetAttribute("scope", "external");
+                xref.SetAttribute("format", "html");
+            }
+
+            xref.Add(content);
+            return xref;
         }
 
         private static DitaNode WrapRun(WordTextStyle style, DitaNode content)
@@ -921,7 +973,8 @@ public static class HtmlToDita
                 StartBlock("p");
             }
 
-            _block!.Add(image);
+            // Картинка внутри <a href> сохраняет ссылку так же, как текстовый прогон.
+            _block!.Add(CurrentHref() is { } linkHref ? Xref(linkHref, image) : image);
         }
 
         // ------------------------------------------------------------------ атрибуты
