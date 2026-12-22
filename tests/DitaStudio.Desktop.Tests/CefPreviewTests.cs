@@ -2876,10 +2876,10 @@ public sealed class CefPreviewTests
         var inner = "<table><thead><tr><th style=\"height:420px\"><a class=\"fn-ref\" href=\"#fnH\">[1]</a> ВНУТРЕННЯЯ_ШАПКА</th><th>ЗНАЧЕНИЕ</th></tr></thead><tbody>" +
                     string.Concat(Enumerable.Range(0, 60).Select(i => $"<tr><td>ВНУТР_{i:000}</td><td>значение {i}</td></tr>")) +
                     "</tbody></table>";
-        var footnotes = "<div class=\"footnotes\"><ol><li id=\"fnH\">СНОСКА_ШАПКИ_НАЧАЛО<ul>" +
+        var footnotes = "<div class=\"footnotes\"><ol><li id=\"fnForeign\">ЧУЖАЯ_СНОСКА</li><li id=\"fnH\">СНОСКА_ШАПКИ_НАЧАЛО<ul>" +
                         string.Concat(Enumerable.Range(1, 12).Select(k => $"<li>ВЛОЖЕННЫЙ_ПУНКТ_{k:000} вложенный текст сноски слово слово слово</li>")) +
                         "</ul>СНОСКА_ШАПКИ_КОНЕЦ</li></ol></div>";
-        var body = "<table><tbody><tr><td>ВНЕШНЯЯ</td><td>" + inner + "</td></tr></tbody></table>" + footnotes;
+        var body = "<table><tbody><tr><td><a class=\"fn-ref\" href=\"#fnForeign\">[F]</a> ВНЕШНЯЯ</td><td>" + inner + "</td></tr></tbody></table>" + footnotes;
         Assert.True(pane.UpdateLiveWith(body));
         Assert.True(await WaitAsync(pane, "String(ditaLayoutReport().pending)+'|'+ditaLayoutReport().layouts", value =>
         {
@@ -2892,7 +2892,7 @@ public sealed class CefPreviewTests
         Assert.True(pages >= 2 && pages <= 10, "число листов ограничено: " + pages);
         Assert.Equal(pages, nested);
         Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
-        foreach (var marker in new[] { "ВНУТРЕННЯЯ_ШАПКА", "ВНУТР_000", "ВНУТР_059", "СНОСКА_ШАПКИ_НАЧАЛО", "СНОСКА_ШАПКИ_КОНЕЦ" })
+        foreach (var marker in new[] { "ВНУТРЕННЯЯ_ШАПКА", "ВНУТР_000", "ВНУТР_059", "ЧУЖАЯ_СНОСКА", "СНОСКА_ШАПКИ_НАЧАЛО", "СНОСКА_ШАПКИ_КОНЕЦ" })
         {
             Assert.Equal("1", await pane.EvaluateAsync(
                 "document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
@@ -2904,7 +2904,7 @@ public sealed class CefPreviewTests
                 "document.getElementById('pages').textContent.split('ВЛОЖЕННЫЙ_ПУНКТ_" + k.ToString("000", CultureInfo.InvariantCulture) + "').length - 1"));
         }
 
-        Assert.Equal("13", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea li').length"));
+        Assert.Equal("14", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea li').length"));
         Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea').length"));
         var counts = JsonDocument.Parse((await pane.EvaluateAsync(
             "JSON.stringify({split:ditaLayoutReport().overflow.filter(function(o){return o.kind==='header-split';}).length})"))!).RootElement;

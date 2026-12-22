@@ -860,7 +860,8 @@ public static class PagedPreview
                           if (c.children[oi].tagName === 'OL') { ol = c.children[oi]; break; }
                         }
                         var notes = ol ? ol.children : [], kept = 0, q;
-                        for (q = 0; q < notes.length; q++) {
+                        // Обходим с конца: notes — живая HTMLCollection, detach сдвигает следующие узлы.
+                        for (q = notes.length - 1; q >= 0; q--) {
                           if (notes[q].tagName !== 'LI') { continue; }
                           if (keepNote(notes[q])) { kept++; } else { detach(notes[q]); }
                         }
