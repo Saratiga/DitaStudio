@@ -109,6 +109,9 @@ public sealed partial class AuthorView : UserControl
     /// <summary>Операции «Автора» для общих ViewModel'ей (IAuthorSurface).</summary>
     public AuthorSurfaceBase Surface { get; }
 
+    /// <summary>Проверка орфографии, передаваемая редакторам блоков (в тестах — с личным словарём во временном файле).</summary>
+    public SpellChecker Spelling { get; set; } = SpellChecker.Default;
+
     public Labels Labels { get; set; } = Labels.For(Loc.Instance.Language);
 
     /// <summary>Элемент, в котором сейчас находится курсор.</summary>

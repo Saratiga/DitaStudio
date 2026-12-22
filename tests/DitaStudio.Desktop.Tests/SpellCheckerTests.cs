@@ -120,4 +120,97 @@ public sealed class SpellCheckerTests
         Assert.Empty(editor.Misspellings);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void AddToDictionary_RemovesUnderlineInEveryOpenEditor_AndPersists()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "DitaStudioDictionaryTests",
+            Guid.NewGuid().ToString("N") + ".txt");
+        var checker = new SpellChecker(Path.Combine(AppContext.BaseDirectory, "Dictionaries"),
+            new UserWordDictionary(path));
+        checker.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        var document = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><p>документацыя</p><p>документацыя</p></conbody></concept>");
+        var author = new AuthorView { Spelling = checker };
+        author.Load(document);
+        var window = new Window { Width = 800, Height = 400, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var editors = document.Root.Descendants().Where(n => n.Name == "p")
+            .Select(p => author.EditorFor(p)!).ToList();
+        Assert.All(editors, e => Assert.NotEmpty(e.Misspellings));
+        var menu = editors[0].BuildContextMenu(2);
+        var add = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Добавить в словарь");
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Empty(editors[0].Misspellings);
+        Assert.Empty(editors[1].Misspellings);
+        Assert.True(new UserWordDictionary(path).Contains("документацыя"));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void AddToDictionary_Twice_ReportsAlreadyExists_AndDoesNotDuplicateFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "DitaStudioDictionaryTests",
+            Guid.NewGuid().ToString("N") + ".txt");
+        var checker = new SpellChecker(Path.Combine(AppContext.BaseDirectory, "Dictionaries"),
+            new UserWordDictionary(path));
+        checker.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        var document = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><p>документацыя</p></conbody></concept>");
+        var author = new AuthorView { Spelling = checker };
+        author.Load(document);
+        var window = new Window { Width = 800, Height = 400, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var editor = author.EditorFor(document.Root.FirstElement("conbody")!.FirstElement("p")!)!;
+        var menu = editor.BuildContextMenu(2);
+        var add = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Добавить в словарь");
+        var messages = new List<string>();
+        author.StatusRequested += (_, m) => messages.Add(m);
+
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.True(new UserWordDictionary(path).Contains("документацыя"));
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Contains("Слово уже есть в словаре.", messages);
+        Assert.Single(File.ReadAllLines(path));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void AddToDictionary_WriteFailure_KeepsUnderline_AndReportsError()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "DitaStudioDictionaryTests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory); // путь словаря — каталог, запись файла невозможна
+        var checker = new SpellChecker(Path.Combine(AppContext.BaseDirectory, "Dictionaries"),
+            new UserWordDictionary(directory));
+        checker.EnsureLoadedAsync().Wait(TimeSpan.FromSeconds(60));
+        var document = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><p>документацыя</p></conbody></concept>");
+        var author = new AuthorView { Spelling = checker };
+        author.Load(document);
+        var window = new Window { Width = 800, Height = 400, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var editor = author.EditorFor(document.Root.FirstElement("conbody")!.FirstElement("p")!)!;
+        var menu = editor.BuildContextMenu(2);
+        var add = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Добавить в словарь");
+        var messages = new List<string>();
+        author.StatusRequested += (_, m) => messages.Add(m);
+
+        add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.NotEmpty(editor.Misspellings);
+        Assert.Contains("Не удалось сохранить личный словарь; слово не добавлено.", messages);
+        window.Close();
+    }
 }

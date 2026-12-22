@@ -441,12 +441,14 @@ public sealed partial class AuthorView
     private BlockEditor CreateEditor(InlineContent content)
     {
         var node = content.Node;
-        var editor = new BlockEditor(content);
+        var editor = new BlockEditor(content, Spelling);
         if (node.Name == "fn")
         {
             // Подсказка — фон BlockEditor, а не текст fn (нижняя область и будущее окно).
             editor.PlaceholderText = Loc.T("Msg_FootnoteText");
         }
+
+        editor.StatusMessage += (_, message) => StatusRequested?.Invoke(this, message);
 
         editor.ContentChanged += (_, _) =>
         {

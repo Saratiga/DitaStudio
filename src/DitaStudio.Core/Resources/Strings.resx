@@ -143,6 +143,9 @@ Content: {2}</value>
   <data name="Author_After02" xml:space="preserve">
     <value>after &lt;{0}&gt;</value>
   </data>
+  <data name="Author_AddToDictionary" xml:space="preserve">
+    <value>Add to dictionary</value>
+  </data>
   <data name="Author_AfterThisBlock" xml:space="preserve">
     <value>after this block</value>
   </data>
@@ -400,6 +403,15 @@ Content: {2}</value>
   </data>
   <data name="Author_WhenPublishedTheTitleIsNot" xml:space="preserve">
     <value>When published the title is not numbered and is left out of the table of contents (outputclass="nonumber").</value>
+  </data>
+  <data name="Author_WordAddedToDictionary" xml:space="preserve">
+    <value>The word “{0}” was added to the dictionary.</value>
+  </data>
+  <data name="Author_WordAlreadyInDictionary" xml:space="preserve">
+    <value>The word is already in the dictionary.</value>
+  </data>
+  <data name="Author_WordDictionaryWriteFailed" xml:space="preserve">
+    <value>Could not save the personal dictionary; the word was not added.</value>
   </data>
   <data name="Btn_AddAttribute" xml:space="preserve">
     <value>Add attribute</value>

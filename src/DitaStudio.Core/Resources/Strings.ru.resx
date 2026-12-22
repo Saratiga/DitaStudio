@@ -143,6 +143,9 @@
   <data name="Author_After02" xml:space="preserve">
     <value>после &lt;{0}&gt;</value>
   </data>
+  <data name="Author_AddToDictionary" xml:space="preserve">
+    <value>Добавить в словарь</value>
+  </data>
   <data name="Author_AfterThisBlock" xml:space="preserve">
     <value>после этого блока</value>
   </data>
@@ -400,6 +403,15 @@
   </data>
   <data name="Author_WhenPublishedTheTitleIsNot" xml:space="preserve">
     <value>При публикации заголовок не нумеруется и не попадает в оглавление (outputclass="nonumber").</value>
+  </data>
+  <data name="Author_WordAddedToDictionary" xml:space="preserve">
+    <value>Слово „{0}“ добавлено в словарь.</value>
+  </data>
+  <data name="Author_WordAlreadyInDictionary" xml:space="preserve">
+    <value>Слово уже есть в словаре.</value>
+  </data>
+  <data name="Author_WordDictionaryWriteFailed" xml:space="preserve">
+    <value>Не удалось сохранить личный словарь; слово не добавлено.</value>
   </data>
   <data name="Btn_AddAttribute" xml:space="preserve">
     <value>Добавить атрибут</value>

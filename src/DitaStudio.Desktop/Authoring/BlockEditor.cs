@@ -69,6 +69,7 @@ public sealed record TextChange(int Offset, int RemovalLength, int InsertionLeng
 public sealed class BlockEditor : TextEditor
 {
     private readonly InlineContent _content;
+    private readonly SpellChecker _spellChecker;
     private bool _syncing;
     private bool _dirty;
     private bool _justifyParagraph;
@@ -83,9 +84,10 @@ public sealed class BlockEditor : TextEditor
     // TextEditor стилизуется темой AvaloniaEdit по своему типу — наследник берёт ту же тему.
     protected override Type StyleKeyOverride => typeof(TextEditor);
 
-    public BlockEditor(InlineContent content)
+    public BlockEditor(InlineContent content, SpellChecker? spellChecker = null)
     {
         _content = content;
+        _spellChecker = spellChecker ?? SpellChecker.Default;
 
         WordWrap = true;
         ShowLineNumbers = false;
@@ -132,10 +134,10 @@ public sealed class BlockEditor : TextEditor
         TextArea.AddHandler(PointerReleasedEvent, OnChipPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         AttachedToVisualTree += (_, _) =>
         {
-            SpellChecker.Default.Changed += OnSpellingChanged;
-            _ = SpellChecker.Default.EnsureLoadedAsync();
+            _spellChecker.Changed += OnSpellingChanged;
+            _ = _spellChecker.EnsureLoadedAsync();
         };
-        DetachedFromVisualTree += (_, _) => SpellChecker.Default.Changed -= OnSpellingChanged;
+        DetachedFromVisualTree += (_, _) => _spellChecker.Changed -= OnSpellingChanged;
         TextArea.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
         TextArea.GotFocus += (_, _) =>
         {
@@ -251,6 +253,9 @@ public sealed class BlockEditor : TextEditor
 
     /// <summary>Меню по правой кнопке строится: подписчик добавляет свои пункты (например, «Вставить»).</summary>
     public event Action<BlockEditor, List<Control>>? ContextMenuBuilding;
+
+    /// <summary>Сообщение для строки состояния — итог команды «Добавить в словарь».</summary>
+    public event EventHandler<string>? StatusMessage;
 
     public event EventHandler? Focused;
 
@@ -1053,7 +1058,7 @@ public sealed class BlockEditor : TextEditor
             if (_misspellings is null)
             {
                 _misspellings = _content.Length == Document.TextLength
-                    ? SpellChecker.Default.Find(_content.Text, SkipSpelling)
+                    ? _spellChecker.Find(_content.Text, SkipSpelling)
                     : new List<Misspelling>();
             }
 
@@ -1267,7 +1272,7 @@ public sealed class BlockEditor : TextEditor
         if (offset is { } o && Misspellings.FirstOrDefault(m => o >= m.Start && o <= m.Start + m.Length) is { Length: > 0 } word)
         {
             var text = Document.GetText(word.Start, word.Length);
-            var suggestions = SpellChecker.Default.Suggest(text);
+            var suggestions = _spellChecker.Suggest(text);
             foreach (var suggestion in suggestions)
             {
                 var item = new MenuItem { Header = suggestion, FontWeight = FontWeight.SemiBold };
@@ -1285,8 +1290,27 @@ public sealed class BlockEditor : TextEditor
             }
 
             var ignore = new MenuItem { Header = Loc.T("Author_SkipAll") };
-            ignore.Click += (_, _) => SpellChecker.Default.Ignore(text);
+            ignore.Click += (_, _) => _spellChecker.Ignore(text);
             items.Add(ignore);
+
+            // «Добавить в словарь» — только для ошибочного слова; успех/повтор/ошибка записи — сообщением в строку состояния.
+            var addToDictionary = new MenuItem { Header = Loc.T("Author_AddToDictionary") };
+            addToDictionary.Click += (_, _) =>
+            {
+                switch (_spellChecker.TryAddUserWord(text))
+                {
+                    case AddWordResult.Added:
+                        StatusMessage?.Invoke(this, Loc.T("Author_WordAddedToDictionary", text));
+                        break;
+                    case AddWordResult.AlreadyExists:
+                        StatusMessage?.Invoke(this, Loc.T("Author_WordAlreadyInDictionary", text));
+                        break;
+                    case AddWordResult.Failed:
+                        StatusMessage?.Invoke(this, Loc.T("Author_WordDictionaryWriteFailed"));
+                        break;
+                }
+            };
+            items.Add(addToDictionary);
             items.Add(new Separator());
         }
 
