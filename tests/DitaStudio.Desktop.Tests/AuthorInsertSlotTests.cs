@@ -238,7 +238,7 @@ public sealed class AuthorInsertSlotTests
     }
 
     [AvaloniaFact]
-    public void InsertElement_FootnoteAtSlot_CreatesParagraphAtSlot()
+    public void PrepareFootnote_AtSlot_CreatesParagraphAtSlot()
     {
         var (window, author, document, undo) = Show(
             "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p></conbody></concept>");
@@ -247,14 +247,21 @@ public sealed class AuthorInsertSlotTests
         var second = body.ElementChildren().ElementAt(1);
         Assert.True(author.PlaceInsertPointBefore(second));
 
-        Assert.True(author.Surface.InsertElement("fn"));
+        // Сноска остаётся в точном слоте: черновик готовится без правки, подтверждение создаёт абзац в слоте.
+        var session = author.PrepareFootnote();
+        Assert.NotNull(session);
+        Assert.Equal(new[] { "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        Assert.NotNull(author.CurrentInsertPoint);
+        Assert.Empty(undo);
+        session!.Draft.Add(DitaNode.Text("Пояснение."));
+        Assert.Null(session.Commit());
 
         Assert.Equal(new[] { "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
         var wrapper = body.ElementChildren().ElementAt(1);
         Assert.NotSame(second, wrapper);
         var fn = wrapper.FirstElement("fn");
         Assert.NotNull(fn);
-        Assert.NotEmpty(fn!.InnerText);
+        Assert.Equal("Пояснение.", fn!.InnerText);
         Assert.Same(first, body.ElementChildren().First());
         Assert.Equal("Первый.", first.InnerText);
         Assert.Equal("Второй.", second.InnerText);
@@ -459,14 +466,17 @@ public sealed class AuthorInsertSlotTests
     }
 
     [AvaloniaFact]
-    public void InsertFootnote_AtStepSlot_CreatesItInNewStepCmd()
+    public void PrepareFootnote_AtStepSlot_CreatesItInNewStepCmd()
     {
         var (window, author, document, undo) = Show(SingleStepTask);
         var steps = document.Root.Descendants().First(n => n.Name == "steps");
         var step = steps.FirstElement("step")!;
         Assert.True(author.PlaceInsertPointAfter(step));
 
-        Assert.True(author.Surface.InsertElement("fn"));
+        var session = author.PrepareFootnote();
+        Assert.NotNull(session);
+        session!.Draft.Add(DitaNode.Text("Пояснение."));
+        Assert.Null(session.Commit());
 
         var inserted = steps.ElementChildren().ElementAt(1);
         Assert.Equal("step", inserted.Name);
@@ -474,7 +484,7 @@ public sealed class AuthorInsertSlotTests
         Assert.Equal("cmd", cmd.Name);
         var fn = Assert.Single(cmd.ElementChildren());
         Assert.Equal("fn", fn.Name);
-        Assert.NotEmpty(fn.InnerText);
+        Assert.Equal("Пояснение.", fn.InnerText);
         Assert.Single(undo);
         Assert.Null(author.CurrentInsertPoint);
         window.Close();

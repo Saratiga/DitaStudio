@@ -78,6 +78,12 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     /// </summary>
     public virtual bool InsertInlineElement(DitaNode element, string placeholder) => false;
 
+    /// <summary>Черновик новой сноски у курсора/поверх выделения; документ и отмена не меняются.</summary>
+    public virtual FootnoteEditSession? PrepareFootnote() => null;
+
+    /// <summary>Черновик существующей сноски; Commit заменяет детей, сохраняя атрибуты fn.</summary>
+    public virtual FootnoteEditSession? PrepareFootnoteEdit(DitaNode fn) => null;
+
     public virtual bool InsertInlineFragment(DitaNode node) => false;
 
     public virtual bool InsertText(string text) => false;
@@ -104,6 +110,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     public bool InsertElement(string name)
     {
+        if (name == "fn")
+        {
+            return false; // новая сноска — только через модальное окно; старый синхронный путь удалён
+        }
+
         if (Document is null || CurrentNode is null)
         {
             return false;
@@ -274,6 +285,17 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         return TryInsertInlineAtInsertPoint(element);
+    }
+
+    /// <summary>Можно ли вставить фразовый элемент в активный слот, не меняя документ.</summary>
+    public bool CanInsertInlineAtInsertPoint(string inlineName)
+    {
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is null)
+        {
+            return false;
+        }
+
+        return TryPlaceInlineBlock(inlineName, out _, out _);
     }
 
     /// <summary>
@@ -827,6 +849,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     private bool TryInsertInline(DitaNode current, string name)
     {
+        if (name == "fn")
+        {
+            return false; // fn не может обойти окно сноски другим вызовом
+        }
+
         var catalog = DitaCatalog.Default;
         if (catalog.Get(name) is not { Display: DisplayKind.Inline or DisplayKind.Empty } def ||
             catalog.Get(current.Name) is not { IsMixed: true } ||
@@ -844,7 +871,6 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     /// <summary>Заготовка текста нового фразового элемента — выделена, набор её заменяет.</summary>
     public static string PlaceholderFor(ElementDef def) => def.Name switch
     {
-        "fn" => Loc.T("Msg_FootnoteText"),
         _ when def.Description.Length is > 0 and <= 40 => def.Description,
         _ => Loc.T("Author_Text")
     };

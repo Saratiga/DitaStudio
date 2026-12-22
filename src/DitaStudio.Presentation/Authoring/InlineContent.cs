@@ -261,7 +261,7 @@ public sealed class InlineContent
                 AppendText(child.Value, path.Count == 0 ? InlineChain.Empty : new InlineChain(path.ToArray(), null));
                 break;
 
-            // Сноска — всегда плашка с номером: её текст правится в области «Сноски» внизу топика.
+            // Сноска — всегда плашка с номером: её текст правится в области «Сноски» внизу топика или в модальном окне.
             case NodeKind.Element when IsInline(child) && child.Children.Count > 0 && child.Name != "fn":
                 // В непустой фразовый элемент спускаемся на любую глубину — каждый лист (текст,
                 // картинка, чужая плашка) получает своё представление (как в WPF InlineEditor).
@@ -748,11 +748,16 @@ public sealed class InlineContent
         return true;
     }
 
+    /// <summary>Узлы DITA для участка [start, end); плашки переносятся по ссылке (как раньше).</summary>
+    public List<DitaNode> BuildNodes(int start, int end) => BuildNodes(start, end, copyChips: false);
+
     /// <summary>
-    /// Узлы DITA для участка [start, end): фразовые элементы цепочек клонируются (с атрибутами)
-    /// и вкладываются в исходном порядке, плашки копируются целиком.
+    /// Отделённая копия узлов участка [start, end) для черновика: фразовые элементы и плашки
+    /// клонируются, поэтому правка копии не отнимает узлы у документа.
     /// </summary>
-    public List<DitaNode> BuildNodes(int start, int end)
+    public List<DitaNode> CopyNodes(int start, int end) => BuildNodes(start, end, copyChips: true);
+
+    private List<DitaNode> BuildNodes(int start, int end, bool copyChips)
     {
         var roots = new List<DitaNode>();
         var originalPath = new List<DitaNode>();
@@ -787,6 +792,13 @@ public sealed class InlineContent
                 var clone = DitaNode.Element(source.Name);
                 foreach (var attr in source.Attributes)
                 {
+                    // Копия в черновик сосуществует с исходным фрагментом (выделение внутри
+                    // элемента с id), поэтому идентичность не дублируем; оформление сохраняем.
+                    if (copyChips && attr.Name == "id")
+                    {
+                        continue;
+                    }
+
                     clone.SetAttribute(attr.Name, attr.Value);
                 }
 
@@ -821,9 +833,10 @@ public sealed class InlineContent
             {
                 FlushText();
                 Descend(chain.Nodes);
-                // Плашка переносится сама, не копией: на неё могут ссылаться другие редакторы
-                // (текст сноски в области «Сноски»). Повтор той же плашки — копией.
-                Append(usedChips.Add(chip) ? chip : chip.CloneDeep());
+                // Для BuildNodes плашка переносится по ссылке; для CopyNodes — всегда копией,
+                // чтобы черновик не менял источник. Повтор той же плашки — тоже копией.
+                var append = copyChips || !usedChips.Add(chip) ? chip.CloneDeep() : chip;
+                Append(append);
                 continue;
             }
 

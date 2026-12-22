@@ -31,6 +31,33 @@ public sealed class InlineContentTests
     }
 
     [Fact]
+    public void CopyNodes_ClonesChips_AndLeavesSourceTreeIntact()
+    {
+        var p = Block("<p>До <b>жир<xref href=\"a.dita\"/>ный</b> после.</p>");
+        var content = InlineContent.FromNode(p);
+        var before = Xml(p);
+        var start = content.Text.IndexOf("жир", StringComparison.Ordinal);
+        var end = content.Text.IndexOf("ный", StringComparison.Ordinal) + "ный".Length;
+
+        var copy = content.CopyNodes(start, end);
+
+        Assert.Equal(before, Xml(p)); // выборка не вынула ни текст, ни плашки из абзаца
+        var fn = DitaNode.Element("fn");
+        foreach (var node in copy)
+        {
+            fn.Add(node);
+        }
+
+        Assert.Equal("<fn><b>жир<xref href=\"a.dita\"/>ный</b></fn>", Xml(fn));
+        var originalXref = p.Descendants().Single(n => n.Name == "xref");
+        var copiedXref = fn.Descendants().Single(n => n.Name == "xref");
+        Assert.NotSame(originalXref, copiedXref);
+        copiedXref.SetAttribute("href", "b.dita");
+        Assert.Equal(before, Xml(p));
+        Assert.Same(p, originalXref.Parent!.Parent);
+    }
+
+    [Fact]
     public void Typing_InheritsFormattingOnTheLeft_AndNotTheChip()
     {
         var p = Block("<p>a <b>bold</b><xref href=\"x.dita\"/>z</p>");

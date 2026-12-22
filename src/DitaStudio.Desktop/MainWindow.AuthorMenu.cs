@@ -20,6 +20,7 @@ public partial class MainWindow
     private DocumentView CreateDocumentView(DitaProject project, DitaDocument document, IPdfPrinter pdfPrinter)
     {
         var view = new DocumentView(project, document, pdfPrinter);
+        view.AuthorEditor.FootnoteEditRequested += (_, fn) => _ = ViewModel.Insert.EditFootnoteAsync(fn);
         if (_livePreview)
         {
             view.ShowLivePreview = true;

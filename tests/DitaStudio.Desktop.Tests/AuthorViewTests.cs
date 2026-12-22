@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Schema;
+using DitaStudio.Core.Validation;
 using DitaStudio.Desktop.Authoring;
 using DitaStudio.Presentation.Authoring;
 using Xunit;
@@ -487,6 +488,20 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
+    public void InsertInlineNode_ReplacesSelection()
+    {
+        var (window, author, document, _) = Show();
+        var second = Paragraphs(document)[1];
+        var editor = Focus(window, author, second, 0);
+        editor.Select("Второй".Length, " абзац".Length);
+        var xref = DitaNode.Element("xref");
+        xref.SetAttribute("href", "other.dita");
+        Assert.True(author.Surface.InsertInlineNode(xref));
+        Assert.Equal("<p>Второй<xref href=\"other.dita\"/>.</p>", DitaStudio.Core.Model.XmlSerializer.ToXml(second));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void InsertInlineNode_LinkWithOwnText_IsTextNotChip()
     {
         // Замечание: при своём тексте ссылки на её месте появлялся непонятный символ (плашка U+FFFC без отрисовки).
@@ -509,23 +524,14 @@ public sealed class AuthorViewTests
     [AvaloniaFact]
     public void InsertElement_InlineGoesToCaret_BlockGoesAfter()
     {
-        // Замечание: сноска и картинка из палитры вставлялись блоком после абзаца, а не у курсора.
+        // Старый синхронный InsertElement("fn") больше не пишет литерал: сноска идёт через окно.
         var (window, author, document, undo) = Show();
         var second = Paragraphs(document)[1];
         var editor = Focus(window, author, second, "Второй".Length);
-
-        Assert.True(author.Surface.InsertElement("fn"));
-        Assert.Equal("<p>Второй<fn>Текст сноски</fn> абзац.</p>", XmlSerializer.ToXml(second));
-        Assert.Contains("Вставка <fn>", undo);
-
-        // Курсор — в текст сноски в области «Сноски», заготовка выделена, набор её заменяет.
-        Dispatcher.UIThread.RunJobs();
-        var fn = second.FirstElement("fn")!;
-        Assert.Equal("Текст сноски", author.EditorFor(fn)!.SelectedText);
-        window.KeyTextInput("Пояснение");
-        Dispatcher.UIThread.RunJobs();
-        author.FlushPendingEdits();
-        Assert.Equal("<p>Второй<fn>Пояснение</fn> абзац.</p>", XmlSerializer.ToXml(second));
+        var before = XmlSerializer.ToXml(second);
+        Assert.False(author.Surface.InsertElement("fn"));
+        Assert.Equal(before, XmlSerializer.ToXml(second));
+        Assert.Empty(undo);
 
         // Выделенный текст оборачивается целиком.
         var first = Paragraphs(document)[0];
@@ -2431,6 +2437,239 @@ public sealed class AuthorViewTests
             AuthorView.EnterSuggestionsEnabled = true;
         }
 
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_CapturesSelectionWithoutMutation_ThenCommitsInOneUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>До <b>выделено</b> после.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = Focus(window, author, p, 0);
+        editor.Select("До ".Length, "выделено".Length);
+        Dispatcher.UIThread.RunJobs();
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+        var session = author.Surface.PrepareFootnote();
+
+        Assert.NotNull(session);
+        Assert.Equal("<fn><b>выделено</b></fn>", DitaStudio.Core.Model.XmlSerializer.ToXml(session!.Draft));
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        Assert.False(document.IsDirty);
+
+        session.Draft.Add(DitaNode.Text("!"));
+        Assert.Null(session.Commit());
+
+        Assert.Equal("<p>До <fn><b>выделено</b>!</fn> после.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        Assert.Single(undo);
+        Assert.Contains("Вставка <fn>", undo[0]);
+        Assert.True(document.IsDirty);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnoteEdit_PreservesAttrs_AndReloadsTheLowerEditor()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>Текст<fn id=\"f1\" callout=\"a\">Старый текст.</fn>.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var fn = p.FirstElement("fn")!;
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+        var session = author.Surface.PrepareFootnoteEdit(fn);
+
+        Assert.NotNull(session);
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        foreach (var child in session!.Draft.Children.ToList())
+        {
+            child.RemoveSelf();
+        }
+
+        session.Draft.Add(DitaNode.Text("Новый текст."));
+        Assert.Null(session.Commit());
+
+        Assert.Same(fn, p.FirstElement("fn"));
+        Assert.Equal("f1", fn.GetAttribute("id"));
+        Assert.Equal("a", fn.GetAttribute("callout"));
+        Assert.Equal("Новый текст.", fn.InnerText);
+        Assert.Equal("Новый текст.", author.EditorFor(fn)!.Text); // нижняя область перечитала тот же узел
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnoteEdit_UnchangedDraft_DoesNotDirtyOrAddUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>Текст<fn id=\"f1\" callout=\"a\">Старый текст.</fn>.</p></conbody></concept>");
+        var fn = Paragraphs(document)[0].FirstElement("fn")!;
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+        var session = author.Surface.PrepareFootnoteEdit(fn);
+
+        Assert.NotNull(session);
+        Assert.Null(session!.Commit());
+
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        Assert.False(document.IsDirty);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_ModelRejectsFn_ReturnsMessageWithoutMutation()
+    {
+        var constrained = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("p", "- topic/p ", DisplayKind.Block, "(#PCDATA)*",
+                new Dictionary<string, AttributeDef>(), "Абзац только с текстом")
+        });
+        DitaCatalog.Activate(constrained);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Без сносок</title><conbody><p>Текст</p></conbody></concept>");
+            var p = Paragraphs(document)[0];
+            Focus(window, author, p, 2);
+            var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+            var session = author.Surface.PrepareFootnote();
+
+            Assert.NotNull(session);
+            var error = session!.Commit();
+            Assert.False(string.IsNullOrWhiteSpace(error));
+            Assert.Contains("контент-модель", error);
+            Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.False(document.IsDirty);
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_CaretInsideKeyword_ModelRejectsFnAtInsertionPoint()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>До <keyword>ключ</keyword> после.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = Focus(window, author, p, "До кл".Length); // между «л» и «ю» внутри keyword
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+        var session = author.Surface.PrepareFootnote();
+        Assert.NotNull(session);
+        session!.Draft.Add(DitaNode.Text("Сноска."));
+
+        var error = session.Commit();
+
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.Contains("контент-модель", error);
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        Assert.False(document.IsDirty);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_SelectionInsideKeyword_ModelRejectsFnAtInsertionPoint()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>До <keyword>ключ</keyword> после.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = Focus(window, author, p, 0);
+        editor.Select("До кл".Length, "ю".Length); // выделена часть содержимого keyword
+        Dispatcher.UIThread.RunJobs();
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+        var session = author.Surface.PrepareFootnote();
+        Assert.NotNull(session);
+        var error = session!.Commit();
+
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.Contains("контент-модель", error);
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        Assert.False(document.IsDirty);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_ForeignAnyDescendant_DoesNotBlockValidInsertion()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>Δ <foreign><svg><circle/></svg></foreign> текст.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = author.EditorFor(p)!;
+        var caret = editor.Text.IndexOf(".", StringComparison.Ordinal);
+        Focus(window, author, p, caret);
+        var session = author.Surface.PrepareFootnote();
+        Assert.NotNull(session);
+        session!.Draft.Add(DitaNode.Text("Сноска."));
+
+        Assert.Null(session.Commit());
+
+        Assert.Equal("<p>Δ <foreign><svg>\n  <circle/>\n</svg></foreign> текст<fn>Сноска.</fn>.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        var def = DitaCatalog.Default.Get("p")!;
+        Assert.True(def.Automaton.Validate(DitaCatalog.ChildNames(p), out _, out _));
+        Assert.IsType<DitaStudio.Core.Schema.ContentModel.Any>(DitaCatalog.Default.Get("foreign")!.Model);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_ConrefFallback_DoesNotBlockValidInsertion()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p conref=\"other.dita#t/p\">Δ <svg><circle/></svg> текст.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = author.EditorFor(p)!;
+        var caret = editor.Text.IndexOf(".", StringComparison.Ordinal);
+        Focus(window, author, p, caret);
+        var session = author.Surface.PrepareFootnote();
+        Assert.NotNull(session);
+        session!.Draft.Add(DitaNode.Text("Сноска."));
+
+        Assert.Null(session.Commit());
+
+        Assert.Equal("<p conref=\"other.dita#t/p\">Δ <svg>\n  <circle/>\n</svg> текст<fn>Сноска.</fn>.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        Assert.False(DitaCatalog.Default.Get("p")!.Automaton.Validate(DitaCatalog.ChildNames(p), out _, out _));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_PartialSelectionInsideIdentifiedPhrase_DoesNotDuplicateId()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>До <b id=\"imp\">важно</b> после.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = Focus(window, author, p, 0);
+        editor.Select("До ".Length, "важ".Length);
+        Dispatcher.UIThread.RunJobs();
+
+        var session = author.Surface.PrepareFootnote();
+
+        Assert.NotNull(session);
+        Assert.Equal("<fn><b>важ</b></fn>", DitaStudio.Core.Model.XmlSerializer.ToXml(session!.Draft));
+        Assert.Null(session.Commit());
+        Assert.Equal("<p>До <fn><b>важ</b></fn><b id=\"imp\">но</b> после.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        Assert.Single(document.Root.DescendantsAndSelf(), n => n.GetAttribute("id") == "imp");
+        Assert.DoesNotContain(new DitaValidator().Validate(document), issue => issue.Severity == IssueSeverity.Error);
         window.Close();
     }
 

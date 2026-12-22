@@ -68,10 +68,10 @@ public sealed partial class AvaloniaDialogService : IDialogService
         return window;
     }
 
-    /// <summary>Показывает окно модально над главным; true — нажата основная кнопка.</summary>
-    private async Task<bool> ShowAsync(Window window)
+    /// <summary>Показывает окно модально над главным или указанным владельцем; true — нажата основная кнопка.</summary>
+    private async Task<bool> ShowAsync(Window window, Window? owner = null)
     {
-        var owner = _owner();
+        owner ??= _owner();
         if (owner is null)
         {
             return false;

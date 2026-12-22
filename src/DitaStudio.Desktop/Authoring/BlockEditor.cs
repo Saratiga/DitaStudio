@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -72,6 +73,7 @@ public sealed class BlockEditor : TextEditor
     private bool _dirty;
     private bool _justifyParagraph;
     private List<Misspelling>? _misspellings;
+    private string? _placeholderText;
 
     // Backspace стёр последний знак блока: после записи пустого текста в модель блок удаляется отдельным
     // структурным запросом (не синхронно из обработчика правки — это реентерабельная правка дерева).
@@ -122,6 +124,7 @@ public sealed class BlockEditor : TextEditor
         TextArea.SelectionBorder = null;
         TextArea.SelectionCornerRadius = 0;
         TextArea.TextView.BackgroundRenderers.Add(new SelectionRenderer(this));
+        TextArea.TextView.BackgroundRenderers.Add(new PlaceholderRenderer(this));
         TextArea.TextView.PointerMoved += OnMarksPointerMoved;
         TextArea.AddHandler(PointerPressedEvent, OnPointerPressedTunnel, RoutingStrategies.Tunnel);
         // Щелчок по плашке: поле Capture у TextArea уводит отпускание кнопки на себя, поэтому ловим и нажатие, и отпускание здесь.
@@ -197,6 +200,29 @@ public sealed class BlockEditor : TextEditor
     /// <summary>Плоское содержимое блока или участка между вложенными блоками.</summary>
     public InlineContent Content => _content;
 
+    /// <summary>Необязательная фоновая подсказка пустого редактора; в документ и буфер она не входит.</summary>
+    public string? PlaceholderText
+    {
+        get => _placeholderText;
+        set
+        {
+            if (_placeholderText == value)
+            {
+                return;
+            }
+
+            _placeholderText = value;
+            TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+        }
+    }
+
+    /// <summary>Рисуется ли сейчас фоновая подсказка (её нет в TextDocument и в InlineContent).</summary>
+    public bool IsPlaceholderVisible =>
+        !string.IsNullOrEmpty(_placeholderText) && Document.TextLength == 0 && _content.Length == 0;
+
+    /// <summary>Кисть подсказки — та же muted-кисть темы, что у второстепенных подписей.</summary>
+    public IBrush? PlaceholderBrush => ThemeBrush("TextMuted");
+
     public event EventHandler<StructureRequestEventArgs>? StructureRequested;
 
     /// <summary>В буфере обмена блоки, скопированные «Автором»: вставка в этот блок — вставка блоков после него.</summary>
@@ -259,6 +285,11 @@ public sealed class BlockEditor : TextEditor
         // До записи правки в модель: оболочка может сохранить снимок для отмены (модель ещё без этой правки).
         TextChanging?.Invoke(this, new TextChange(e.Offset, e.RemovalLength, e.InsertionLength));
         _content.Replace(e.Offset, e.RemovalLength, e.InsertedText.Text);
+        if (!string.IsNullOrEmpty(_placeholderText))
+        {
+            TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+        }
+
         _misspellings = null;
         _dirty = true;
         ContentChanged?.Invoke(this, EventArgs.Empty);
@@ -524,11 +555,18 @@ public sealed class BlockEditor : TextEditor
     /// <summary>Вставляет готовый элемент (ссылку, изображение, сноску) плашкой в позицию курсора.</summary>
     public void InsertInlineNode(DitaNode node)
     {
-        var offset = TextArea.Selection.IsEmpty ? CaretOffset : TextArea.Selection.SurroundingSegment.Offset;
+        if (!TextArea.Selection.IsEmpty)
+        {
+            var selected = TextArea.Selection.SurroundingSegment;
+            Document.Remove(selected.Offset, selected.Length);
+            CaretOffset = selected.Offset;
+        }
+
+        var offset = CaretOffset;
 
         // Ссылка со своим текстом (<xref>текст</xref>) — не плашка: плашкой рисуется только пустая ссылка, а у непустой
         // в строке оставался голый символ U+FFFC. Её текст вставляется как текст элемента — так же, как набранный руками.
-        // Сноска остаётся плашкой: её текст живёт в области «Сноски».
+        // Сноска остаётся плашкой: её текст живёт в области «Сноски» или в модальном окне.
         if (node.Name != "fn" && node.Children.Count > 0 && node.Children.All(c => c.Kind == NodeKind.Text))
         {
             var text = string.Concat(node.Children.Select(c => c.Value));
@@ -1035,6 +1073,36 @@ public sealed class BlockEditor : TextEditor
             _misspellings = null;
             TextArea.TextView.InvalidateLayer(KnownLayer.Selection);
         });
+
+    /// <summary>Фоновая подсказка пустого редактора: рисуется ниже текста и не является узлом документа.</summary>
+    private sealed class PlaceholderRenderer : IBackgroundRenderer
+    {
+        private readonly BlockEditor _editor;
+
+        public PlaceholderRenderer(BlockEditor editor) => _editor = editor;
+
+        public KnownLayer Layer => KnownLayer.Background;
+
+        public void Draw(TextView textView, DrawingContext drawingContext)
+        {
+            if (!_editor.IsPlaceholderVisible || textView.VisualLines.Count == 0)
+            {
+                return;
+            }
+
+            var text = new FormattedText(
+                _editor.PlaceholderText!,
+                CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                new Typeface(_editor.FontFamily, _editor.FontStyle, _editor.FontWeight),
+                _editor.FontSize,
+                _editor.PlaceholderBrush ?? Brushes.Gray);
+            var line = textView.VisualLines[0];
+            var y = line.GetTextLineVisualYPosition(line.TextLines[0], VisualYPosition.TextTop) -
+                    textView.ScrollOffset.Y;
+            drawingContext.DrawText(text, new Point(-textView.ScrollOffset.X, y));
+        }
+    }
 
     /// <summary>
     /// Подсветка выделения по строкам переноса: от первого до последнего выделенного знака строки, без хвоста за концом текста. Если выделение

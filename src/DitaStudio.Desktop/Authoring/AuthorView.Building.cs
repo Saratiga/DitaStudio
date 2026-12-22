@@ -442,6 +442,12 @@ public sealed partial class AuthorView
     {
         var node = content.Node;
         var editor = new BlockEditor(content);
+        if (node.Name == "fn")
+        {
+            // Подсказка — фон BlockEditor, а не текст fn (нижняя область и будущее окно).
+            editor.PlaceholderText = Loc.T("Msg_FootnoteText");
+        }
+
         editor.ContentChanged += (_, _) =>
         {
             Modified();
@@ -467,7 +473,17 @@ public sealed partial class AuthorView
                 CommitTitleIfChanged();
             }
         };
-        editor.ChipClicked += (_, e) => EditChip(e.Node, e.Control, editor);
+        editor.ChipClicked += (_, e) =>
+        {
+            if (e.Node.Name == "fn")
+            {
+                FootnoteEditRequested?.Invoke(this, e.Node);
+            }
+            else
+            {
+                EditChip(e.Node, e.Control, editor);
+            }
+        };
         editor.LinkSettingsRequested += (_, e) => EditChip(e.Node, e.Control, editor);
         editor.UnwrapRequested += (_, inline) =>
         {

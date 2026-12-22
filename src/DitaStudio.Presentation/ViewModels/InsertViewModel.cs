@@ -45,6 +45,12 @@ public partial class InsertViewModel : ObservableObject
     [RelayCommand]
     private void InsertElement(string name)
     {
+        if (name == "fn")
+        {
+            InsertFootnoteCommand.Execute(null);
+            return;
+        }
+
         var pane = _docs.Current;
         if (pane is null)
         {
@@ -135,9 +141,6 @@ public partial class InsertViewModel : ObservableObject
 
     [RelayCommand]
     private void InsertCodeblock() => InsertElement("codeblock");
-
-    [RelayCommand]
-    private void InsertFootnote() => InsertElement("fn");
 
     private void Format(string element)
     {

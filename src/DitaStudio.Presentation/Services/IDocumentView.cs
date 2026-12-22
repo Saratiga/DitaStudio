@@ -121,6 +121,12 @@ public interface IAuthorSurface
 
     bool InsertElement(string name);
 
+    /// <summary>Черновик новой сноски у курсора/поверх выделения; документ и отмена не меняются.</summary>
+    FootnoteEditSession? PrepareFootnote() => null;
+
+    /// <summary>Черновик существующей сноски; Commit заменяет детей, сохраняя атрибуты fn.</summary>
+    FootnoteEditSession? PrepareFootnoteEdit(DitaNode fn) => null;
+
     /// <summary>Вставляет блок в точное место вставки (черту) или после текущего блока. false — места нет.</summary>
     bool InsertBlock(DitaNode block) => false;
 
