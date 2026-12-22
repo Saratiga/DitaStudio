@@ -1,3 +1,4 @@
+using System.Text;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Validation;
@@ -124,5 +125,42 @@ internal static partial class CoreChecks
         var errors = new DitaValidator { CheckStyleRules = false }.Validate(document)
             .Where(issue => issue.Severity == IssueSeverity.Error).ToList();
         Check(errors.Count == 0, "результат проходит валидатор: " + string.Join("; ", errors.Select(e => e.Message)));
+
+        // --- Внутренний кодек выделения со сноской: round-trip фразовых элементов и fn.
+        var inlineSource = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Текст <b>жирный</b> <fn><p>Сноска <i>курсив</i></p></fn> конец</p></conbody></concept>");
+        var inlineChildren = inlineSource.Root.FirstElement("conbody")!.FirstElement("p")!.Children.ToList();
+        Check(FootnoteClipboard.ContainsFootnote(inlineChildren.First(n => n.Name == "fn")),
+            "ContainsFootnote находит fn в узле");
+        Check(FootnoteClipboard.ContainsFootnote(inlineChildren), "ContainsFootnote находит fn в наборе inline-узлов");
+        Check(!FootnoteClipboard.ContainsFootnote(inlineChildren[1]), "ContainsFootnote без fn возвращает false");
+
+        var encoded = FootnoteClipboard.Encode(inlineChildren, "Текст жирный  конец");
+        Check(!encoded.PlainText.Contains("<fn") && !encoded.PlainText.Contains("base64"),
+            "плоский текст читаемый и не содержит служебного XML");
+        Check(encoded.Html.Contains("data-ditastudio-inline"), "HTML-вариант содержит внутренний маркер");
+
+        Check(FootnoteClipboard.TryDecode(encoded.Html, out var decodedInline, out var codecError) && codecError is null &&
+              string.Join("", decodedInline.Select(XmlSerializer.ToXml)) == string.Join("", inlineChildren.Select(XmlSerializer.ToXml)),
+            "HTML-вариант самодостаточно восстанавливает форматирование и fn");
+
+        // --- Испорченный маркер возвращает false и сообщение, а не исключение.
+        Check(!FootnoteClipboard.TryDecode("<div data-ditastudio-inline=\"%%%\">x</div>", out _, out var badError) &&
+              !string.IsNullOrEmpty(badError),
+            "испорченный маркер — false и сообщение: " + badError);
+
+        // --- Блочный и неизвестный каталогу элемент в маркере отклоняются.
+        var blockBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("<note><p>блок</p></note>"));
+        Check(!FootnoteClipboard.TryDecode($"<div data-ditastudio-inline=\"{blockBase64}\">x</div>", out _, out var blockError) &&
+              !string.IsNullOrEmpty(blockError),
+            "блочный элемент в маркере отклоняется: " + blockError);
+
+        var unknownBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("<script>alert(1)</script>"));
+        Check(!FootnoteClipboard.TryDecode($"<div data-ditastudio-inline=\"{unknownBase64}\">x</div>", out _, out var unknownError) &&
+              !string.IsNullOrEmpty(unknownError),
+            "неизвестный каталогу элемент отклоняется: " + unknownError);
+
+        // --- Обычный HTML без маркера — не наше выделение.
+        Check(!FootnoteClipboard.TryDecode("<p>обычный</p>", out _, out _), "обычный HTML без маркера не декодируется");
     }
 }
