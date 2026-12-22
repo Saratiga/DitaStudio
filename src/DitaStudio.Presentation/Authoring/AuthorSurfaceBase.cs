@@ -78,6 +78,12 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     /// </summary>
     public virtual bool InsertInlineElement(DitaNode element, string placeholder) => false;
 
+    /// <summary>Черновик новой сноски у курсора/поверх выделения; документ и отмена не меняются.</summary>
+    public virtual FootnoteEditSession? PrepareFootnote() => null;
+
+    /// <summary>Черновик существующей сноски; Commit заменяет детей, сохраняя атрибуты fn.</summary>
+    public virtual FootnoteEditSession? PrepareFootnoteEdit(DitaNode fn) => null;
+
     public virtual bool InsertInlineFragment(DitaNode node) => false;
 
     public virtual bool InsertText(string text) => false;

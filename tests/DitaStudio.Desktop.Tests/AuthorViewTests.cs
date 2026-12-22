@@ -2448,6 +2448,103 @@ public sealed class AuthorViewTests
         window.Close();
     }
 
+    [AvaloniaFact]
+    public void PrepareFootnote_CapturesSelectionWithoutMutation_ThenCommitsInOneUndo()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>До <b>выделено</b> после.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = Focus(window, author, p, 0);
+        editor.Select("До ".Length, "выделено".Length);
+        Dispatcher.UIThread.RunJobs();
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+        var session = author.Surface.PrepareFootnote();
+
+        Assert.NotNull(session);
+        Assert.Equal("<fn><b>выделено</b></fn>", DitaStudio.Core.Model.XmlSerializer.ToXml(session!.Draft));
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        Assert.False(document.IsDirty);
+
+        session.Draft.Add(DitaNode.Text("!"));
+        Assert.Null(session.Commit());
+
+        Assert.Equal("<p>До <fn><b>выделено</b>!</fn> после.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        Assert.Single(undo);
+        Assert.Contains("Вставка <fn>", undo[0]);
+        Assert.True(document.IsDirty);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnoteEdit_PreservesAttrs_AndReloadsTheLowerEditor()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>Текст<fn id=\"f1\" callout=\"a\">Старый текст.</fn>.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var fn = p.FirstElement("fn")!;
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+        var session = author.Surface.PrepareFootnoteEdit(fn);
+
+        Assert.NotNull(session);
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Empty(undo);
+        foreach (var child in session!.Draft.Children.ToList())
+        {
+            child.RemoveSelf();
+        }
+
+        session.Draft.Add(DitaNode.Text("Новый текст."));
+        Assert.Null(session.Commit());
+
+        Assert.Same(fn, p.FirstElement("fn"));
+        Assert.Equal("f1", fn.GetAttribute("id"));
+        Assert.Equal("a", fn.GetAttribute("callout"));
+        Assert.Equal("Новый текст.", fn.InnerText);
+        Assert.Equal("Новый текст.", author.EditorFor(fn)!.Text); // нижняя область перечитала тот же узел
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_ModelRejectsFn_ReturnsMessageWithoutMutation()
+    {
+        var constrained = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("p", "- topic/p ", DisplayKind.Block, "(#PCDATA)*",
+                new Dictionary<string, AttributeDef>(), "Абзац только с текстом")
+        });
+        DitaCatalog.Activate(constrained);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Без сносок</title><conbody><p>Текст</p></conbody></concept>");
+            var p = Paragraphs(document)[0];
+            Focus(window, author, p, 2);
+            var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+
+            var session = author.Surface.PrepareFootnote();
+
+            Assert.NotNull(session);
+            var error = session!.Commit();
+            Assert.False(string.IsNullOrWhiteSpace(error));
+            Assert.Contains("контент-модель", error);
+            Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.False(document.IsDirty);
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("light")]
     [InlineData("dark")]

@@ -12,6 +12,7 @@ using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Presentation.Authoring;
+using DitaStudio.Presentation.Services;
 using DitaStudio.Core.Localization;
 
 namespace DitaStudio.Desktop.Authoring;
@@ -1054,6 +1055,10 @@ public sealed partial class AuthorView : UserControl
         public override bool StartMarkerPen(string? token) => _view.StartMarkerPen(token);
 
         public override void StopMarkerPen() => _view.StopMarkerPen();
+
+        public override FootnoteEditSession? PrepareFootnote() => _view.PrepareFootnote();
+
+        public override FootnoteEditSession? PrepareFootnoteEdit(DitaNode fn) => _view.PrepareFootnoteEdit(fn);
 
         public override bool InsertInlineElement(DitaNode element, string placeholder)
         {
