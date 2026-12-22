@@ -274,6 +274,16 @@ public partial class ProjectViewModel : ObservableObject
         }
     }
 
+    /// <summary>«Удалить ключ» со вкладки «Ключи»: подтверждение, все карты проекта, undo открытых карт.</summary>
+    [RelayCommand]
+    private async Task DeleteKey()
+    {
+        if (SelectedKey is { } key)
+        {
+            await _map.DeleteKeyAsync(key);
+        }
+    }
+
     /// <summary>Подключает другой проект как источник ключей (мультипроектный workspace):
     /// его карты не публикуются вместе с текущим проектом, но keyref/conref на ключ, которого
     /// нет в своём проекте, теперь ищется и там. Связь сохраняется вместе с проектом.</summary>

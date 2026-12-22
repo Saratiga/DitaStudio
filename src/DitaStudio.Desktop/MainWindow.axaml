@@ -598,8 +598,19 @@
                             <Button Name="EditKeyButton" Padding="10,4" Content="{loc:Tr Btn_EditKey}" Command="{Binding ProjectPanel.EditKeyCommand}"
                                     IsVisible="{Binding Map.HasSelectedMap, FallbackValue=False}"
                                     ToolTip.Tip="{loc:Tr Tip_EditKey}" />
+                            <Button Name="DeleteKeyButton" Padding="10,4" Content="{loc:Tr Btn_DeleteKey}"
+                                    Command="{Binding ProjectPanel.DeleteKeyCommand}"
+                                    IsEnabled="{Binding ProjectPanel.SelectedKey, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                    ToolTip.Tip="{loc:Tr Tip_DeleteKey}" />
                         </StackPanel>
-                        <DataGrid Name="KeysGrid" ItemsSource="{Binding ProjectPanel.Keys}" SelectedItem="{Binding ProjectPanel.SelectedKey}" DoubleTapped="OnKeyDoubleTapped">
+                        <DataGrid Name="KeysGrid" ItemsSource="{Binding ProjectPanel.Keys}" SelectedItem="{Binding ProjectPanel.SelectedKey}"
+                                  DoubleTapped="OnKeyDoubleTapped" KeyDown="OnKeysGridKeyDown">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Name="DeleteKeyMenuItem" Header="{loc:Tr Btn_DeleteKey}"
+                                              Click="OnDeleteKeyMenuClick" />
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
                             <DataGrid.Columns>
                                 <DataGridTemplateColumn Header="{loc:Tr Col_Key}" Width="170">
                                     <DataGridTemplateColumn.CellTemplate>

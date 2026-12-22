@@ -169,22 +169,10 @@ public sealed class KeyDialogForm
     /// <summary>Проверяет поля и собирает результат; при ошибке показывает текст и возвращает false.</summary>
     public bool TryBuild(out KeyCreateResult? result)
     {
-        var keys = NameBox.Text?.Trim();
+        var keys = KeyNames.Normalize(NameBox.Text);
+        NameBox.Text = keys;
         Error.IsVisible = false;
-        var keyKind = (Kind.SelectedItem as KindChoice)?.Value ?? KeyKind.Text;
-        var firstName = (keys ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
-        if (firstName.Length > 0 && _project.Keys.TryGetValue(firstName, out var found))
-        {
-            if (_existing is null || !ReferenceEquals(found.Source, _existing.Source))
-            {
-                Error.Text = Loc.T(_existing is null ? "Key_AlreadyExists" : "Key_NameTaken", firstName);
-                Error.IsVisible = true;
-                result = null;
-                return false;
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(keys))
+        if (keys.Length == 0)
         {
             Error.Text = Loc.T("Key_NameRequired");
             Error.IsVisible = true;
@@ -192,6 +180,16 @@ public sealed class KeyDialogForm
             return false;
         }
 
+        var conflict = KeyDefinitionEditor.FindConflict(_project, keys, _existing?.Source, _existing?.Key);
+        if (conflict is not null)
+        {
+            Error.Text = Loc.T(_existing is null ? "Key_AlreadyExists" : "Key_NameTaken", keys);
+            Error.IsVisible = true;
+            result = null;
+            return false;
+        }
+
+        var keyKind = (Kind.SelectedItem as KindChoice)?.Value ?? KeyKind.Text;
         string? href = null;
         string? value = null;
         switch (keyKind)
@@ -231,7 +229,7 @@ public sealed class KeyDialogForm
             return false;
         }
 
-        result = new KeyCreateResult(keys!, keyKind, href, value, DescriptionBox.Text?.Trim());
+        result = new KeyCreateResult(keys, keyKind, href, value, DescriptionBox.Text?.Trim());
         return true;
     }
 
@@ -240,7 +238,7 @@ public sealed class KeyDialogForm
     {
         NameBox.Text = existing.Key;
         DescriptionBox.Text = existing.Description ?? string.Empty;
-        var initialKind = DetectKind(existing);
+        var initialKind = KeyDefinitionEditor.KindOf(existing);
         SelectKind(initialKind);
         switch (initialKind)
         {
@@ -249,6 +247,7 @@ public sealed class KeyDialogForm
                 break;
             case KeyKind.Topic:
                 _topicPath.Text = existing.Href ?? string.Empty;
+                // «Текст ссылки» топика — эффективный KeyText: navtitle, а при его отсутствии keyword.
                 _linkText.Text = existing.KeyText ?? string.Empty;
                 break;
             case KeyKind.External:
@@ -299,26 +298,6 @@ public sealed class KeyDialogForm
         row.Children.Add(browse);
         row.Children.Add(target);
         return row;
-    }
-
-    private static KeyKind DetectKind(KeyDefinition key)
-    {
-        if (string.IsNullOrEmpty(key.Href))
-        {
-            return KeyKind.Text;
-        }
-
-        if (key.Scope == "external")
-        {
-            return KeyKind.External;
-        }
-
-        if (key.Format is "png" or "jpg" or "jpeg" or "gif" or "svg" or "bmp")
-        {
-            return KeyKind.Image;
-        }
-
-        return KeyKind.Topic; // глоссарий без format неотличим — редактируется как «Ссылка на топик»
     }
 
     private static FileFilter[] KeyImageFilters => new[]

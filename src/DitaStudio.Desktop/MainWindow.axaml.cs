@@ -369,6 +369,25 @@ public partial class MainWindow : Window
     private void OnKeyDoubleTapped(object? sender, TappedEventArgs e) =>
         ViewModel.ProjectPanel.InsertSelectedKeyCommand.Execute(null);
 
+    private void OnKeysGridKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None || ViewModel.ProjectPanel.SelectedKey is null)
+        {
+            return;
+        }
+
+        ViewModel.ProjectPanel.DeleteKeyCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnDeleteKeyMenuClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.ProjectPanel.SelectedKey is not null)
+        {
+            ViewModel.ProjectPanel.DeleteKeyCommand.Execute(null);
+        }
+    }
+
     private void OnIssueDoubleTapped(object? sender, TappedEventArgs e) =>
         ViewModel.Validation.OpenSelectedIssueCommand.Execute(null);
 

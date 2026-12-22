@@ -57,6 +57,11 @@ public sealed class CoreTests
     [Fact] public void ProjectChangesTests() => Run(CoreChecks.ProjectChangesTests);
     [Fact] public void HtmlPublisherMiscTests() => Run(CoreChecks.HtmlPublisherMiscTests);
     [Fact] public void KeyScopeTests() => Run(CoreChecks.KeyScopeTests);
+    [Fact] public void KeyNamesTests() => Run(CoreChecks.KeyNamesTests);
+    [Fact] public void KeyDefinitionEditorTests() => Run(CoreChecks.KeyDefinitionEditorTests);
+    [Fact] public void KeyReferenceCounterTests() => Run(CoreChecks.KeyReferenceCounterTests);
+    [Fact] public void KeyDeletionTests() => Run(CoreChecks.KeyDeletionTests);
+    [Fact] public void KeyDialogEditTests() => Run(CoreChecks.KeyDialogEditTests);
     [Fact] public void KeyDefinitionMiscTests() => Run(CoreChecks.KeyDefinitionMiscTests);
     [Fact] public void KeydefBuilderTests() => Run(CoreChecks.KeydefBuilderTests);
     [Fact] public void KeydefKindBuilderTests() => Run(CoreChecks.KeydefKindBuilderTests);
