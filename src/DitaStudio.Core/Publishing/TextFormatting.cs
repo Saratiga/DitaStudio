@@ -94,6 +94,46 @@ public static class TextFormatting
         return digits.Length == 6 && digits.All(Uri.IsHexDigit) ? "#" + digits.ToUpperInvariant() : null;
     }
 
+    /// <summary>Класс своего цвета текста: color-rrggbb; совпавший с именованным — именованный класс.</summary>
+    public static string? ColorToken(string? hex)
+    {
+        var digits = hex?.Trim().TrimStart('#');
+        if (digits is not { Length: 6 } || !digits.All(Uri.IsHexDigit))
+        {
+            return null;
+        }
+
+        var upper = "#" + digits.ToUpperInvariant();
+        return Colors.FirstOrDefault(c => c.Hex == upper).Token ?? ColorPrefix + digits.ToLowerInvariant();
+    }
+
+    /// <summary>Цвет класса color-… (#RRGGBB): именованного или канонического color-rrggbb; null — не цвет.</summary>
+    public static string? ParseColorToken(string token)
+    {
+        if (!token.StartsWith(ColorPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (Colors.FirstOrDefault(c => c.Token == token) is { Token: not null } named)
+        {
+            return named.Hex;
+        }
+
+        var digits = token[ColorPrefix.Length..];
+        return digits.Length == 6 && digits.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
+            ? "#" + digits.ToUpperInvariant()
+            : null;
+    }
+
+    /// <summary>Класс своего цвета текста, для которого нет правила встроенного CSS.</summary>
+    public static bool IsCustomColor(string token) =>
+        ParseColorToken(token) is not null && !Colors.Any(c => c.Token == token);
+
+    /// <summary>Правило CSS своего цвета текста для HTML/PDF и DOCX; null — именованный цвет.</summary>
+    public static string? CustomColorCss(string token) =>
+        IsCustomColor(token) ? $"color: {ParseColorToken(token)}" : null;
+
     /// <summary>Цвет маркера узла (#RRGGBB); null — не задан.</summary>
     public static string? MarkOf(DitaNode node) =>
         Tokens(node).Select(ParseMarkToken).FirstOrDefault(hex => hex is not null);
@@ -127,7 +167,7 @@ public static class TextFormatting
 
     /// <summary>Правило CSS класса, которого нет во встроенном списке (свой размер или цвет маркера, а также правила абзаца: отступы, интервалы, межстрочный); null — класс обычный.</summary>
     public static string? CustomClassCss(string token) =>
-        CustomSizeCss(token) ?? CustomMarkCss(token) ?? ParagraphFormatting.ClassCss(token);
+        CustomSizeCss(token) ?? CustomColorCss(token) ?? CustomMarkCss(token) ?? ParagraphFormatting.ClassCss(token);
 
     /// <summary>Наименьший и наибольший размер шрифта, пт, который можно задать своим числом.</summary>
     public const double MinCustomSize = 4;
@@ -227,7 +267,7 @@ public static class TextFormatting
 
     /// <summary>Цвет класса color-… (#RRGGBB); null — не задан.</summary>
     public static string? ColorOf(DitaNode node) =>
-        Token(node, ColorPrefix) is { } token ? Colors.FirstOrDefault(c => c.Token == token).Hex : null;
+        Token(node, ColorPrefix) is { } token ? ParseColorToken(token) : null;
 
     /// <summary>
     /// Выравнивание блока: text-align класса align-… или (у ячейки CALS) стандартного @align;

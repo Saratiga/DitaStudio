@@ -22,7 +22,7 @@ public sealed record CaretFormatting(IReadOnlySet<string> Elements, double? Size
 
         var size = First(TextFormatting.SizePrefix) is { } sizeToken ? TextFormatting.ParseSizeToken(sizeToken) : null;
         var color = First(TextFormatting.ColorPrefix) is { } colorToken
-            ? TextFormatting.Colors.FirstOrDefault(c => c.Token == colorToken).Hex ?? TextFormatting.ParseMarkToken("mark-" + colorToken[TextFormatting.ColorPrefix.Length..])
+            ? TextFormatting.ParseColorToken(colorToken)
             : null;
         var mark = First(TextFormatting.MarkPrefix) is { } markToken
             ? TextFormatting.Marks.FirstOrDefault(m => m.Token == markToken).Hex ?? TextFormatting.ParseMarkToken(markToken)
