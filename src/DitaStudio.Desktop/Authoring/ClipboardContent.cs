@@ -20,6 +20,13 @@ internal static class ClipboardContent
         "PNG", "image/png", "public.png", "JFIF", "image/jpeg", "GIF", "image/gif", "DeviceIndependentBitmap", "Bitmap"
     };
 
+    /// <summary>Переносимый HTML («text/html»). Пишется байтами UTF-8: чтение в <see cref="ReadHtmlAsync"/> идёт через
+    /// <c>IClipboard.GetDataAsync</c>, который достаёт нестандартные форматы как массив байтов, а не строку.</summary>
+    private static readonly DataFormat<byte[]> HtmlFormat = DataFormat.CreateBytesPlatformFormat("text/html");
+
+    /// <summary>«HTML Format» на Windows — CF_HTML-обёртка с корректными смещениями, байтами UTF-8.</summary>
+    private static readonly DataFormat<byte[]> CfHtmlFormat = DataFormat.CreateBytesPlatformFormat("HTML Format");
+
     /// <summary>HTML из буфера или null: Word кладёт разметку с <c>StartFragment</c> в «HTML Format».</summary>
     public static async Task<string?> ReadHtmlAsync(IClipboard clipboard)
     {
@@ -39,6 +46,53 @@ internal static class ClipboardContent
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Пишет в системный буфер плоский текст и HTML одной операцией (а не двумя подряд, чтобы не было гонки с чужим
+    /// чтением). HTML кладётся отдельным форматом, а не в текст, поэтому плоский текст остаётся читаемым для других
+    /// приложений. На Windows дополнительно пишется «HTML Format» с CF_HTML-обёрткой (Version:0.9, смещения
+    /// StartHTML/EndHTML/StartFragment/EndFragment в байтах UTF-8) — так разметку видят Word и другие приложения.
+    /// Если платформа не умеет писать HTML, сохраняется хотя бы текст, и команда копирования не падает.
+    /// </summary>
+    public static async Task WriteRichAsync(IClipboard clipboard, string text, string html)
+    {
+        try
+        {
+            var item = new DataTransferItem();
+            item.SetText(text);
+            item.Set(HtmlFormat, System.Text.Encoding.UTF8.GetBytes(html));
+            if (OperatingSystem.IsWindows())
+            {
+                item.Set(CfHtmlFormat, System.Text.Encoding.UTF8.GetBytes(BuildCfHtml(html)));
+            }
+
+            var transfer = new DataTransfer();
+            transfer.Add(item);
+            await clipboard.SetDataAsync(transfer);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            // Платформа не умеет записать HTML — остаётся хотя бы плоский текст.
+            await clipboard.SetTextAsync(text);
+        }
+    }
+
+    /// <summary>CF_HTML-обёртка для «HTML Format»: заголовок с десятичными смещениями в байтах UTF-8 и фрагмент
+    /// между маркерами StartFragment/EndFragment.</summary>
+    private static string BuildCfHtml(string fragment)
+    {
+        const string headerFormat =
+            "Version:0.9\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
+        var body = "<html><body>\r\n<!--StartFragment-->" + fragment + "<!--EndFragment-->\r\n</body></html>";
+
+        // Ширина каждого смещения фиксирована (10 цифр), поэтому длина заголовка не зависит от самих значений.
+        var headerLength = System.Text.Encoding.UTF8.GetByteCount(string.Format(headerFormat, 0, 0, 0, 0));
+        var startFragment = headerLength + System.Text.Encoding.UTF8.GetByteCount("<html><body>\r\n<!--StartFragment-->");
+        var endFragment = startFragment + System.Text.Encoding.UTF8.GetByteCount(fragment);
+        var endHtml = headerLength + System.Text.Encoding.UTF8.GetByteCount(body);
+
+        return string.Format(headerFormat, headerLength, endHtml, startFragment, endFragment) + body;
     }
 
     /// <summary>
