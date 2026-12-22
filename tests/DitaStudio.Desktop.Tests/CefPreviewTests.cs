@@ -2532,8 +2532,7 @@ public sealed class CefPreviewTests
         var pages = int.Parse(await pane.EvaluateAsync("ditaPageCount()") ?? "0", CultureInfo.InvariantCulture);
         var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
         Assert.True(pages >= 2 && pages <= 10, "число листов ограничено: " + pages);
-        Assert.True(pages >= nested && pages <= nested + 2,
-            "листов с учётом вводного текста: " + pages + ", вложенных фрагментов: " + nested);
+        Assert.Equal(pages, nested);
         Assert.Equal("true", await pane.EvaluateAsync(
             "Array.prototype.every.call(document.querySelectorAll('#pages .sheet'),function(s){return s.querySelectorAll('table table').length>=1;})"));
         Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
@@ -2710,7 +2709,8 @@ public sealed class CefPreviewTests
         var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
         Assert.True(nested >= 2, "вложенная таблица разбита на несколько фрагментов: " + nested);
         Assert.True(pages >= 2 && pages <= 10, "число листов ограничено: " + pages);
-        Assert.Equal(pages, nested);
+        Assert.True(pages >= nested && pages <= nested + 2,
+            "листов с учётом вводного текста: " + pages + ", вложенных фрагментов: " + nested);
         Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
         Assert.Equal("1", await pane.EvaluateAsync("document.getElementById('pages').textContent.split('ВНУТРЕННЯЯ_ШАПКА').length - 1"));
         foreach (var marker in new[] { "ВНУТР_000", "ВНУТР_059" })
