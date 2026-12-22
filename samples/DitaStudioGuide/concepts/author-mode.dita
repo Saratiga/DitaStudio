@@ -9,8 +9,9 @@
       редактирования. Фразовые элементы, у которых есть прямой текст (<codeph>b</codeph>,
       <codeph>i</codeph>, <codeph>codeph</codeph>, <codeph>uicontrol</codeph> и подобные),
       показываются как оформленный текст прямо внутри абзаца. Сноски (<codeph>fn</codeph>) не
-      разрывают текст: в строке — плашка «сноска 1», а текст сноски правится в области
-      <uicontrol>Сноски</uicontrol> внизу топика. Блоки-обёртки — <codeph>div</codeph>,
+      разрывают текст: в строке — плашка «сноска 1», а текст сноски правится в окне
+      <uicontrol>Сноска</uicontrol> по команде или щелчку по плашке; нижняя область
+      <uicontrol>Сноски</uicontrol> остаётся для быстрой правки. Блоки-обёртки — <codeph>div</codeph>,
       <codeph>bodydiv</codeph>, <codeph>section</codeph>, <codeph>sectiondiv</codeph>,
       <codeph>fig</codeph> — обведены полосой слева с подписью, чтобы было видно, где они
       начинаются и кончаются.</p>
