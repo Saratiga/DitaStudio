@@ -148,7 +148,13 @@ public partial class MainWindow
             Icon = Swatch(c.Hex),
             Command = ViewModel.Insert.SetTextColorCommand,
             CommandParameter = c.Token
-        }).Append(new Separator())
+        }).Append(new MenuItem
+          {
+              Header = Loc.T("Win_MoreColors"),
+              Command = ViewModel.Insert.SetTextColorCommand,
+              CommandParameter = InsertViewModel.CustomColor
+          })
+          .Append(new Separator())
           .Append(new MenuItem { Header = Loc.T("Win_NoColor"), Command = ViewModel.Insert.SetTextColorCommand, CommandParameter = null })
           .ToList();
 
@@ -539,6 +545,16 @@ public partial class MainWindow
             swatch.Click += (_, _) => ColorButton.Flyout?.Hide();
             panel.Children.Add(swatch);
         }
+
+        var custom = new Button
+        {
+            Content = Loc.T("Win_MoreColors"),
+            Margin = new Avalonia.Thickness(2, 6, 2, 2),
+            Command = ViewModel.Insert.SetTextColorCommand,
+            CommandParameter = InsertViewModel.CustomColor
+        };
+        custom.Click += (_, _) => ColorButton.Flyout?.Hide();
+        panel.Children.Add(custom);
 
         var none = new Button
         {
