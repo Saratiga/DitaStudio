@@ -148,6 +148,7 @@ public sealed class CoreTests
     [Fact] public void HtmlPasteTests() => Run(CoreChecks.HtmlPasteTests);
     [Fact] public void HtmlPasteFlattenTests() => Run(CoreChecks.HtmlPasteFlattenTests);
     [Fact] public void WordColorTests() => Run(CoreChecks.WordColorTests);
+    [Fact] public void WordStyleRulesTests() => Run(CoreChecks.WordStyleRulesTests);
     [Fact] public void WeatherTests() => Run(CoreChecks.WeatherTests);
     [Fact] public void PagePlacementTests() => Run(CoreChecks.PagePlacementTests);
     [Fact] public void RemarksTests() => Run(CoreChecks.RemarksTests);
