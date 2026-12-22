@@ -160,13 +160,35 @@ public partial class InsertViewModel
         ApplyTextFormat(TextFormatting.SizePrefix, token, token is null ? Loc.T("Msg_FontSizeCleared") : Loc.T("Msg_FontSize00Pt", TextFormatting.ParseSizeToken(token)));
     }
 
-    /// <summary>Цвет выделения или дальнейшего набора: color-red… или null — снять.</summary>
+    /// <summary>Параметр команды цвета текста «Другой цвет…».</summary>
+    public const string CustomColor = "custom";
+
+    /// <summary>Цвет выделения/набора: именованный color-*, свой color-rrggbb, null — снять.</summary>
     [RelayCommand]
-    private void SetTextColor(string? token)
+    private async Task SetTextColor(string? token)
     {
-        var color = TextFormatting.Colors.FirstOrDefault(c => c.Token == token);
-        ApplyTextFormat(TextFormatting.ColorPrefix, color.Token,
-            color.Token is null ? Loc.T("Msg_TextColorCleared") : Loc.T("Msg_TextColor0", color.Label.ToLowerInvariant()));
+        if (token == CustomColor)
+        {
+            var current = _docs.Current?.Author.CurrentNode is { } node
+                ? TextFormatting.ColorOf(node)
+                : null;
+            var picked = await _ui.Dialogs.PickColorAsync(Loc.T("Win_TextColor"), current);
+            if (picked is null || TextFormatting.ColorToken(picked) is not { } custom)
+            {
+                return;
+            }
+
+            token = custom;
+        }
+
+        var normalized = token is null ? null : TextFormatting.ParseColorToken(token);
+        var className = normalized is null ? null : TextFormatting.ColorToken(normalized);
+        var label = TextFormatting.Colors.FirstOrDefault(c => c.Token == className).Label?.ToLowerInvariant()
+            ?? normalized
+            ?? className
+            ?? token!;
+        ApplyTextFormat(TextFormatting.ColorPrefix, className,
+            className is null ? Loc.T("Msg_TextColorCleared") : Loc.T("Msg_TextColor0", label));
     }
 
     /// <summary>

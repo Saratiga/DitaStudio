@@ -2561,6 +2561,53 @@ public sealed class MainWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task ColorPalette_MoreColorsPicksHexAndCancels()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p" && n.InnerText.StartsWith("Проект"));
+        var editor = pane.AuthorEditor.EditorFor(p)!;
+        editor.FocusEditor(0);
+        editor.Select(0, "Проект".Length);
+
+        var colorButton = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "ColorButton");
+        var palette = (WrapPanel)((Flyout)colorButton.Flyout!).Content!;
+        Assert.Contains(palette.Children.OfType<Button>(),
+            b => b.Content as string == "Другой цвет…" &&
+                 ReferenceEquals(b.Command, vm.Insert.SetTextColorCommand) &&
+                 b.CommandParameter as string == Presentation.ViewModels.InsertViewModel.CustomColor);
+
+        var running = vm.Insert.SetTextColorCommand.ExecuteAsync(Presentation.ViewModels.InsertViewModel.CustomColor);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var hex = dialog.GetLogicalDescendants().OfType<TextBox>()
+            .First(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Код цвета");
+        hex.Text = "#12ab34";
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await running;
+        pane.AuthorEditor.FlushPendingEdits();
+        Assert.Contains(p.DescendantsAndSelf(),
+            n => n.GetAttribute("outputclass") == "color-12ab34");
+
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(p);
+        editor = pane.AuthorEditor.EditorFor(p)!;
+        editor.FocusEditor(0);
+        editor.Select(0, editor.Text.Length);
+        var cancelling = vm.Insert.SetTextColorCommand.ExecuteAsync(Presentation.ViewModels.InsertViewModel.CustomColor);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(window.OwnedWindows).GetLogicalDescendants().OfType<Button>()
+            .First(b => b.Content as string == "Отмена")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await cancelling;
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task NumberedParagraphButton_TogglesClassAndMark()
     {
         var (window, vm) = await OpenAsync();
