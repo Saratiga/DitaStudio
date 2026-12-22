@@ -197,6 +197,9 @@
   <data name="Author_ClearSelection" xml:space="preserve">
     <value>Снять выделение</value>
   </data>
+  <data name="Author_ClipboardFootnoteMalformed" xml:space="preserve">
+    <value>В буфере обмена повреждённая сноска — вставка не выполнена: {0}</value>
+  </data>
   <data name="Author_ColumnInsertedToTheLeft" xml:space="preserve">
     <value>Столбец вставлен слева.</value>
   </data>

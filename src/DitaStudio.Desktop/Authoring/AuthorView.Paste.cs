@@ -31,7 +31,14 @@ public sealed partial class AuthorView
 
         // Сначала только разбор без записи на диск и проверка места: отказ не должен оставлять файлы картинок.
         var previewWrites = new ImageWriteSet { DryRun = true };
-        var preview = HtmlToDita.Convert(html, src => SaveImageSource(src, previewWrites), options);
+        var (preview, previewError) = ConvertClipboardHtml(html, src => SaveImageSource(src, previewWrites), options);
+        if (previewError is not null)
+        {
+            // Распознанная сноска Word повреждена: молча превращать её в текст или ссылку нельзя.
+            StatusRequested?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", previewError));
+            return false;
+        }
+
         if (previewWrites.SaveFailed)
         {
             // Картинку из HTML нужно сохранить, а пути документа (или проекта) нет — молча её не теряем.
@@ -62,7 +69,14 @@ public sealed partial class AuthorView
         var writes = new ImageWriteSet();
         try
         {
-            var blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
+            var (blocks, blockError) = ConvertClipboardHtml(html, src => SaveImageSource(src, writes), options);
+            if (blockError is not null)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", blockError));
+                return false;
+            }
+
             if (writes.SaveFailed)
             {
                 writes.Rollback(Document);
@@ -133,10 +147,7 @@ public sealed partial class AuthorView
         var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
         if (leading.Count > 0)
         {
-            foreach (var name in leading.SelectMany(p => p.Descendants())
-                                       .Where(n => n.Kind == NodeKind.Element)
-                                       .Select(n => n.Name)
-                                       .Distinct())
+            foreach (var name in leading.SelectMany(InsertedInlineNames).Distinct())
             {
                 if (!DitaCatalog.Default.CanInsert(editor.Node, name, editor.Node.ElementChildren().Count()))
                 {
@@ -163,10 +174,7 @@ public sealed partial class AuthorView
         // встроенный каталог разрешает его в любом смешанном блоке, внешние DTD могут ограничивать.
         if (leading.Count > 0)
         {
-            foreach (var name in leading.SelectMany(p => p.Descendants())
-                                       .Where(n => n.Kind == NodeKind.Element)
-                                       .Select(n => n.Name)
-                                       .Distinct())
+            foreach (var name in leading.SelectMany(InsertedInlineNames).Distinct())
             {
                 if (!DitaCatalog.Default.CanInsert(editor.Node, name, editor.Node.ElementChildren().Count()))
                 {
@@ -302,6 +310,15 @@ public sealed partial class AuthorView
         bool pasted;
         switch (ClipboardClassifier.Kind(payload))
         {
+            case ClipboardKind.DitaInline:
+                if (!FootnoteClipboard.TryDecode(payload.Html, out var inlineNodes, out var inlineError))
+                {
+                    StatusRequested?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", inlineError ?? string.Empty));
+                    return Task.FromResult(false);
+                }
+
+                pasted = PasteInlineAtInsertPoint(inlineNodes);
+                break;
             case ClipboardKind.Html:
                 pasted = PasteHtmlAtInsertPoint(payload.Html!);
                 break;
@@ -342,6 +359,185 @@ public sealed partial class AuthorView
         return Task.FromResult(pasted);
     }
 
+    /// <summary>
+    /// Внутреннее фразовое выделение со сноской — в точный слот: фразовые узлы оборачиваются в <c>p</c>, который
+    /// встаёт ровно в слот (или в допустимое место выше по контент-модели). Один шаг отмены; до него — пробная
+    /// проверка места и содержимого без изменения документа.
+    /// </summary>
+    private bool PasteInlineAtInsertPoint(IReadOnlyList<DitaNode> nodes)
+    {
+        if (Document is null || CurrentNode is null || CurrentInsertPoint is null || nodes.Count == 0)
+        {
+            return false;
+        }
+
+        var paragraph = DitaNode.Element("p");
+        foreach (var node in nodes)
+        {
+            paragraph.Add(node.CloneDeep());
+        }
+
+        // Проверка содержимого и места до изменения документа (и до переименования id).
+        if (!FitsDraftSubtree(paragraph) ||
+            InsertionPlanner.PlaceBlocks(CurrentNode, new[] { paragraph }, CurrentInsertPoint) is null)
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        BlockClipboard.MakeIdsUnique(Document, new[] { paragraph });
+        if (!Surface.InsertBlocks(new[] { paragraph }))
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", 1));
+        return true;
+    }
+
+    /// <summary>
+    /// Вставка внутреннего фразового выделения (со сноской) в позицию курсора активного редактора: выделение
+    /// заменяется, фразовые узлы вставляются по порядку, <c>id</c> уникализируются. Вся операция — один шаг
+    /// отмены; до него — пробная проверка контент-модели без изменения документа.
+    /// </summary>
+    private bool PasteInline(BlockEditor editor, IReadOnlyList<DitaNode> nodes)
+    {
+        if (Document is null || nodes.Count == 0)
+        {
+            return false;
+        }
+
+        var content = editor.Content;
+        var selection = editor.TextArea.Selection;
+        var offset = selection.IsEmpty ? editor.CaretOffset : selection.SurroundingSegment.Offset;
+        var length = selection.IsEmpty ? 0 : selection.SurroundingSegment.Length;
+
+        if (!InlinePasteFits(content, offset, length, nodes))
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
+        }
+
+        BlockClipboard.MakeIdsUnique(Document, nodes);
+        FlushPendingEdits();
+        BeforeStructuralEdit?.Invoke(this, Loc.T("Msg_PasteBlocks0", nodes.Count));
+
+        if (!selection.IsEmpty)
+        {
+            var segment = selection.SurroundingSegment;
+            editor.Document.Remove(segment.Offset, segment.Length);
+        }
+
+        foreach (var node in nodes)
+        {
+            if (node.Kind == NodeKind.Text)
+            {
+                editor.InsertTyped(node.Value);
+            }
+            else
+            {
+                editor.InsertFragment(node);
+            }
+        }
+
+        var caret = editor.CaretOffset;
+        editor.Flush();
+        editor.TextArea.Focus();
+        RebuildAround(editor.Node, editor.Node, caret);
+        StatusRequested?.Invoke(this, Loc.T("Author_BlocksPasted0", nodes.Count));
+        return true;
+    }
+
+    /// <summary>
+    /// Пробная вставка фразовых узлов в позицию курсора без изменения документа: копия блока, вставка узлов в
+    /// его участок и проверка всей получившейся модели по контент-модели каталога.
+    /// </summary>
+    private static bool InlinePasteFits(InlineContent content, int offset, int length, IReadOnlyList<DitaNode> nodes)
+    {
+        if (DitaCatalog.Default.Get(content.Node.Name) is not { IsMixed: true })
+        {
+            return false;
+        }
+
+        var afterIndex = content.After is null ? -1 : content.Node.IndexOf(content.After);
+        var beforeIndex = content.Before is null ? -1 : content.Node.IndexOf(content.Before);
+        if (content.After is not null && afterIndex < 0 || content.Before is not null && beforeIndex < 0)
+        {
+            return false;
+        }
+
+        var host = content.Node.CloneDeep();
+        var probe = InlineContent.Segment(
+            host,
+            afterIndex >= 0 ? host.Children[afterIndex] : null,
+            beforeIndex >= 0 ? host.Children[beforeIndex] : null);
+
+        offset = Math.Clamp(offset, 0, probe.Length);
+        length = Math.Clamp(length, 0, probe.Length - offset);
+        probe.Replace(offset, length, string.Empty);
+
+        var at = offset;
+        foreach (var node in nodes)
+        {
+            if (node.Kind == NodeKind.Text)
+            {
+                probe.Replace(at, 0, node.Value);
+                at += node.Value.Length;
+                continue;
+            }
+
+            at += probe.InsertFragment(at, node.CloneDeep());
+        }
+
+        probe.WriteBack();
+        return FitsDraftSubtree(host);
+    }
+
+    /// <summary>Имена фразовых элементов, которые <see cref="BlockEditor.InsertFragment"/> реально вставит в текст:
+    /// плашки (<c>fn</c>, <c>image</c>, пустые фразы) не раскрываются — их внутреннее содержимое в текущий блок не попадает.</summary>
+    private static IEnumerable<string> InsertedInlineNames(DitaNode node)
+    {
+        foreach (var child in node.ElementChildren())
+        {
+            yield return child.Name;
+            var def = DitaCatalog.Default.Get(child.Name);
+            if (def?.IsInline == true && child.Children.Count > 0 && child.Name != "fn")
+            {
+                foreach (var name in InsertedInlineNames(child))
+                {
+                    yield return name;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// HTML из буфера в блоки DITA: сноски Word проходят через <see cref="FootnoteHtml"/>, иначе возвращается обычный
+    /// результат <see cref="HtmlToDita"/>. Обычный HTML (таблицы, картинки, списки) не проверяется валидатором сносок —
+    /// он не должен менять прежнее поведение вставки под ограниченным каталогом. <paramref name="error"/> —
+    /// распознанная, но повреждённая сноска Word.
+    /// </summary>
+    private static (IReadOnlyList<DitaNode> Blocks, string? Error) ConvertClipboardHtml(
+        string html, Func<string, string?> imageResolver, HtmlToDitaOptions options)
+    {
+        if (!LooksLikeWordFootnotes(html))
+        {
+            return (HtmlToDita.Convert(html, imageResolver, options), null);
+        }
+
+        var footnote = FootnoteHtml.Convert(html, imageResolver, options);
+        return footnote.Error is not null
+            ? (Array.Empty<DitaNode>(), footnote.Error)
+            : (footnote.Blocks, null);
+    }
+
+    /// <summary>Похоже ли на HTML Word со сносками: ссылка на определение <c>#_ftn…</c> или определение
+    /// <c>mso-element:footnote</c>. Без этих маркеров обычный HTML идёт прежним путём <see cref="HtmlToDita"/>.</summary>
+    private static bool LooksLikeWordFootnotes(string html) =>
+        html.Contains("#_ftn", StringComparison.Ordinal) ||
+        html.Contains("mso-element:footnote", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Блоки из HTML — в точный слот: таблица остаётся таблицей, ссылка — xref, картинка — image.</summary>
     private bool PasteHtmlAtInsertPoint(string html)
     {
@@ -354,7 +550,13 @@ public sealed partial class AuthorView
 
         // Сначала — только разбор и проверка места: картинки из HTML пока не сохраняются на диск.
         var previewWrites = new ImageWriteSet { DryRun = true };
-        var preview = HtmlToDita.Convert(html, src => SaveImageSource(src, previewWrites), options);
+        var (preview, previewError) = ConvertClipboardHtml(html, src => SaveImageSource(src, previewWrites), options);
+        if (previewError is not null)
+        {
+            StatusRequested?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", previewError));
+            return false;
+        }
+
         if (previewWrites.SaveFailed)
         {
             // Картинку из HTML нужно сохранить, а пути документа (или проекта) нет — молча её не теряем.
@@ -379,7 +581,14 @@ public sealed partial class AuthorView
         IReadOnlyList<DitaNode> blocks;
         try
         {
-            blocks = HtmlToDita.Convert(html, src => SaveImageSource(src, writes), options);
+            (blocks, var blockError) = ConvertClipboardHtml(html, src => SaveImageSource(src, writes), options);
+            if (blockError is not null)
+            {
+                writes.Rollback(Document);
+                StatusRequested?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", blockError));
+                return false;
+            }
+
             if (writes.SaveFailed)
             {
                 writes.Rollback(Document);

@@ -197,6 +197,9 @@ Content: {2}</value>
   <data name="Author_ClearSelection" xml:space="preserve">
     <value>Clear selection</value>
   </data>
+  <data name="Author_ClipboardFootnoteMalformed" xml:space="preserve">
+    <value>The clipboard contains a malformed footnote and it was not pasted: {0}</value>
+  </data>
   <data name="Author_ColumnInsertedToTheLeft" xml:space="preserve">
     <value>Column inserted to the left.</value>
   </data>

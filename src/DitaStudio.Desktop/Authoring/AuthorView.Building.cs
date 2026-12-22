@@ -518,6 +518,7 @@ public sealed partial class AuthorView
         editor.MouseSelectionFinished += (_, _) => OnMouseSelectionFinished(editor);
         editor.BlocksPasteRequested += (_, _) => _ = PasteBlocksAsync(editor.Node);
         editor.PasteHtmlRequested += (_, e) => e.Handled = PasteHtml(e.Html);
+        editor.RichPasteRequested += (_, e) => e.Handled = PasteInline(editor, e.Nodes);
         editor.PasteImageRequested += (_, e) => e.Handled = PasteImage(e.Png, e.Extension);
         editor.ImageAsFigureRequested += (_, _) => Surface.WrapImageAsFigure();
         editor.TablePasteRequested += (_, e) => e.Handled = PasteTabularText(editor.Node, e.Text);

@@ -4,6 +4,9 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using DitaStudio.Core.Editing;
+using DitaStudio.Core.Model;
+using DitaStudio.Core.Schema;
 using DitaStudio.Desktop.Authoring;
 using Xunit;
 
@@ -13,6 +16,40 @@ namespace DitaStudio.Desktop.Tests;
 /// <c>fn</c>, а также запись/чтение текста и HTML одним буфером.</summary>
 public sealed class FootnoteClipboardTests
 {
+    private const string Doc =
+        "<concept id=\"c\"><title>Т</title><conbody>" +
+        "<p>До <fn id=\"f1\"><p>Текст сноски</p></fn> после.</p>" +
+        "<p>Приёмник.</p></conbody></concept>";
+
+    private static (Window Window, AuthorView Author, DitaDocument Document, List<string> Undo) Show(string xml)
+    {
+        var document = DitaDocument.Parse(xml);
+        var author = new AuthorView();
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (window, author, document, undo);
+    }
+
+    private static async Task PutInlineClipboard(AuthorView author, IReadOnlyList<DitaNode> nodes, string text)
+    {
+        var encoded = FootnoteClipboard.Encode(nodes, text);
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await ClipboardContent.WriteRichAsync(clipboard, encoded.PlainText, encoded.Html);
+    }
+
+    private static DitaNode SampleFootnote()
+    {
+        var fn = DitaNode.Element("fn");
+        var paragraph = DitaNode.Element("p");
+        paragraph.Add(DitaNode.Text("Текст сноски"));
+        fn.Add(paragraph);
+        return fn;
+    }
+
     [AvaloniaFact]
     public async Task RichClipboard_KeepsHtmlAndPlainText()
     {
@@ -62,6 +99,255 @@ public sealed class FootnoteClipboardTests
         // Фрагмент между смещениями — ровно исходный HTML: это проверяет именно байтовые смещения.
         var fragment = System.Text.Encoding.UTF8.GetString(bytes, startFragment, endFragment - startFragment);
         Assert.Equal(html, fragment);
+    }
+
+    // ---------------------------------------------------------------- копирование/вставка выделения со сноской
+
+    [AvaloniaFact]
+    public async Task CopySelection_WithFootnote_PasteIntoAnotherParagraph_WithoutLastCopied()
+    {
+        var (window, author, document, undo) = Show(Doc);
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+
+        var firstEditor = author.EditorFor(first)!;
+        firstEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        firstEditor.Select(0, firstEditor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(await firstEditor.CopyRichSelectionAsync(cut: false));
+
+        // Источник истины — системный буфер, а не LastCopied процесса.
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        var secondEditor = author.EditorFor(second)!;
+        secondEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(await secondEditor.PastePlainTextAsync());
+        author.FlushPendingEdits();
+
+        // fn вставлена настоящей сноской, а не символом U+FFFC и не текстом определения.
+        var fn = Assert.Single(second.Descendants().Where(n => n.Name == "fn"));
+        Assert.Equal("Текст сноски", fn.InnerText);
+        Assert.NotEqual("f1", fn.GetAttribute("id"));
+        Assert.DoesNotContain('\uFFFC', second.InnerText);
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Paste_OverSelection_ReplacesOnlySelectedText()
+    {
+        var (window, author, document, undo) = Show(Doc);
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+
+        var firstEditor = author.EditorFor(first)!;
+        firstEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        firstEditor.Select(0, firstEditor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(await firstEditor.CopyRichSelectionAsync(cut: false));
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        var secondEditor = author.EditorFor(second)!;
+        secondEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        secondEditor.Select(3, 4); // «ёмни» в середине «Приёмник.»
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(await secondEditor.PastePlainTextAsync());
+        author.FlushPendingEdits();
+
+        // Заменены только выделенные знаки; соседние «При» и «к.» остались на месте.
+        Assert.StartsWith("При", second.InnerText);
+        Assert.EndsWith("к.", second.InnerText);
+        Assert.Contains(second.Descendants(), n => n.Name == "fn");
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Cut_RemovesSelection_AndFreshWindowPastesFootnote()
+    {
+        var (windowA, authorA, documentA, _) = Show(Doc);
+        var bodyA = documentA.Root.FirstElement("conbody")!;
+        var first = bodyA.ElementChildren().First();
+
+        var editorA = authorA.EditorFor(first)!;
+        editorA.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        editorA.Select(0, editorA.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(await editorA.CopyRichSelectionAsync(cut: true));
+        authorA.FlushPendingEdits();
+
+        // Вырезать: исходное выделение удалено (сноски больше нет).
+        Assert.DoesNotContain(first.Descendants(), n => n.Name == "fn");
+
+        // Буфер самодостаточен: классифицируется как внутреннее фразовое выделение со сноской.
+        var clipboardA = TopLevel.GetTopLevel(authorA)!.Clipboard!;
+        var payload = await ClipboardContent.ReadPayloadAsync(clipboardA);
+        Assert.Equal(ClipboardKind.DitaInline, ClipboardClassifier.Kind(payload));
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        // «Другое окно»: отдельный документ вставляет из того же содержимого без общего LastCopied.
+        var (windowB, authorB, documentB, undoB) = Show(
+            "<concept id=\"c2\"><title>Т</title><conbody><p>Приёмник.</p></conbody></concept>");
+        var target = documentB.Root.FirstElement("conbody")!.ElementChildren().First();
+        var editorB = authorB.EditorFor(target)!;
+        editorB.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+
+        var clipboardB = TopLevel.GetTopLevel(authorB)!.Clipboard!;
+        await ClipboardContent.WriteRichAsync(clipboardB, payload.Text!, payload.Html!);
+
+        Assert.True(await editorB.PastePlainTextAsync());
+        authorB.FlushPendingEdits();
+
+        var fn = Assert.Single(target.Descendants().Where(n => n.Name == "fn"));
+        Assert.Equal("Текст сноски", fn.InnerText);
+        Assert.Single(undoB);
+
+        windowA.Close();
+        windowB.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Paste_IntoCodePh_Refuses_WithoutMutationOrUndo()
+    {
+        // codeph с ограниченной моделью (без fn) — позиция, где сноска запрещена по каталогу.
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("codeph", "+ topic/ph pr-d/codeph ", DisplayKind.Inline, "(#PCDATA|b|i|u|ph)*",
+                new Dictionary<string, AttributeDef>(), "Фрагмент кода в строке без сносок")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>До <codeph>КОД</codeph> после.</p></conbody></concept>");
+            var p = document.Root.Descendants().First(n => n.Name == "p");
+            var editor = author.EditorFor(p)!;
+            // Курсор внутри фразового codeph (смещение 4 — внутри «КОД»), где fn запрещён по каталогу.
+            editor.FocusEditor(4);
+            Dispatcher.UIThread.RunJobs();
+
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            var before = XmlSerializer.ToXml(document.Root);
+
+            await PutInlineClipboard(author, new DitaNode[] { SampleFootnote() }, " ");
+            BlockClipboard.LastCopiedText = null;
+            TableClipboard.LastCopied = null;
+
+            Assert.False(await editor.PastePlainTextAsync());
+            author.FlushPendingEdits();
+
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.NotEmpty(status);
+            Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "fn");
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Paste_IntoTableCellEditor_InsertsFootnote()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<p>До <fn id=\"f1\"><p>Текст сноски</p></fn> после.</p>" +
+            "<table><tgroup cols=\"1\"><tbody><row><entry><p>Ячейка.</p></entry></row></tbody></tgroup></table>" +
+            "</conbody></concept>");
+        var source = document.Root.FirstElement("conbody")!.ElementChildren().First();
+        var cellParagraph = document.Root.Descendants().First(n => n.Name == "entry")!.FirstElement("p")!;
+
+        var sourceEditor = author.EditorFor(source)!;
+        sourceEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        sourceEditor.Select(0, sourceEditor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(await sourceEditor.CopyRichSelectionAsync(cut: false));
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        var cellEditor = author.EditorFor(cellParagraph)!;
+        cellEditor.FocusEditor("Ячейка.".Length);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(await cellEditor.PastePlainTextAsync());
+        author.FlushPendingEdits();
+
+        Assert.Contains(cellParagraph.Descendants(), n => n.Name == "fn");
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Paste_DitaInline_AtInsertionSlot_CreatesParagraphWithFootnote()
+    {
+        var (window, author, document, undo) = Show(Doc);
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+
+        var editor = author.EditorFor(first)!;
+        editor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        editor.Select(0, editor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(await editor.CopyRichSelectionAsync(cut: false));
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        // Точный слот между абзацами: фразовые узлы оборачиваются в p ровно в слоте.
+        Assert.True(author.PlaceInsertPointBefore(body.ElementChildren().ElementAt(1)));
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        var payload = await ClipboardContent.ReadPayloadAsync(clipboard);
+        Assert.True(await author.PastePayloadAsync(payload));
+        author.FlushPendingEdits();
+
+        Assert.Equal(new[] { "p", "p", "p" }, body.ElementChildren().Select(n => n.Name).ToArray());
+        var inserted = body.ElementChildren().ElementAt(1);
+        var fn = Assert.Single(inserted.Descendants().Where(n => n.Name == "fn"));
+        Assert.Equal("f1-копия", fn.GetAttribute("id"));
+        Assert.Single(undo);
+        Assert.Null(author.CurrentInsertPoint);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void WordHtml_WithFootnote_PasteAtCaret_InsertsFootnote()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Начало.</p></conbody></concept>");
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        author.EditorFor(p)!.FocusEditor("Начало.".Length);
+        Dispatcher.UIThread.RunJobs();
+
+        var html = """
+            <!--StartFragment--><p>Текст<sup><a href="#_ftn1">[1]</a></sup>.</p>
+            <div style='mso-element:footnote' id=ftn1><p class=MsoFootnoteText><a href="#_ftnref1">[1]</a> Сноска один.</p></div><!--EndFragment-->
+            """;
+        Assert.True(author.PasteHtml(html));
+        author.FlushPendingEdits();
+
+        var fn = Assert.Single(p.Descendants().Where(n => n.Name == "fn"));
+        Assert.Contains("Сноска один", fn.InnerText);
+        Assert.DoesNotContain(fn.Descendants(), n => n.Name == "xref");
+        Assert.Single(undo);
+        window.Close();
     }
 
     private static int ParseCfHtmlOffset(string cfHtml, string name)

@@ -239,6 +239,10 @@ public sealed class BlockEditor : TextEditor
     /// <summary>В буфере обмена картинка: оболочка сохраняет её в проект и вставляет изображение.</summary>
     public event EventHandler<ImagePasteEventArgs>? PasteImageRequested;
 
+    /// <summary>В буфере обмена внутреннее фразовое выделение со сноской: оболочка вставляет его настоящей <c>fn</c>
+    /// одним шагом отмены (в этом редакторе или, при недопустимом месте, в точную точку вставки).</summary>
+    public event EventHandler<InlinePasteEventArgs>? RichPasteRequested;
+
     /// <summary>«Рисунок с нумерацией» в меню картинки: оболочка выносит изображение в <c>fig</c> с подписью.</summary>
     public event EventHandler? ImageAsFigureRequested;
 
@@ -852,6 +856,20 @@ public sealed class BlockEditor : TextEditor
 
         if (ctrl)
         {
+            // Копирование/вырезание выделения, содержащего сноску: самодостаточное представление, чтобы сноска
+            // не потерялась. Без сноски — штатное копирование AvaloniaEdit не трогаем.
+            if ((e.Key == Key.C || e.Key == Key.X) && !TextArea.Selection.IsEmpty)
+            {
+                var segment = TextArea.Selection.SurroundingSegment;
+                var selected = _content.CopyNodes(segment.Offset, segment.Offset + segment.Length);
+                if (FootnoteClipboard.ContainsFootnote(selected))
+                {
+                    e.Handled = true;
+                    _ = CopyRichSelectionAsync(e.Key == Key.X);
+                    return;
+                }
+            }
+
             var wrap = e.Key switch
             {
                 Key.B => "b",
@@ -985,8 +1003,50 @@ public sealed class BlockEditor : TextEditor
         }
     }
 
+    /// <summary>
+    /// Копирует (или вырезает) выделение, содержащее сноску, самодостаточным представлением: плоский текст
+    /// остаётся читаемым, а HTML-вариант несёт собственный маркер DitaStudio, по которому сноска и оформление
+    /// восстанавливаются при вставке — без опоры на <c>LastCopied</c>. Вырезание убирает только выделенные знаки
+    /// обычной правкой текста. false — выделения со сноской нет либо системного буфера нет.
+    /// </summary>
+    public async Task<bool> CopyRichSelectionAsync(bool cut)
+    {
+        var selection = TextArea.Selection;
+        if (selection.IsEmpty)
+        {
+            return false;
+        }
+
+        var segment = selection.SurroundingSegment;
+        var offset = segment.Offset;
+        var length = segment.Length;
+        var selected = _content.CopyNodes(offset, offset + length);
+        if (!FootnoteClipboard.ContainsFootnote(selected))
+        {
+            return false;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+        {
+            return false;
+        }
+
+        var plainText = Document.GetText(offset, length);
+        var encoded = FootnoteClipboard.Encode(selected, plainText);
+        await ClipboardContent.WriteRichAsync(clipboard, encoded.PlainText, encoded.Html);
+
+        if (cut)
+        {
+            // Вырезать: убрать только выделенные знаки — обычная отмена текста вернёт их вместе со сноской.
+            Document.Replace(offset, length, string.Empty);
+        }
+
+        return true;
+    }
+
     /// <summary>Вставка — только простой текст одной строкой, чтобы в документ не попадала чужая разметка.</summary>
-    private async Task PastePlainTextAsync()
+    internal async Task<bool> PastePlainTextAsync()
     {
         // Без системного буфера (окно без него) — последнее, что редактор сам копировал блоками.
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -1000,27 +1060,37 @@ public sealed class BlockEditor : TextEditor
         // а не строки текста; картинка из буфера сохраняется в проект. Порядок видов один — из классификатора.
         switch (ClipboardClassifier.Kind(payload))
         {
+            case ClipboardKind.DitaInline:
+                if (!FootnoteClipboard.TryDecode(payload.Html, out var inlineNodes, out var decodeError))
+                {
+                    StatusMessage?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", decodeError ?? string.Empty));
+                    return false;
+                }
+
+                var inlineRequest = new InlinePasteEventArgs(inlineNodes);
+                RichPasteRequested?.Invoke(this, inlineRequest);
+                if (!inlineRequest.Handled)
+                {
+                    StatusMessage?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                }
+
+                return inlineRequest.Handled;
             case ClipboardKind.Html:
                 var htmlRequest = new HtmlPasteEventArgs(payload.Html!);
                 PasteHtmlRequested?.Invoke(this, htmlRequest);
-                return;
+                return htmlRequest.Handled;
             case ClipboardKind.Image:
                 if (payload.Image is not { Length: > 0 } bytes)
                 {
-                    return; // HasImage без читаемых байтов: текст «OBJ» вставлять нельзя
+                    return false; // HasImage без читаемых байтов: текст «OBJ» вставлять нельзя
                 }
 
                 var imageRequest = new ImagePasteEventArgs(bytes, payload.ImageExtension);
                 PasteImageRequested?.Invoke(this, imageRequest);
-                if (imageRequest.Handled)
-                {
-                    return;
-                }
-
-                return; // необработанный формат не должен превращаться в текст
+                return imageRequest.Handled;
             case ClipboardKind.DitaBlocks:
                 BlocksPasteRequested?.Invoke(this, EventArgs.Empty);
-                return;
+                return true;
             case ClipboardKind.Table:
                 var tableRequest = new TablePasteEventArgs(payload.Text!);
                 TablePasteRequested?.Invoke(this, tableRequest);
@@ -1029,14 +1099,14 @@ public sealed class BlockEditor : TextEditor
                     goto case ClipboardKind.Text;
                 }
 
-                return;
+                return true;
             case ClipboardKind.Text:
                 var clean = payload.Text!.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ')
                     .Replace(InlineContent.ChipChar.ToString(), string.Empty);
                 TextArea.Selection.ReplaceSelectionWithText(clean);
-                return;
+                return true;
             default:
-                return;
+                return false;
         }
     }
 
@@ -1630,6 +1700,15 @@ public sealed class BlockEditor : TextEditor
 
         return chip;
     }
+}
+
+/// <summary>Внутреннее фразовое выделение со сноской, расшифрованное из HTML-варианта буфера; <see cref="Handled"/> —
+/// оболочка вставила его настоящей <c>fn</c> (простой текст вставлять не нужно).</summary>
+public sealed class InlinePasteEventArgs(IReadOnlyList<DitaNode> nodes) : EventArgs
+{
+    public IReadOnlyList<DitaNode> Nodes { get; } = nodes;
+
+    public bool Handled { get; set; }
 }
 
 /// <summary>Текст ячеек из буфера обмена; <see cref="Handled"/> — оболочка уже вставила его таблицей.</summary>
