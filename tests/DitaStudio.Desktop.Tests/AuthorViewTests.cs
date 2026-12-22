@@ -2605,6 +2605,52 @@ public sealed class AuthorViewTests
     }
 
     [AvaloniaFact]
+    public void PrepareFootnote_ForeignAnyDescendant_DoesNotBlockValidInsertion()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p>Δ <foreign><svg><circle/></svg></foreign> текст.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = author.EditorFor(p)!;
+        var caret = editor.Text.IndexOf(".", StringComparison.Ordinal);
+        Focus(window, author, p, caret);
+        var session = author.Surface.PrepareFootnote();
+        Assert.NotNull(session);
+        session!.Draft.Add(DitaNode.Text("Сноска."));
+
+        Assert.Null(session.Commit());
+
+        Assert.Equal("<p>Δ <foreign><svg>\n  <circle/>\n</svg></foreign> текст<fn>Сноска.</fn>.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        var def = DitaCatalog.Default.Get("p")!;
+        Assert.True(def.Automaton.Validate(DitaCatalog.ChildNames(p), out _, out _));
+        Assert.IsType<DitaStudio.Core.Schema.ContentModel.Any>(DitaCatalog.Default.Get("foreign")!.Model);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void PrepareFootnote_ConrefFallback_DoesNotBlockValidInsertion()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Сноски</title><conbody>" +
+            "<p conref=\"other.dita#t/p\">Δ <svg><circle/></svg> текст.</p></conbody></concept>");
+        var p = Paragraphs(document)[0];
+        var editor = author.EditorFor(p)!;
+        var caret = editor.Text.IndexOf(".", StringComparison.Ordinal);
+        Focus(window, author, p, caret);
+        var session = author.Surface.PrepareFootnote();
+        Assert.NotNull(session);
+        session!.Draft.Add(DitaNode.Text("Сноска."));
+
+        Assert.Null(session.Commit());
+
+        Assert.Equal("<p conref=\"other.dita#t/p\">Δ <svg>\n  <circle/>\n</svg> текст<fn>Сноска.</fn>.</p>",
+            DitaStudio.Core.Model.XmlSerializer.ToXml(p));
+        Assert.False(DitaCatalog.Default.Get("p")!.Automaton.Validate(DitaCatalog.ChildNames(p), out _, out _));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void PrepareFootnote_PartialSelectionInsideIdentifiedPhrase_DoesNotDuplicateId()
     {
         var (window, author, document, _) = Show(

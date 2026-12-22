@@ -201,9 +201,10 @@ public sealed partial class AuthorView
     }
 
     /// <summary>
-    /// Проверяет контент-модель будущего дерева в точке курсора: фразовые предки внутри абзаца
-    /// (keyword, tm, synph…) могут не допускать fn, хотя сам абзац его разрешает. Пробная замена
-    /// и вставка идут в отдельной копии участка, исходный черновик и документ не меняются.
+    /// Проверяет будущую цепочку до fn и содержимое самого черновика: фразовые предки внутри
+    /// абзаца (keyword, tm, synph…) могут не допускать fn, хотя сам абзац его разрешает.
+    /// Пробная замена и вставка идут в отдельной копии участка; посторонние поддеревья абзаца
+    /// не проверяются, а ANY (foreign, mathml…) и conref/conkeyref считаются границей модели.
     /// </summary>
     private static bool ContentModelAllows(InlineContent content, int offset, int length, DitaNode draft)
     {
@@ -224,32 +225,68 @@ public sealed partial class AuthorView
             host,
             afterIndex >= 0 ? host.Children[afterIndex] : null,
             beforeIndex >= 0 ? host.Children[beforeIndex] : null);
+        var probeDraft = draft.CloneDeep();
         probe.Replace(offset, length, string.Empty);
-        probe.InsertChip(offset, draft.CloneDeep());
+        probe.InsertChip(offset, probeDraft);
         probe.WriteBack();
-        return IsValidTree(host);
+        if (probeDraft.Parent is null)
+        {
+            return false;
+        }
+
+        for (var ancestor = probeDraft.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (!FitsElementModel(ancestor))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    private static bool IsValidTree(DitaNode node)
+    private static bool FitsElementModel(DitaNode node)
     {
         if (node.Kind != NodeKind.Element)
         {
             return true;
         }
 
-        if (DitaCatalog.Default.Get(node.Name) is not { } def ||
-            !def.Automaton.Validate(DitaCatalog.ChildNames(node), out _, out _))
+        if (DitaCatalog.Default.Get(node.Name) is not { } def)
         {
             return false;
         }
 
-        return node.ElementChildren().All(IsValidTree);
+        if (def.Model is ContentModel.Any ||
+            node.HasAttribute("conref") || node.HasAttribute("conkeyref"))
+        {
+            return true;
+        }
+
+        return def.Automaton.Validate(DitaCatalog.ChildNames(node), out _, out _);
     }
 
-    private static bool DraftFitsFn(DitaNode draft)
+    private static bool FitsDraftSubtree(DitaNode node)
     {
-        var def = DitaCatalog.Default.Get(draft.Name);
-        return draft.Name == "fn" && def is not null &&
-               def.Automaton.Validate(DitaCatalog.ChildNames(draft), out _, out _);
+        if (node.Kind != NodeKind.Element)
+        {
+            return true;
+        }
+
+        if (!FitsElementModel(node))
+        {
+            return false;
+        }
+
+        var def = DitaCatalog.Default.Get(node.Name);
+        if (def is null || def.Model is ContentModel.Any ||
+            node.HasAttribute("conref") || node.HasAttribute("conkeyref"))
+        {
+            return true;
+        }
+
+        return node.ElementChildren().All(FitsDraftSubtree);
     }
+
+    private static bool DraftFitsFn(DitaNode draft) => draft.Name == "fn" && FitsDraftSubtree(draft);
 }
