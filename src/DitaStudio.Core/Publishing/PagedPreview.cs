@@ -851,9 +851,17 @@ public static class PagedPreview
                       if (parent.tagName === 'TABLE' && (c.tagName === 'THEAD' || c.tagName === 'COLGROUP')) {
                         // шапка и сетка таблицы-предка повторяются на каждом фрагменте — остаются
                       } else if ((' ' + (c.className || '') + ' ').indexOf(' fnarea ') >= 0) {
-                        // Сноски: на свежем листе остаются только собственные сноски шапки.
-                        var notes = c.querySelectorAll('li'), kept = 0;
-                        for (var q = 0; q < notes.length; q++) {
+                        // Сноски: на свежем листе остаются только собственные сноски шапки — и
+                        // целиком со всем поддеревом (в сноске бывают вложенные списки и блоки).
+                        // Берём только верхние li списка .fnarea > ol, а не всех li-потомков:
+                        // вложенные li внутри оставленной сноски отсоединять нельзя.
+                        var ol = null, oi;
+                        for (oi = 0; oi < c.children.length; oi++) {
+                          if (c.children[oi].tagName === 'OL') { ol = c.children[oi]; break; }
+                        }
+                        var notes = ol ? ol.children : [], kept = 0, q;
+                        for (q = 0; q < notes.length; q++) {
+                          if (notes[q].tagName !== 'LI') { continue; }
                           if (keepNote(notes[q])) { kept++; } else { detach(notes[q]); }
                         }
                         if (!kept) { detach(c); }

@@ -2856,6 +2856,65 @@ public sealed class CefPreviewTests
         Ran("LivePages_Table_NestedHeader_FootnoteInHeader_Fitting_RepeatsWhole");
     }
 
+    /// <summary>Сноска собственной шапки вложенной таблицы содержит вложенный список (fn допускает
+    /// блочное содержимое). Замер на пустом листе обязан сохранять сноску целиком со всем
+    /// поддеревом: отсоединять можно только верхние li списка .fnarea > ol. Шапка 420 px вместе с
+    /// такой сноской на лист не помещается — сразу header-split (без бесконечного переноса):
+    /// листов столько же, сколько вложенных фрагментов, строки, текст шапки и сноски (включая
+    /// все вложенные пункты) по разу, .fnarea li = 13, обрезания нет.</summary>
+    [AvaloniaFact]
+    public async Task LivePages_Table_NestedHeader_FootnoteWithNestedList_TooTall_SplitsBounded()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "DitaStudioCefTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var (pane, window) = await OpenLivePagesAsync(root);
+        var inner = "<table><thead><tr><th style=\"height:420px\"><a class=\"fn-ref\" href=\"#fnH\">[1]</a> ВНУТРЕННЯЯ_ШАПКА</th><th>ЗНАЧЕНИЕ</th></tr></thead><tbody>" +
+                    string.Concat(Enumerable.Range(0, 60).Select(i => $"<tr><td>ВНУТР_{i:000}</td><td>значение {i}</td></tr>")) +
+                    "</tbody></table>";
+        var footnotes = "<div class=\"footnotes\"><ol><li id=\"fnH\">СНОСКА_ШАПКИ_НАЧАЛО<ul>" +
+                        string.Concat(Enumerable.Range(1, 12).Select(k => $"<li>ВЛОЖЕННЫЙ_ПУНКТ_{k:000} вложенный текст сноски слово слово слово</li>")) +
+                        "</ul>СНОСКА_ШАПКИ_КОНЕЦ</li></ol></div>";
+        var body = "<table><tbody><tr><td>ВНЕШНЯЯ</td><td>" + inner + "</td></tr></tbody></table>" + footnotes;
+        Assert.True(pane.UpdateLiveWith(body));
+        Assert.True(await WaitAsync(pane, "String(ditaLayoutReport().pending)+'|'+ditaLayoutReport().layouts", value =>
+        {
+            var parts = value?.Split('|');
+            return parts is { Length: 2 } && parts[0] == "false" && int.TryParse(parts[1], out var layouts) && layouts >= 2;
+        }, tries: 100), "вложенная шапка со сноской-вложенным-списком разложена за конечное время");
+        var pages = int.Parse(await pane.EvaluateAsync("ditaPageCount()") ?? "0", CultureInfo.InvariantCulture);
+        var nested = int.Parse(await pane.EvaluateAsync("document.querySelectorAll('#pages table table').length") ?? "0", CultureInfo.InvariantCulture);
+        Assert.True(nested >= 2, "вложенная таблица разбита на несколько фрагментов: " + nested);
+        Assert.True(pages >= 2 && pages <= 10, "число листов ограничено: " + pages);
+        Assert.Equal(pages, nested);
+        Assert.Equal("0", await pane.EvaluateAsync("document.querySelectorAll('#pages thead').length"));
+        foreach (var marker in new[] { "ВНУТРЕННЯЯ_ШАПКА", "ВНУТР_000", "ВНУТР_059", "СНОСКА_ШАПКИ_НАЧАЛО", "СНОСКА_ШАПКИ_КОНЕЦ" })
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split('" + marker + "').length - 1"));
+        }
+
+        for (var k = 1; k <= 12; k++)
+        {
+            Assert.Equal("1", await pane.EvaluateAsync(
+                "document.getElementById('pages').textContent.split('ВЛОЖЕННЫЙ_ПУНКТ_" + k.ToString("000", CultureInfo.InvariantCulture) + "').length - 1"));
+        }
+
+        Assert.Equal("13", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea li').length"));
+        Assert.Equal("1", await pane.EvaluateAsync("document.querySelectorAll('#pages .fnarea').length"));
+        var counts = JsonDocument.Parse((await pane.EvaluateAsync(
+            "JSON.stringify({split:ditaLayoutReport().overflow.filter(function(o){return o.kind==='header-split';}).length})"))!).RootElement;
+        Assert.True(counts.GetProperty("split").GetInt32() >= 1, "шапка со сноской-списком выше листа отмечена как header-split: " + counts);
+        await AssertNoClippingAsync(pane);
+        pane.DisposeBrowser();
+        window.Close();
+        Ran("LivePages_Table_NestedHeader_FootnoteWithNestedList_TooTall_SplitsBounded");
+    }
+
     private static string PagedPreview_Html(int paragraphs) =>
         string.Concat(Enumerable.Range(1, paragraphs).Select(i => $"<p>Абзац {i}. " + string.Concat(Enumerable.Repeat("слово ", 30)) + "</p>"));
 

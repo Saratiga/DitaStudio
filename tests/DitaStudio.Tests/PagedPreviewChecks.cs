@@ -69,6 +69,9 @@ internal static partial class CoreChecks
               api.Contains("state.headNotes.indexOf(li)", StringComparison.Ordinal) &&
               api.Contains("content.scrollHeight <= content.clientHeight + 0.5", StringComparison.Ordinal),
             "шапка на пустом листе измеряется реальной раскладкой: соседи отсоединяются (first-child как на свежем листе), свои сноски шапки учитываются, восстановление в finally");
+        Check(api.Contains("ol.children", StringComparison.Ordinal) &&
+              api.Contains("notes[q].tagName !== 'LI'", StringComparison.Ordinal),
+            "замер учитывает сноски шапки целиком: только верхние li .fnarea > ol, вложенные списки внутри сноски остаются");
 
         var layout = new DocxLayout();
         var a4 = PageGeometry.For(layout);
