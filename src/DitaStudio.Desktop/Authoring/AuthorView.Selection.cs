@@ -357,6 +357,28 @@ public sealed partial class AuthorView
     public IReadOnlyList<string> WrapOptions() =>
         WrapSpan() is { } span ? BlockRanges.WrapCandidates(span.Parent, span.First, span.Last).Select(d => d.Name).ToList() : Array.Empty<string>();
 
+    /// <summary>Диапазон для «Переназначить в…»: только выделенные блоки (без блока под курсором), обязательно одного родителя.</summary>
+    private BlockSpan? RetagSpan()
+    {
+        var nodes = SelectedBlocks;
+        if (nodes.Count == 0 || nodes[0].Parent is not { } parent ||
+            nodes.Any(n => !ReferenceEquals(n.Parent, parent)))
+        {
+            return null;
+        }
+
+        var indexes = nodes.Select(parent.IndexOf).Where(i => i >= 0).ToList();
+        return indexes.Count != nodes.Count
+            ? null
+            : new BlockSpan(parent, indexes.Min(), indexes.Max());
+    }
+
+    /// <summary>Допустимые цели переназначения выделенных блоков — то, что покажет «Переназначить в…».</summary>
+    public IReadOnlyList<string> RetagOptions() =>
+        RetagSpan() is { } span
+            ? BlockRetag.Candidates(span).Select(d => d.Name).ToList()
+            : Array.Empty<string>();
+
     /// <summary>Окно «Обернуть в…» — то же, что подсказка по Enter: фильтр, список допустимых элементов, описание. false — обернуть нечего.</summary>
     public bool ShowWrapMenu()
     {
@@ -488,10 +510,69 @@ public sealed partial class AuthorView
         return true;
     }
 
-    private void ShowSelectionMenu()
+    /// <summary>Пикер «Переназначить в…»: только допустимые блочные цели; результат выделяется (список или все переназначенные блоки).</summary>
+    public bool ShowRetagMenu()
     {
+        if (RetagSpan() is not { } span)
+        {
+            return false;
+        }
+
+        var candidates = BlockRetag.Candidates(span);
+        if (candidates.Count == 0)
+        {
+            return false;
+        }
+
+        var items = candidates
+            .OrderBy(d => string.IsNullOrEmpty(d.Description) ? d.Name : d.Description, StringComparer.CurrentCulture)
+            .Select(d => new ElementSuggestion(d.Name, $"{Describe(d.Name)}  <{d.Name}>",
+                Loc.T("Author_01Content2", d.Name, d.Description, d.ModelText)))
+            .ToList();
+        var first = span.Blocks.Select(FindBlockBorder).FirstOrDefault(b => b is not null);
+        Control target = first ?? (Control)this;
+        var rect = new Rect(0, 0, target.Bounds.Width, Math.Max(1, target.Bounds.Height));
+        var popup = new ElementSuggestions(target, rect, items, chosen => RetagSelection(span, chosen.Element!));
+        popup.Cancelled += (_, _) => Focus();
+        popup.Closed += (_, _) =>
+        {
+            _root.Children.Remove(popup);
+            Suggestions = null;
+        };
+        _root.Children.Add(popup);
+        Suggestions = popup;
+        popup.IsOpen = true;
+        return true;
+    }
+
+    /// <summary>Переназначает диапазон в <paramref name="element"/> (один шаг отмены); выделяет новый список или все переназначенные блоки.</summary>
+    public bool RetagSelection(BlockSpan span, string element)
+    {
+        if (Surface.RetagBlocks(span, element) is not { Count: > 0 } result)
+        {
+            return false;
+        }
+
+        return result.Count == 1
+            ? SelectBlock(result[0])
+            : SelectBlocks(result[0], result[^1]);
+    }
+
+    /// <summary>Контекстное меню выделенных блоков: сборка вынесена отдельно для тестов и обеих точек входа.</summary>
+    public ContextMenu BuildSelectionMenu()
+    {
+        var items = new List<Control>();
         var wrap = new MenuItem { Header = Loc.T("Menu_WrapIn"), InputGesture = new KeyGesture(Key.Enter), IsEnabled = WrapOptions().Count > 0 };
         wrap.Click += (_, _) => ShowWrapMenu();
+        items.Add(wrap);
+        if (RetagOptions().Count > 0)
+        {
+            var retag = new MenuItem { Header = Loc.T("Menu_RetagBlocks") };
+            retag.Click += (_, _) => ShowRetagMenu();
+            items.Add(retag);
+        }
+
+        items.Add(new Separator());
         var copy = new MenuItem { Header = Loc.T("Menu_Copy"), InputGesture = new KeyGesture(Key.C, KeyModifiers.Control) };
         copy.Click += (_, _) => _ = CopySelectedBlocksAsync();
         var cut = new MenuItem { Header = Loc.T("Menu_Cut"), InputGesture = new KeyGesture(Key.X, KeyModifiers.Control) };
@@ -502,8 +583,11 @@ public sealed partial class AuthorView
         delete.Click += (_, _) => DeleteSelectedBlocks();
         var clear = new MenuItem { Header = Loc.T("Author_ClearSelection"), InputGesture = new KeyGesture(Key.Escape) };
         clear.Click += (_, _) => Deselect();
-        AuthorMenus.Open(new ContextMenu { ItemsSource = new List<Control> { wrap, new Separator(), copy, cut, paste, new Separator(), delete, clear } }, this);
+        items.AddRange(new Control[] { copy, cut, paste, new Separator(), delete, clear });
+        return new ContextMenu { ItemsSource = items };
     }
+
+    private void ShowSelectionMenu() => AuthorMenus.Open(BuildSelectionMenu(), this);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
