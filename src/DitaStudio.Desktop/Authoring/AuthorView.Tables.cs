@@ -172,6 +172,7 @@ public sealed partial class AuthorView
             return border;
         }
 
+        Control content;
         if (IsLoneImageCell(cellNode))
         {
             var image = cellNode.Children.First(c => c is { Kind: NodeKind.Element, Name: "image" });
@@ -179,31 +180,33 @@ public sealed partial class AuthorView
             stack.Children.Add(BuildTextBlockRow(cellNode, InlineContent.Segment(cellNode, null, image)));
             stack.Children.Add(BuildImageBlock(image));
             stack.Children.Add(BuildTextBlockRow(cellNode, InlineContent.Segment(cellNode, image, null)));
-            stack.VerticalAlignment = ValignOf(cellNode);
-            border.Child = stack;
-            AttachSelection(border, cellNode);
-            return border;
+            content = stack;
         }
-
-        if (InlineContent.HasStructuralChildren(cellNode))
+        else if (InlineContent.HasStructuralChildren(cellNode))
         {
             // Ячейка из абзацев или со списком — вложенные блоки как в тексте топика.
-            var container = BuildContainer(cellNode, 0, headerText: null, backgroundKey: null);
-            container.VerticalAlignment = ValignOf(cellNode);
-            border.Child = container;
-            AttachSelection(border, cellNode);
-            return border;
+            content = BuildContainer(cellNode, 0, headerText: null, backgroundKey: null);
+        }
+        else
+        {
+            var editor = CreateEditor(InlineContent.FromNode(cellNode));
+            editor.FontWeight = isHeader ? FontWeight.SemiBold : FontWeight.Normal;
+            ApplyBlockFormat(editor, cellNode);
+            // Серая (цветная у правок) пометка — и у ячейки: продукт, правка track changes, помеченные слова внутри.
+            content = AttributeNotesEnabled && AttributeNoteParts(cellNode) is { Count: > 0 } note
+                ? WithAttributeNote(note, editor)
+                : editor;
         }
 
-        var editor = CreateEditor(InlineContent.FromNode(cellNode));
-        editor.FontWeight = isHeader ? FontWeight.SemiBold : FontWeight.Normal;
-        ApplyBlockFormat(editor, cellNode);
-        // Серая (цветная у правок) пометка — и у ячейки: продукт, правка track changes, помеченные слова внутри.
-        var content = AttributeNotesEnabled && AttributeNoteParts(cellNode) is { Count: > 0 } note
-            ? WithAttributeNote(note, editor)
-            : editor;
         content.VerticalAlignment = ValignOf(cellNode);
-        border.Child = content;
+
+        // Общая область отрисовки для всех веток: обрезается не только сам редактор, но и всё,
+        // что он рисует за своими строками (плашки, фон маркера, выделение), и пометка атрибутов.
+        border.Child = new CellViewport
+        {
+            Child = content,
+            VerticalAlignment = content.VerticalAlignment
+        };
         AttachSelection(border, cellNode);
         return border;
     }
