@@ -15,6 +15,8 @@ public static class ParagraphFormatting
     public const string IndentLeftPrefix = "indent-left-";
     public const string IndentRightPrefix = "indent-right-";
     public const string FirstLinePrefix = "first-line-";
+    public const double FirstLine15Pt = 1.5;
+    public const string FirstLine15Token = "first-line-1_5";
     public const string SpaceBeforePrefix = "space-before-";
     public const string SpaceAfterPrefix = "space-after-";
     public const string LineHeightPrefix = "line-height-";
@@ -38,6 +40,50 @@ public static class ParagraphFormatting
     public static double? IndentLeftOf(DitaNode node) => Of(node, IndentLeftPrefix);
     public static double? IndentRightOf(DitaNode node) => Of(node, IndentRightPrefix);
     public static double? FirstLineOf(DitaNode node) => Of(node, FirstLinePrefix);
+
+    private static IEnumerable<string> OutputTokens(DitaNode node) =>
+        (node.GetAttribute("outputclass") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    private static string? FirstLineTokenOf(DitaNode node) =>
+        FirstLineOf(node) is { } value ? MakeToken(FirstLinePrefix, value) : null;
+
+    private static bool HasOnlyFirstLine(DitaNode node, string token)
+    {
+        var own = OutputTokens(node).Where(t => t.StartsWith(FirstLinePrefix, StringComparison.Ordinal)).ToList();
+        return own.Count == 1 && own[0] == token;
+    }
+
+    private static string FirstLineTokenFor(double points)
+    {
+        if (points < 0 || double.IsNaN(points) || double.IsInfinity(points))
+        {
+            throw new ArgumentOutOfRangeException(nameof(points), points, "Отступ первой строки должен быть неотрицательным.");
+        }
+
+        return MakeToken(FirstLinePrefix, points);
+    }
+
+    public static IReadOnlyList<DitaNode> FirstLineTargets(DitaDocument document, double points)
+    {
+        var token = FirstLineTokenFor(points);
+        return document.Root.DescendantsAndSelf()
+            .Where(n => n.Kind == NodeKind.Element && (n.Name == "p" || n.Name == "title") &&
+                        !HasOnlyFirstLine(n, token))
+            .ToList();
+    }
+
+    public static bool ApplyFirstLineToAll(DitaDocument document, double points)
+    {
+        var token = FirstLineTokenFor(points);
+        var targets = FirstLineTargets(document, points);
+        foreach (var node in targets)
+        {
+            TextFormatting.SetToken(node, FirstLinePrefix, token);
+        }
+
+        return targets.Count > 0;
+    }
+
     public static double? SpaceBeforeOf(DitaNode node) => Of(node, SpaceBeforePrefix);
     public static double? SpaceAfterOf(DitaNode node) => Of(node, SpaceAfterPrefix);
     public static double? LineHeightOf(DitaNode node) => Of(node, LineHeightPrefix);
