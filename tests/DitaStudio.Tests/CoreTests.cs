@@ -128,6 +128,7 @@ public sealed class CoreTests
     [Fact] public void TableRangeTests() => Run(CoreChecks.TableRangeTests);
     [Fact] public void TableHeaderTests() => Run(CoreChecks.TableHeaderTests);
     [Fact] public void TableHeaderSimpleTests() => Run(CoreChecks.TableHeaderSimpleTests);
+    [Fact] public void TableHeaderPublicationTests() => Run(CoreChecks.TableHeaderPublicationTests);
     [Fact] public void ValignTests() => Run(CoreChecks.ValignTests);
     [Fact] public void TableEdgesTests() => Run(CoreChecks.TableEdgesTests);
     [Fact]
