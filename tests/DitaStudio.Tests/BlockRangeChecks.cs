@@ -1,5 +1,7 @@
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Schema;
+using DitaStudio.Core.Validation;
 
 namespace DitaStudio.Tests;
 
@@ -72,5 +74,112 @@ internal static partial class CoreChecks
         Check(wrapped is not null && wrapped.Name == "note" && wrapped.ElementChildren().Select(n => n.InnerText).SequenceEqual(new[] { "А", "Б" }) &&
               new DitaStudio.Core.Validation.DitaValidator { CheckStyleRules = false }.Validate(document).All(i => i.Severity != DitaStudio.Core.Validation.IssueSeverity.Error),
             "после «Обернуть в note» блоки внутри, документ допустим по контент-модели");
+    }
+
+    internal static void BlockRetagTests()
+    {
+        Section("Переназначение блоков: кандидаты и модель");
+
+        var document = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><p>Первый.</p><p>Второй.</p><p>Третий.</p>" +
+            "<ul><li>Один</li><li>Два</li></ul></conbody></concept>");
+        var body = document.Root.FirstElement("conbody")!;
+        var ps = body.ElementChildren().Where(n => n.Name == "p").ToList();
+        var one = RetagSpan(ps[1], ps[1]);
+
+        var options = BlockRetag.Candidates(one).Select(d => d.Name).ToList();
+        Check(options.Contains("note") && options.Contains("div") && options.Contains("section"),
+            "обычный блочный тип с подходящей моделью предложен");
+        Check(!options.Contains("p"), "цель, совпадающая с единственным исходным именем, ничего не изменила бы и не предложена");
+        Check(!options.Contains("b") && !options.Contains("table") && !options.Contains("pre") &&
+              !options.Contains("image") && !options.Contains("ph"),
+            "фразовые, табличные, preformatted, пустые и мета-цели не предложены");
+        Check(options.SequenceEqual(options.OrderBy(n => n, StringComparer.Ordinal)), "цели упорядочены по имени");
+        var before = document.ToXmlString();
+        Check(BlockRetag.Prepare(one, "b") is null && document.ToXmlString() == before,
+            "недопустимая цель не меняет XML");
+
+        var ul = body.FirstElement("ul")!;
+        var listOptions = BlockRetag.Candidates(RetagSpan(ul, ul)).Select(d => d.Name).ToList();
+        Check(listOptions.Contains("ol") && !listOptions.Contains("p"),
+            "ul → ol допустим, а ul → p отклонён: li не входит в модель p");
+
+        var figDocument = DitaDocument.Parse(
+            "<concept id=\"f\"><title>Т</title><conbody><fig><p>Один.</p><p>Два.</p></fig></conbody></concept>");
+        var fig = figDocument.Root.FirstElement("conbody")!.FirstElement("fig")!;
+        var figPs = fig.ElementChildren().Where(n => n.Name == "p").ToList();
+        Check(BlockRetag.Candidates(RetagSpan(figPs[0], figPs[0])).Any(d => d.Name == "title"),
+            "один p в fig может стать единственным title");
+        Check(BlockRetag.Candidates(RetagSpan(figPs[0], figPs[1])).All(d => d.Name != "title"),
+            "два p в fig не могут стать двумя title: проверена итоговая последовательность у родителя");
+
+        var reference = DitaDocument.Parse(
+            "<concept id=\"r\"><title>Т</title><conbody><p conref=\"other.dita#t/p\">Текст.</p>" +
+            "<p conkeyref=\"k\">Ещё.</p></conbody></concept>").Root.FirstElement("conbody")!;
+        foreach (var block in reference.ElementChildren().Where(n => n.Name == "p"))
+        {
+            Check(BlockRetag.Candidates(RetagSpan(block, block)).Count == 0,
+                "элемент с conref/conkeyref не переназначается");
+        }
+
+        // Исходник тоже обязан быть Block/Container: фразы, таблицы, pre, пустые и мета-элементы не меняют тип.
+        var wrongKindDocument = DitaDocument.Parse(
+            "<concept id=\"k\"><title>Т</title><prolog><author>Иван</author></prolog><conbody>" +
+            "<p>Текст <b>жирный</b> и <ph>фраза</ph>.</p>" +
+            "<table><tgroup cols=\"1\"><tbody><row><entry>Ячейка</entry></row></tbody></tgroup></table>" +
+            "<pre>Код</pre><image href=\"a.png\"/></conbody></concept>");
+        var wrongKindRoot = wrongKindDocument.Root;
+        foreach (var forbiddenName in new[] { "b", "ph", "table", "pre", "image", "prolog" })
+        {
+            var forbiddenSource = wrongKindRoot.DescendantsAndSelf().First(n => n.Name == forbiddenName);
+            var forbiddenSpan = RetagSpan(forbiddenSource, forbiddenSource);
+            var beforeForbidden = wrongKindDocument.ToXmlString();
+            Check(BlockRetag.Candidates(forbiddenSpan).Count == 0 &&
+                  BlockRetag.Prepare(forbiddenSpan, "note") is null &&
+                  wrongKindDocument.ToXmlString() == beforeForbidden,
+                $"источник <{forbiddenName}> запрещённого вида не предлагает целей и не меняет XML");
+        }
+
+        Check(BlockRetag.Prepare(RetagSpan(ps[1], ps[1]), "note") is not null,
+            "Block-источник p по-прежнему разрешён");
+        Check(BlockRetag.Prepare(RetagSpan(ul, ul), "ol") is not null,
+            "Container-источник ul по-прежнему разрешён");
+
+        // Активный каталог и обязательный атрибут специализации.
+        var pDef = DitaCatalog.Builtin.Get("p")!;
+        var attributes = new Dictionary<string, AttributeDef>(pDef.Attributes)
+        {
+            ["label"] = new AttributeDef("label", AttrType.CData, Array.Empty<string>(), true, null, "Метка")
+        };
+        var callout = new ElementDef("callout", "- topic/p ", DisplayKind.Block, pDef.ModelText, attributes, "Выноска");
+        var manual = new ElementDef("manual", "- topic/topic ", DisplayKind.Topic, "(p | callout)+",
+            new Dictionary<string, AttributeDef>(), "Тестовая оболочка");
+        DitaCatalog.Activate(DitaCatalog.Builtin.WithElements(new[] { manual, callout }));
+        try
+        {
+            var withLabel = DitaDocument.Parse("<manual><p label=\"ok\">Текст.</p></manual>");
+            var labelledP = withLabel.Root.FirstElement("p")!;
+            Check(BlockRetag.Candidates(RetagSpan(labelledP, labelledP)).Any(d => d.Name == "callout"),
+                "цель из активного DTD участвует в выборе");
+            Check(BlockRetag.Prepare(RetagSpan(labelledP, labelledP), "callout") is not null,
+                "обязательный атрибут цели уже есть — переназначение допустимо");
+
+            var noLabel = DitaDocument.Parse("<manual><p>Текст.</p></manual>");
+            var bareP = noLabel.Root.FirstElement("p")!;
+            Check(BlockRetag.Candidates(RetagSpan(bareP, bareP)).All(d => d.Name != "callout"),
+                "без обязательного атрибута цели специализация не предложена");
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+    }
+
+    private static BlockSpan RetagSpan(DitaNode first, DitaNode last)
+    {
+        var parent = first.Parent!;
+        return ReferenceEquals(first, last)
+            ? new BlockSpan(parent, first.IndexInParent, first.IndexInParent)
+            : BlockRanges.Between(first, last)!;
     }
 }
