@@ -290,15 +290,21 @@ public abstract partial class AuthorSurfaceBase
         return true;
     }
 
-    /// <summary>Выделено больше одной ячейки simpletable (не CALS): форматирование блока идёт через один CurrentNode
-    /// и затронуло бы только первую выбранную ячейку.</summary>
-    protected bool IsMultiCellSimpleSelection()
+    /// <summary>Выделено больше одной ячейки (CALS или simpletable): фразовое оформление идёт через один
+    /// активный редактор/CurrentNode и затронуло бы только первую выбранную ячейку, а выделение,
+    /// пересекающее ячейки, не должно становиться форматированием одной ячейки.</summary>
+    protected bool IsMultiCellSelection()
     {
-        if (CellSelection is not { } selected || TableCellGrid.Of(selected.Table) is not SimpleCellGrid grid)
+        if (CellSelection is not { } selected || TableCellGrid.Of(selected.Table) is not { } grid)
         {
             return false;
         }
 
         return grid.CellsIn(grid.Expand(selected.Range)).Count > 1;
     }
+
+    /// <summary>Выделено больше одной ячейки simpletable (не CALS): блочное форматирование идёт через один
+    /// CurrentNode и затронуло бы только первую выбранную ячейку.</summary>
+    protected bool IsMultiCellSimpleSelection() =>
+        CellSelection is { } selected && TableCellGrid.Of(selected.Table) is SimpleCellGrid && IsMultiCellSelection();
 }
