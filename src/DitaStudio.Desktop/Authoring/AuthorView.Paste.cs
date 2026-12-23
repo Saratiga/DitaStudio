@@ -244,7 +244,7 @@ public sealed partial class AuthorView
             editor.Flush();
             // PlaceAfterSplit проверил условия разделения и место для rest до снимка отмены;
             // после успешной предпроверки разделение уже не может не состояться.
-            createdBlock = BlockOperations.SplitBlock(head, caret)
+            createdBlock = BlockOperations.SplitBlock(head, caret, Document)
                 ?? throw new InvalidOperationException("Разделение блока после предпроверки вставки не удалось.");
             caretAfterPaste = caret;
         }

@@ -162,6 +162,15 @@ public abstract partial class AuthorSurfaceBase
         BeforeStructuralEdit(Loc.T("Msg_PasteCells"));
         var result = TableClipboard.Paste(table, row, column, rows);
         var columns = Math.Min(rows.Max(r => r.Count), (CellGrid.Of(table)?.Columns ?? 1) - column);
+        if (result.Written > 0 && CellGrid.Of(table) is { } pastedGrid)
+        {
+            var entries = pastedGrid.CellsIn(new CellRange(row, row + rows.Count - 1, column, column + columns - 1))
+                .Select(cell => cell.Entry)
+                .Distinct<DitaNode>(ReferenceEqualityComparer.Instance)
+                .ToArray();
+            ParagraphFormatting.WithDocumentDefaults(Document!, entries);
+        }
+
         var firstCell = CellGrid.Of(table)?.At(row, column)?.Entry ?? table;
         CurrentNode = firstCell;
         Changed(FirstEditable(firstCell), table.Parent, table);

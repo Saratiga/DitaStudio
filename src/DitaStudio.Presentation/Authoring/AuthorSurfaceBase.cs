@@ -115,6 +115,21 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         AfterStructuralEdit(focus, parent, changed);
     }
 
+    /// <summary>
+    /// Новые p/title (и их потомки) получают first-line-* документа до <see cref="Changed"/>:
+    /// снимок существующих берётся после подключения узлов к окончательному родителю.
+    /// </summary>
+    private void InheritFirstLine(DitaNode? anchor, params DitaNode[] inserted)
+    {
+        if (Document is null || inserted.Length == 0)
+        {
+            return;
+        }
+
+        ParagraphFormatting.WithDocumentDefaults(Document, inserted,
+            anchor is { Name: "p" or "title" } ? anchor : null);
+    }
+
     public bool InsertElement(string name)
     {
         if (name == "fn")
@@ -162,6 +177,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, created);
         Changed(FirstEditable(created), created.Parent);
         return true;
     }
@@ -189,6 +205,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, created);
         Changed(FirstEditable(created), created.Parent);
         return true;
     }
@@ -213,6 +230,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, inserted.ToArray());
         Changed(FirstEditable(block), block.Parent);
         return true;
     }
@@ -236,6 +254,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, blocks.ToArray());
         Changed(FirstEditable(blocks[0]), blocks[0].Parent);
         return true;
     }
@@ -271,6 +290,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, block);
         Changed(FirstEditable(block), block.Parent);
         return true;
     }
@@ -457,6 +477,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, block);
         Changed(FirstEditable(block), block.Parent);
         return true;
     }
@@ -562,7 +583,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
-        FillFigure(figure, image);
+        FillFigure(figure, image, CurrentNode);
         Changed(figure.FirstElement("title") ?? figure, figure.Parent);
         return true;
     }
@@ -626,11 +647,12 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
+        InheritFirstLine(CurrentNode, created);
         Changed(FirstEditable(created), created.Parent);
         return true;
     }
 
-    private static void FillFigure(DitaNode figure, DitaNode image)
+    private void FillFigure(DitaNode figure, DitaNode image, DitaNode? anchor = null)
     {
         var title = figure.FirstElement("title");
         if (title is null)
@@ -645,6 +667,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         figure.Add(image);
+        if (Document is not null && title.Name == "title")
+        {
+            ParagraphFormatting.WithDocumentDefault(Document, title,
+                anchor is { Name: "p" or "title" } ? anchor : null);
+        }
     }
 
     /// <summary>Таблица (table, simpletable…), в которой стоит курсор, или null.</summary>
@@ -769,6 +796,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Msg_CaptionName"));
+        var createdTitle = title is null;
         if (title is null)
         {
             title = DitaNode.Element("title");
@@ -777,6 +805,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
         // Пустой title — подпись «Таблица N» без наименования (номер сохраняется).
         title.SetText(text);
+        if (createdTitle)
+        {
+            ParagraphFormatting.WithDocumentDefault(Document, title);
+        }
+
         Changed(title, captioned.Parent, captioned);
         return true;
     }
@@ -812,6 +845,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
         var title = DitaNode.Element("title");
         captioned.Insert(0, title);
+        ParagraphFormatting.WithDocumentDefault(Document, title);
         Changed(title, captioned.Parent, captioned);
         return true;
     }
@@ -841,8 +875,8 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         var figure = DitaCatalog.Default.CreateElement("fig");
         image.RemoveSelf();
         image.RemoveAttribute("placement");
-        FillFigure(figure, image);
         parent.Insert(parent.IndexOf(paragraph) + 1, figure);
+        FillFigure(figure, image, paragraph);
 
         var empty = string.IsNullOrWhiteSpace(paragraph.InnerText) && !paragraph.ElementChildren().Any();
         if (empty)
@@ -937,6 +971,7 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             parent.Insert(Math.Min(index + i, parent.Children.Count), blocks[i]);
         }
 
+        InheritFirstLine(CurrentNode, blocks.ToArray());
         Changed(FirstEditable(blocks.FirstOrDefault(b => b.Kind == NodeKind.Element) ?? parent), parent, blocks.ToArray());
         return true;
     }
@@ -957,6 +992,12 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         if (EditCommands.Wrap(parent, first, last, name) is not { } wrapper)
         {
             return null;
+        }
+
+        if (wrapper.Name is "p" or "title")
+        {
+            ParagraphFormatting.WithDocumentDefault(Document, wrapper,
+                CurrentNode is { Name: "p" or "title" } ? CurrentNode : null);
         }
 
         Changed(FirstEditable(wrapper), parent, wrapper);
