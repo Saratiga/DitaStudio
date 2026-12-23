@@ -1,11 +1,86 @@
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Validation;
+using DitaStudio.Docx;
+using DocumentFormat.OpenXml.Packaging;
+using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace DitaStudio.Tests;
 
 internal static partial class CoreChecks
 {
+    internal static void TableHeaderPublicationTests()
+    {
+        Section("Шапка таблицы: HTML и DOCX после операции");
+        const string cals = "<table><tgroup cols=\"2\"><colspec colname=\"c1\"/><colspec colname=\"c2\"/>" +
+            "<thead><row><entry>OLD_CALS</entry><entry>H</entry></row></thead><tbody>" +
+            "<row><entry>NEW_CALS</entry><entry>N</entry></row><row><entry>BODY_CALS</entry><entry>B</entry></row>" +
+            "</tbody></tgroup></table>";
+        const string simple = "<simpletable><sthead><stentry>OLD_SIMPLE</stentry><stentry>H2</stentry></sthead>" +
+            "<strow><stentry>NEW_SIMPLE</stentry><stentry>N2</stentry></strow>" +
+            "<strow><stentry>BODY_SIMPLE</stentry><stentry>B2</stentry></strow></simpletable>";
+
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] = "<topic id=\"t\"><title>Тема</title><body>" + cals + simple + "</body></topic>",
+            ["m.ditamap"] = "<map><title>М</title><topicref href=\"t.dita\"/></map>"
+        }, (root, project) =>
+        {
+            var topicPath = Path.Combine(root, "t.dita");
+            var document = project.GetDocument(topicPath);
+            var calsTable = document.Root.Descendants().Single(n => n.Name == "table");
+            var calsGrid = CellGrid.Of(calsTable.Descendants().Single(n => n.Name == "tgroup"))!;
+            var newCals = calsTable.Descendants().Single(n => n.Name == "entry" && n.InnerText == "NEW_CALS");
+            var calsPlan = TableHeaderOperations.Plan(calsGrid, calsGrid.WholeRow(calsGrid.CellOf(newCals)!.Row));
+            Check(calsPlan is not null, "публикация CALS: план для выбранной строки есть");
+
+            var simpleTable = document.Root.Descendants().Single(n => n.Name == "simpletable");
+            var simpleGrid = TableCellGrid.Of(simpleTable)!;
+            var newSimple = simpleTable.Descendants().Single(n => n.Name == "stentry" && n.InnerText == "NEW_SIMPLE");
+            var simplePlan = TableHeaderOperations.Plan(simpleGrid, simpleGrid.WholeRow(simpleGrid.CellOf(newSimple)!.Row));
+            Check(simplePlan is not null, "публикация simpletable: план для выбранной строки есть");
+            TableHeaderOperations.Apply(calsPlan!);
+            TableHeaderOperations.Apply(simplePlan!);
+            File.WriteAllText(topicPath, document.ToXmlString());
+
+            var disk = new DitaProject(root);
+            disk.Scan();
+            var loaded = disk.GetDocument(topicPath);
+            var html = new HtmlRenderer(disk).RenderTopic(loaded, loaded.Root);
+            Check(System.Text.RegularExpressions.Regex.IsMatch(html,
+                    "<thead[^>]*>\\s*<tr[^>]*>\\s*<th[^>]*>NEW_CALS", System.Text.RegularExpressions.RegexOptions.Singleline) &&
+                  System.Text.RegularExpressions.Regex.IsMatch(html, "<td[^>]*>OLD_CALS") &&
+                  System.Text.RegularExpressions.Regex.IsMatch(html, "<td[^>]*>BODY_CALS"),
+                "HTML CALS: выбранная строка стала thead/th, прежняя шапка и тело — td");
+            Check(System.Text.RegularExpressions.Regex.IsMatch(html,
+                    "<thead[^>]*>\\s*<tr[^>]*>\\s*<th[^>]*>NEW_SIMPLE", System.Text.RegularExpressions.RegexOptions.Singleline) &&
+                  System.Text.RegularExpressions.Regex.IsMatch(html, "<td[^>]*>OLD_SIMPLE") &&
+                  System.Text.RegularExpressions.Regex.IsMatch(html, "<td[^>]*>BODY_SIMPLE"),
+                "HTML simpletable: выбранная строка стала sthead/th, прежняя шапка — тело/td");
+
+            var docx = Path.Combine(root, "header.docx");
+            new DocxPublisher(disk).Publish(Path.Combine(root, "m.ditamap"),
+                new PublishOptions { Language = "ru" }, docx);
+            CheckValidDocx(docx, "шапка CALS и simpletable после операции");
+            using var file = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(docx, false);
+            var tables = file.MainDocumentPart!.Document.Body!.Descendants<DocumentFormat.OpenXml.Wordprocessing.Table>().ToList();
+            foreach (var marker in new[] { "NEW_CALS", "NEW_SIMPLE" })
+            {
+                var table = tables.Single(t => t.InnerText.Contains(marker));
+                var rows = table.Elements<DocumentFormat.OpenXml.Wordprocessing.TableRow>().ToList();
+                Check(rows[0].InnerText.Contains(marker) &&
+                      rows[0].TableRowProperties?.GetFirstChild<DocumentFormat.OpenXml.Wordprocessing.TableHeader>() is not null,
+                    $"DOCX {marker}: первая строка помечена w:tblHeader");
+                var old = marker == "NEW_CALS" ? "OLD_CALS" : "OLD_SIMPLE";
+                Check(rows.Skip(1).Any(r => r.InnerText.Contains(old) &&
+                          r.TableRowProperties?.GetFirstChild<DocumentFormat.OpenXml.Wordprocessing.TableHeader>() is null),
+                    $"DOCX {marker}: прежняя шапка стала строкой тела без w:tblHeader");
+            }
+        });
+    }
+
     private static bool ApplyTableHeader(ITableCellGrid grid, CellRange range)
     {
         var plan = TableHeaderOperations.Plan(grid, range);
