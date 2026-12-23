@@ -6,13 +6,15 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
+using DitaStudio.Presentation.Authoring;
 using DitaStudio.Presentation.ViewModels;
 using DitaStudio.Core.Localization;
 
 namespace DitaStudio.Desktop.Authoring;
 
 /// <summary>
-/// «Автор» карты: список всех топиков по иерархии — заголовок, файл, значок; «битые» строки красным с причиной в подсказке.
+/// «Автор» карты: список всех топиков по иерархии — заголовок, файл, значок; в подсказке — краткое описание топика,
+/// а у «битой» строки — причина ошибки.
 /// Двойной щелчок открывает топик (у «битой» строки — объясняет ошибку через карту слева). Структуру правят кнопками
 /// и меню панели «Карта»; здесь она только показывается и сразу обновляется.
 /// </summary>
@@ -20,6 +22,7 @@ public sealed class MapOutlineView : UserControl
 {
     private readonly DitaProject _project;
     private readonly DitaDocument _document;
+    private readonly TopicHintProvider _hints;
     private readonly TreeView _tree = new();
     private readonly TextBlock _summary = new() { Margin = new Thickness(12, 8, 12, 6), FontSize = 12 };
 
@@ -27,6 +30,7 @@ public sealed class MapOutlineView : UserControl
     {
         _project = project;
         _document = document;
+        _hints = new TopicHintProvider(project);
         Name = "MapOutline";
 
         _tree.ItemTemplate = new FuncTreeDataTemplate<MapTreeNode>(BuildRow, node => node.Children);
@@ -101,7 +105,7 @@ public sealed class MapOutlineView : UserControl
 
     private static IEnumerable<MapTreeNode> Flatten(MapTreeNode node) => node.Children.SelectMany(Flatten).Prepend(node);
 
-    private static Control BuildRow(MapTreeNode node, Avalonia.Controls.INameScope scope)
+    private Control BuildRow(MapTreeNode node, Avalonia.Controls.INameScope scope)
     {
         var title = new TextBlock { Text = node.Title, VerticalAlignment = VerticalAlignment.Center };
         if (node.IsBroken)
@@ -125,10 +129,11 @@ public sealed class MapOutlineView : UserControl
             row.Children.Add(file);
         }
 
-        if (node.ToolTip is { Length: > 0 } reason)
-        {
-            ToolTip.SetTip(row, reason);
-        }
+        // Подсказка запрашивается в момент наведения: несохранённая правка shortdesc
+        // в открытом топике видна сразу, а пустое описание снимает прежнюю подсказку.
+        void RefreshTip() => ToolTip.SetTip(row, _hints.HintFor(node.Item));
+        row.PointerEntered += (_, _) => RefreshTip();
+        row.PointerMoved += (_, _) => RefreshTip();
 
         return row;
     }
