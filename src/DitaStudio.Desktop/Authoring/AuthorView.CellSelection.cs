@@ -54,7 +54,8 @@ public sealed partial class AuthorView
             return;
         }
 
-        if (BlockClipboard.Parse(text) is { } blocks && Surface.CellSelection is { } selection && CellGrid.Of(selection.Table) is { } grid &&
+        if (BlockClipboard.Parse(text) is { } blocks && Surface.CellSelection is { } selection &&
+            Surface.SelectedCellGrid is CellGrid grid && ReferenceEquals(grid.Table, selection.Table) &&
             grid.At(selection.Range.Row0, selection.Range.Col0) is { } first && BlockClipboard.FindInsertion(first.Entry, blocks) is { } place)
         {
             BlockClipboard.MakeIdsUnique(Document!, blocks);
@@ -244,7 +245,9 @@ public sealed partial class AuthorView
     public ContextMenu BuildCellMenu()
     {
         var selection = SelectedCells;
-        var grid = selection is { } s ? TableCellGrid.Of(s.Table) : null;
+        var grid = selection is not null && SelectedCellGrid is { } selectedGrid && ReferenceEquals(selectedGrid.Table, selection.Value.Table)
+            ? selectedGrid
+            : null;
         var cals = grid as CellGrid;
         var range = grid is not null && selection is { } sel ? grid.Expand(sel.Range) : default;
         var rows = grid is null ? 0 : range.Rows;
@@ -256,8 +259,7 @@ public sealed partial class AuthorView
         var rowEdit = grid is not null && (cals is not null || range.Rows == 1);
         var columnEdit = grid is not null && (cals is not null || range.Columns == 1);
         // Выравнивание колонок работает в обеих сетках: нужны только минимум две выделенные колонки.
-        var canEqualize = selection is not null && grid is not null &&
-                          TableColumnLayoutOperations.CanEqualize(selection.Value.Table, range);
+        var canEqualize = grid is not null && TableColumnLayoutOperations.CanEqualize(grid, range);
 
         void Edit(TableOperation operation, string done)
         {
@@ -323,7 +325,7 @@ public sealed partial class AuthorView
             IsEnabled = products.Count > 0,
             ItemsSource = products.Select(product => (Control)Item(product.Name, () =>
             {
-                var count = selection is { } current ? TableProductAssignment.Targets(current.Table, current.Range).Count : 0;
+                var count = selection is not null && grid is not null ? TableProductAssignment.Targets(grid, range).Count : 0;
                 if (Surface.AssignProductToSelectedCells(product.Name))
                 {
                     MenuStatus(Loc.T("Author_ProductAssigned01", product.Name, count));

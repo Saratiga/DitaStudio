@@ -88,6 +88,7 @@ public sealed class TableHeaderTests
 
         Assert.Same(table, s.Author.SelectedCells!.Value.Table); // SelectedCells.Table остаётся внешней table
         Assert.Same(groups[1], Assert.IsAssignableFrom<CellGrid>(s.Author.SelectedCellGrid).Tgroup);
+        var gridBefore = s.Author.SelectedCellGrid;
         Assert.Equal(new CellRange(0, 0, 0, 1), s.Author.SelectedCells.Value.Range);
         Assert.Equal(new[] { "TWO_A", "TWO_B" }, s.Author.SelectedCellEntries.Select(n => n.InnerText));
         var before = s.Document.ToXmlString();
@@ -103,6 +104,9 @@ public sealed class TableHeaderTests
         Assert.Same(table, s.Author.SelectedCells!.Value.Table);
         Assert.Equal(new CellRange(0, 0, 0, 1), s.Author.SelectedCells.Value.Range);
         Assert.Equal(new[] { "TWO_A", "TWO_B" }, s.Author.SelectedCellEntries.Select(n => n.InnerText));
+        var gridAfter = Assert.IsAssignableFrom<CellGrid>(s.Author.SelectedCellGrid);
+        Assert.Same(groups[1], gridAfter.Tgroup);
+        Assert.NotSame(gridBefore, gridAfter); // выбор восстановлен по заново найденной сетке, а не по прежнему снимку
         Assert.True(s.Document.IsDirty);
         Assert.Single(s.Descriptions);
         Assert.Equal(Loc.T("Msg_MakeTableHeader"), s.Descriptions[0]);
@@ -129,6 +133,7 @@ public sealed class TableHeaderTests
         Assert.Same(groups[1], Assert.IsAssignableFrom<CellGrid>(s.Author.SelectedCellGrid).Tgroup);
         Assert.Equal(new CellRange(0, 0, 0, 1), s.Author.SelectedCells.Value.Range);
         Assert.Equal(new[] { "TWO_A", "TWO_B" }, s.Author.SelectedCellEntries.Select(n => n.InnerText));
+        var rowGrid = s.Author.SelectedCellGrid;
 
         s.Author.ClearCellSelection();
         s.Author.EditorFor(twoA)!.FocusEditor(0);
@@ -140,6 +145,8 @@ public sealed class TableHeaderTests
         Assert.Same(table, s.Author.SelectedCells!.Value.Table);
         Assert.Equal(new CellRange(0, 0, 0, 1), s.Author.SelectedCells.Value.Range);
         Assert.Equal(new[] { "TWO_A", "TWO_B" }, s.Author.SelectedCellEntries.Select(n => n.InnerText));
+        Assert.Same(groups[1], Assert.IsAssignableFrom<CellGrid>(s.Author.SelectedCellGrid).Tgroup);
+        Assert.NotSame(rowGrid, s.Author.SelectedCellGrid);
         Assert.Equal(new[] { "ONE" }, groups[0].ElementChildren().Single(n => n.Name == "tbody")
             .ElementChildren().Select(n => n.InnerText));
     }
