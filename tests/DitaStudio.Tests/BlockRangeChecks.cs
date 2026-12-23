@@ -304,6 +304,100 @@ internal static partial class CoreChecks
         {
             DitaCatalog.Activate(null);
         }
+
+        Section("Переназначение блоков: документный first-line");
+
+        var uniform = DitaDocument.Parse(
+            "<concept id=\"u\"><title outputclass=\"first-line-1_5\">Т</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\">Существующий.</p>" +
+            "<note id=\"n1\" outputclass=\"keep\"><p outputclass=\"first-line-1_5\">Внутри.</p></note>" +
+            "</conbody></concept>");
+        var uniformBody = uniform.Root.FirstElement("conbody")!;
+        var uniformNote = uniformBody.FirstElement("note")!;
+        var uniformPlan = BlockRetag.Prepare(RetagSpan(uniformNote, uniformNote), "p");
+        Check(uniformPlan is not null, "note → p допустим");
+        var newParagraph = BlockRetag.Apply(uniform, uniformPlan!)[0];
+        Check(TextFormatting.Token(newParagraph, ParagraphFormatting.FirstLinePrefix) == "first-line-1_5" &&
+              newParagraph.GetAttribute("outputclass")!.Split(' ').Contains("keep"),
+            "при едином значении документа новый p получает first-line-1_5, сохраняя прочий outputclass");
+        Check(!new DitaValidator { CheckStyleRules = false }.Validate(uniform)
+            .Any(i => i.Severity == IssueSeverity.Error), "результат с унаследованным first-line валиден");
+
+        var uniformReplaces = DitaDocument.Parse(
+            "<concept id=\"v\"><title outputclass=\"first-line-1_5\">Т</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\">Существующий.</p>" +
+            "<note outputclass=\"first-line-3_0 keep\"><p outputclass=\"first-line-1_5\">Внутри.</p></note>" +
+            "</conbody></concept>");
+        var uniformReplacesNote = uniformReplaces.Root.FirstElement("conbody")!.FirstElement("note")!;
+        var uniformReplacesPlan = BlockRetag.Prepare(RetagSpan(uniformReplacesNote, uniformReplacesNote), "p")!;
+        var replaced = BlockRetag.Apply(uniformReplaces, uniformReplacesPlan)[0];
+        Check(TextFormatting.Token(replaced, ParagraphFormatting.FirstLinePrefix) == "first-line-1_5" &&
+              !(replaced.GetAttribute("outputclass") ?? string.Empty).Contains("first-line-3_0", StringComparison.Ordinal),
+            "uniform 1_5 у остальных p/title заменяет собственный 3_0 у переназначенного узла");
+
+        var mixedKeeps = DitaDocument.Parse(
+            "<concept id=\"x\"><title>Т</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\">Первый.</p><p>Второй.</p>" +
+            "<note outputclass=\"first-line-3_0 keep\"><p>Внутри.</p></note>" +
+            "</conbody></concept>");
+        var mixedKeepsNote = mixedKeeps.Root.FirstElement("conbody")!.FirstElement("note")!;
+        var mixedKeepsPlan = BlockRetag.Prepare(RetagSpan(mixedKeepsNote, mixedKeepsNote), "p")!;
+        var mixedKept = BlockRetag.Apply(mixedKeeps, mixedKeepsPlan)[0];
+        Check(TextFormatting.Token(mixedKept, ParagraphFormatting.FirstLinePrefix) == "first-line-3_0" &&
+              mixedKept.GetAttribute("outputclass")!.Split(' ').Contains("keep"),
+            "при разнородных p/title и собственном 3_0 helper сохраняет 3_0 и остальные токены");
+
+        var mixedPlain = DitaDocument.Parse(
+            "<concept id=\"y\"><title>Т</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\">Первый.</p><p>Второй.</p>" +
+            "<note outputclass=\"keep\"><p>Внутри.</p></note>" +
+            "</conbody></concept>");
+        var mixedPlainNote = mixedPlain.Root.FirstElement("conbody")!.FirstElement("note")!;
+        var mixedPlainPlan = BlockRetag.Prepare(RetagSpan(mixedPlainNote, mixedPlainNote), "p")!;
+        var mixedPlainResult = BlockRetag.Apply(mixedPlain, mixedPlainPlan)[0];
+        Check(TextFormatting.Token(mixedPlainResult, ParagraphFormatting.FirstLinePrefix) is null &&
+              mixedPlainResult.GetAttribute("outputclass")!.Split(' ').Contains("keep"),
+            "при разнородных p/title и отсутствии собственного first-line новый p остаётся без токена");
+
+        var noDefault = DitaDocument.Parse(
+            "<concept id=\"w\"><title>Т</title><conbody><p>Первый.</p>" +
+            "<note outputclass=\"first-line-3_0 keep\"><p>Внутри.</p></note></conbody></concept>");
+        var noDefaultNote = noDefault.Root.FirstElement("conbody")!.FirstElement("note")!;
+        var noDefaultPlan = BlockRetag.Prepare(RetagSpan(noDefaultNote, noDefaultNote), "p")!;
+        var kept = BlockRetag.Apply(noDefault, noDefaultPlan)[0];
+        Check(TextFormatting.Token(kept, ParagraphFormatting.FirstLinePrefix) == "first-line-3_0" &&
+              (kept.GetAttribute("outputclass") ?? string.Empty).Split(' ').Contains("keep"),
+            "когда у остальных p/title значения отсутствуют, собственный 3_0 и прочие токены не меняются");
+
+        // Ни одного другого p/title в документе: helper не имеет документного значения и ничего не меняет.
+        var retagManual = new ElementDef("manual", "- topic/topic ", DisplayKind.Topic, "(note|p)",
+            new Dictionary<string, AttributeDef>(), "Тестовая оболочка");
+        DitaCatalog.Activate(DitaCatalog.Builtin.WithElements(new[] { retagManual }));
+        try
+        {
+            var noOtherWithToken = DitaDocument.Parse(
+                "<manual><note outputclass=\"first-line-3_0 keep\">Текст.</note></manual>");
+            var noOtherWithTokenNote = noOtherWithToken.Root.FirstElement("note")!;
+            Check(BlockRetag.Prepare(RetagSpan(noOtherWithTokenNote, noOtherWithTokenNote), "p") is not null,
+                "note → p без других p/title допустим");
+            var onlyToken = BlockRetag.Apply(noOtherWithToken,
+                BlockRetag.Prepare(RetagSpan(noOtherWithTokenNote, noOtherWithTokenNote), "p")!)[0];
+            Check(TextFormatting.Token(onlyToken, ParagraphFormatting.FirstLinePrefix) == "first-line-3_0" &&
+                  onlyToken.GetAttribute("outputclass")!.Split(' ').Contains("keep"),
+                "без других p/title собственный 3_0 сохраняется");
+
+            var noOtherPlain = DitaDocument.Parse("<manual><note outputclass=\"keep\">Текст.</note></manual>");
+            var noOtherPlainNote = noOtherPlain.Root.FirstElement("note")!;
+            var noOtherPlainPlan = BlockRetag.Prepare(RetagSpan(noOtherPlainNote, noOtherPlainNote), "p")!;
+            var onlyPlain = BlockRetag.Apply(noOtherPlain, noOtherPlainPlan)[0];
+            Check(TextFormatting.Token(onlyPlain, ParagraphFormatting.FirstLinePrefix) is null &&
+                  onlyPlain.GetAttribute("outputclass")!.Split(' ').Contains("keep"),
+                "без других p/title и без собственного токена новый p остаётся без first-line");
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
     }
 
     private static BlockSpan RetagSpan(DitaNode first, DitaNode last)

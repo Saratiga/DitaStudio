@@ -116,6 +116,13 @@ public static class BlockRetag
             {
                 TextFormatting.SetToken(node, ParagraphFormatting.FirstLinePrefix, null);
             }
+
+            if (IsParagraph(plan.Target.Name))
+            {
+                // Специальный helper для уже существующего узла: он не принимает anchor и
+                // меняет node только при едином непустом значении у остальных p/title.
+                ParagraphFormatting.ApplyDocumentDefaultToRetagged(document, node);
+            }
         }
 
         return plan.Blocks;
