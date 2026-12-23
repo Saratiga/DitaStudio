@@ -120,6 +120,7 @@ public sealed class CoreTests
     [Fact] public void TableBordersTests() => Run(CoreChecks.TableBordersTests);
     [Fact] public void TitleImageTests() => Run(CoreChecks.TitleImageTests);
     [Fact] public void ProductListTests() => Run(CoreChecks.ProductListTests);
+    [Fact] public void TableProductPublicationTests() => Run(CoreChecks.TableProductPublicationTests);
     [Fact] public void PagedPreviewTests() => Run(CoreChecks.PagedPreviewTests);
     [Fact] public void MarkerTests() => Run(CoreChecks.MarkerTests);
     [Fact] public void BlockRangeTests() => Run(CoreChecks.BlockRangeTests);

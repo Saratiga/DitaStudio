@@ -104,14 +104,14 @@ public sealed partial class DocxRenderer
         _columnFractions = TableLayout.CalsFractions(tgroup) is { } fractions && fractions.Length == numCols ? fractions : null;
         table.Append(Grid(numCols));
 
-        var pending = new List<(int Start, int End, int Remaining)>();
+        var pending = new List<PendingSpan>();
 
         var thead = tgroup.FirstElement("thead");
         if (thead is not null)
         {
             foreach (var row in thead.ElementChildren().Where(e => e.Name == "row"))
             {
-                table.Append(RenderTableRow(row, colNames, numCols, pending, isHeader: true, allowRowSplit));
+                AppendTableRow(table, row, colNames, numCols, pending, isHeader: true, allowRowSplit);
             }
         }
 
@@ -120,7 +120,7 @@ public sealed partial class DocxRenderer
         {
             foreach (var row in tbody.ElementChildren().Where(e => e.Name == "row"))
             {
-                table.Append(RenderTableRow(row, colNames, numCols, pending, isHeader: false, allowRowSplit));
+                AppendTableRow(table, row, colNames, numCols, pending, isHeader: false, allowRowSplit);
             }
         }
 
@@ -132,8 +132,28 @@ public sealed partial class DocxRenderer
         tgroup.ElementChildren().Where(e => e.Name is "thead" or "tbody")
             .SelectMany(section => section.ElementChildren().Where(r => r.Name == "row"));
 
-    private W.TableRow RenderTableRow(DitaNode row, Dictionary<string, int> colNames, int numCols,
-        List<(int Start, int End, int Remaining)> pending, bool isHeader, bool allowRowSplit)
+    /// <summary>Вертикальное объединение из morerows: колонки [Start, End] и сколько ещё строк покрыть.</summary>
+    private readonly record struct PendingSpan(int Start, int End, int Remaining);
+
+    /// <summary>
+    /// Строка CALS в таблицу Word. Исключённая по product строка не выводится и не участвует в геометрии —
+    /// так же, как её нет в HTML-таблице: действующие rowspan продолжают покрывать следующие видимые строки.
+    /// </summary>
+    private void AppendTableRow(W.Table table, DitaNode row, Dictionary<string, int> colNames, int numCols,
+        List<PendingSpan> pending, bool isHeader, bool allowRowSplit)
+    {
+        if (!Include(row))
+        {
+            return; // строка исключена целиком и в раскладке не участвует
+        }
+
+        table.Append(RenderTableRow(row, colNames, numCols, pending, isHeader, allowRowSplit));
+    }
+
+    /// <summary>Раскладка ячеек строки по колонкам с учётом вертикальных объединений прошлых строк.</summary>
+    private static List<(int Col, int Span, DitaNode? Entry)> PlaceRow(
+        DitaNode row, Dictionary<string, int> colNames, int numCols, IReadOnlyList<PendingSpan> pending,
+        out List<(DitaNode Entry, int Start, int End)> newSpans)
     {
         var placements = new List<(int Col, int Span, DitaNode? Entry)>();
         foreach (var p in pending)
@@ -141,7 +161,7 @@ public sealed partial class DocxRenderer
             placements.Add((p.Start, p.End - p.Start + 1, null));
         }
 
-        var newSpans = new List<(DitaNode Entry, int Start, int End)>();
+        newSpans = new List<(DitaNode Entry, int Start, int End)>();
         var cursor = 0;
         foreach (var entry in row.ElementChildren().Where(e => e.Name == "entry"))
         {
@@ -173,6 +193,36 @@ public sealed partial class DocxRenderer
         }
 
         placements.Sort((a, b) => a.Col.CompareTo(b.Col));
+        return placements;
+    }
+
+    /// <summary>Сдвиг вертикальных объединений на одну строку: покрыть оставшиеся и добавить новые morerows.</summary>
+    private static void AdvanceSpans(List<PendingSpan> pending, List<(DitaNode Entry, int Start, int End)> newSpans)
+    {
+        for (var i = pending.Count - 1; i >= 0; i--)
+        {
+            var p = pending[i];
+            if (p.Remaining <= 1)
+            {
+                pending.RemoveAt(i);
+            }
+            else
+            {
+                pending[i] = p with { Remaining = p.Remaining - 1 };
+            }
+        }
+
+        foreach (var (entry, start, end) in newSpans)
+        {
+            int.TryParse(entry.GetAttribute("morerows"), out var more);
+            pending.Add(new PendingSpan(start, end, more));
+        }
+    }
+
+    private W.TableRow RenderTableRow(DitaNode row, Dictionary<string, int> colNames, int numCols,
+        List<PendingSpan> pending, bool isHeader, bool allowRowSplit)
+    {
+        var placements = PlaceRow(row, colNames, numCols, pending, out var newSpans);
 
         var tr = new W.TableRow();
         if (RowProperties(row, isHeader, cantSplit: !isHeader && !allowRowSplit) is { } rowProperties)
@@ -186,6 +236,13 @@ public sealed partial class DocxRenderer
             {
                 tr.Append(ContinuationCell(placement.Col, placement.Span));
             }
+            else if (!Include(placement.Entry))
+            {
+                // Ячейка исключена по product: пустая ячейка той же геометрии, чтобы gridSpan и
+                // вертикальные объединения соседних (в том числе видимых) ячеек не поехали.
+                var isSpanStart = newSpans.Any(sp => ReferenceEquals(sp.Entry, placement.Entry));
+                tr.Append(PlaceholderCell(placement.Col, placement.Span, isSpanStart ? W.MergedCellValues.Restart : null));
+            }
             else
             {
                 var isSpanStart = newSpans.Any(sp => ReferenceEquals(sp.Entry, placement.Entry));
@@ -193,26 +250,7 @@ public sealed partial class DocxRenderer
             }
         }
 
-        for (var i = pending.Count - 1; i >= 0; i--)
-        {
-            var p = pending[i];
-            p.Remaining--;
-            if (p.Remaining <= 0)
-            {
-                pending.RemoveAt(i);
-            }
-            else
-            {
-                pending[i] = p;
-            }
-        }
-
-        foreach (var (entry, start, end) in newSpans)
-        {
-            int.TryParse(entry.GetAttribute("morerows"), out var more);
-            pending.Add((start, end, more));
-        }
-
+        AdvanceSpans(pending, newSpans);
         return tr;
     }
 
@@ -350,8 +388,11 @@ public sealed partial class DocxRenderer
     }
 
     private W.TableCell ContinuationCell(int col, int span)
+        => PlaceholderCell(col, span, W.MergedCellValues.Continue);
+
+    /// <summary>Пустая ячейка-заполнитель вместо отфильтрованной или продолжающая вертикальное объединение.</summary>
+    private W.TableCell PlaceholderCell(int col, int span, W.MergedCellValues? merge)
     {
-        // Порядок в tcPr задан схемой: tcW, gridSpan, vMerge.
         var props = new W.TableCellProperties();
         if (CellWidth(col, span) is { } width)
         {
@@ -363,7 +404,10 @@ public sealed partial class DocxRenderer
             props.Append(new W.GridSpan { Val = span });
         }
 
-        props.Append(new W.VerticalMerge { Val = W.MergedCellValues.Continue });
+        if (merge is { } state)
+        {
+            props.Append(new W.VerticalMerge { Val = state });
+        }
 
         return new W.TableCell(props, new W.Paragraph());
     }
@@ -410,6 +454,12 @@ public sealed partial class DocxRenderer
             var column = 0;
             foreach (var cell in head.ElementChildren().Where(c => headNames.Contains(c.Name)))
             {
+                if (!Include(cell))
+                {
+                    tr.Append(Cell(new OpenXmlCompositeElement[] { new W.Paragraph() }, isHeader: true, column++));
+                    continue;
+                }
+
                 tr.Append(Cell(CellBlocks(cell, isHeader: true), isHeader: true, column++));
             }
 
@@ -429,6 +479,11 @@ public sealed partial class DocxRenderer
 
         foreach (var row in rows)
         {
+            if (!Include(row))
+            {
+                continue; // строка simpletable исключена целиком
+            }
+
             var tr = new W.TableRow();
             if (RowProperties(row, isHeader: false, cantSplit: false) is { } rowProperties)
             {
@@ -438,6 +493,12 @@ public sealed partial class DocxRenderer
             var column = 0;
             foreach (var cell in row.ElementChildren().Where(c => rowNames.Contains(c.Name)))
             {
+                if (!Include(cell))
+                {
+                    tr.Append(Cell(new OpenXmlCompositeElement[] { new W.Paragraph() }, isHeader: false, column++));
+                    continue;
+                }
+
                 tr.Append(Cell(CellBlocks(cell, isHeader: false), isHeader: false, column++));
             }
 

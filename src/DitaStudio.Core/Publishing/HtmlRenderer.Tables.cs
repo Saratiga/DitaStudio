@@ -78,7 +78,7 @@ public sealed partial class HtmlRenderer
         if (thead is not null)
         {
             sb.Append("<thead>\n");
-            foreach (var row in thead.ElementChildren().Where(e => e.Name == "row"))
+            foreach (var row in thead.ElementChildren().Where(e => e.Name == "row" && Include(e)))
             {
                 sb.Append(RenderRow(row, colNames, "th", level));
             }
@@ -90,7 +90,7 @@ public sealed partial class HtmlRenderer
         if (tbody is not null)
         {
             sb.Append("<tbody>\n");
-            foreach (var row in tbody.ElementChildren().Where(e => e.Name == "row"))
+            foreach (var row in tbody.ElementChildren().Where(e => e.Name == "row" && Include(e)))
             {
                 sb.Append(RenderRow(row, colNames, "td", level));
             }
@@ -131,25 +131,19 @@ public sealed partial class HtmlRenderer
         var sb = new StringBuilder(RowStart(row));
         foreach (var entry in row.ElementChildren().Where(e => e.Name == "entry"))
         {
+            if (!Include(entry))
+            {
+                // Ячейка исключена по product: пустая ячейка той же геометрии сохраняет colspan/rowspan
+                // и число колонок остальных строк. Атрибуты скрытой ячейки (class и т. п.) не переносим.
+                sb.Append('<').Append(cellTag);
+                AppendCellGeometry(sb, entry, colNames);
+                sb.Append("></").Append(cellTag).Append(">\n");
+                continue;
+            }
+
             sb.Append('<').Append(cellTag).Append(OutputClassAttr(entry));
 
-            var namest = entry.GetAttribute("namest");
-            var nameend = entry.GetAttribute("nameend");
-            if (namest is not null && nameend is not null &&
-                colNames.TryGetValue(namest, out var start) && colNames.TryGetValue(nameend, out var end))
-            {
-                var span = end - start + 1;
-                if (span > 1)
-                {
-                    sb.Append(" colspan=\"").Append(span).Append('"');
-                }
-            }
-
-            var morerows = entry.GetAttribute("morerows");
-            if (int.TryParse(morerows, out var more) && more > 0)
-            {
-                sb.Append(" rowspan=\"").Append(more + 1).Append('"');
-            }
+            AppendCellGeometry(sb, entry, colNames);
 
             var align = entry.GetAttribute("align");
             var valign = entry.GetAttribute("valign");
@@ -175,6 +169,28 @@ public sealed partial class HtmlRenderer
 
         sb.Append("</tr>\n");
         return sb.ToString();
+    }
+
+    /// <summary>colspan/rowspan ячейки CALS по colname и morerows — для видимой и пустой (отфильтрованной) ячейки одинаково.</summary>
+    private static void AppendCellGeometry(StringBuilder sb, DitaNode entry, Dictionary<string, int> colNames)
+    {
+        var namest = entry.GetAttribute("namest");
+        var nameend = entry.GetAttribute("nameend");
+        if (namest is not null && nameend is not null &&
+            colNames.TryGetValue(namest, out var start) && colNames.TryGetValue(nameend, out var end))
+        {
+            var span = end - start + 1;
+            if (span > 1)
+            {
+                sb.Append(" colspan=\"").Append(span).Append('"');
+            }
+        }
+
+        var morerows = entry.GetAttribute("morerows");
+        if (int.TryParse(morerows, out var more) && more > 0)
+        {
+            sb.Append(" rowspan=\"").Append(more + 1).Append('"');
+        }
     }
 
     private string RenderSimpleTable(DitaNode node, int level)
@@ -213,6 +229,13 @@ public sealed partial class HtmlRenderer
             sb.Append("<thead>\n<tr>\n");
             foreach (var cell in head.ElementChildren().Where(c => headNames.Contains(c.Name)))
             {
+                if (!Include(cell))
+                {
+                    // Пустая ячейка шапки сохраняет колонки тела; атрибуты скрытой ячейки не переносятся.
+                    sb.Append("<th></th>\n");
+                    continue;
+                }
+
                 sb.Append("<th").Append(OutputClassAttr(cell)).Append('>').Append(RenderInlineChildren(cell)).Append("</th>\n");
             }
 
@@ -239,9 +262,20 @@ public sealed partial class HtmlRenderer
         sb.Append("<tbody>\n");
         foreach (var row in node.ElementChildren().Where(e => e.Name is "strow" or "property" or "chrow"))
         {
+            if (!Include(row))
+            {
+                continue; // строка simpletable исключена целиком
+            }
+
             sb.Append(RowStart(row));
             foreach (var cell in row.ElementChildren().Where(c => rowNames.Contains(c.Name)))
             {
+                if (!Include(cell))
+                {
+                    sb.Append("<td></td>\n");
+                    continue;
+                }
+
                 sb.Append("<td").Append(OutputClassAttr(cell)).Append('>').Append(RenderInlineChildren(cell)).Append("</td>\n");
             }
 

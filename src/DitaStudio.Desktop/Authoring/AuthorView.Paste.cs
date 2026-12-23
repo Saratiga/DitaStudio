@@ -145,19 +145,44 @@ public sealed partial class AuthorView
     private static bool CanPasteHtmlAtCaret(BlockEditor editor, IReadOnlyList<DitaNode> blocks)
     {
         var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
-        if (leading.Count > 0)
+        if (!LeadingHtmlFitsAtCaret(editor, leading))
         {
-            foreach (var name in leading.SelectMany(InsertedInlineNames).Distinct())
-            {
-                if (!DitaCatalog.Default.CanInsert(editor.Node, name, editor.Node.ElementChildren().Count()))
-                {
-                    return false;
-                }
-            }
+            return false;
         }
 
         var rest = blocks.Skip(leading.Count).ToList();
         return rest.Count == 0 || PlaceAfterSplit(editor.Node, rest) is not null;
+    }
+
+    /// <summary>
+    /// Пробная вставка фразового содержимого ведущих абзацев HTML в реальную позицию курсора (с заменой
+    /// выделения): копия текущего блока, вставка детей абзацев в его inline-участок и проверка всей
+    /// получившейся модели. Так fn внутри codeph (или иной фразовый предок, не допускающий элемент)
+    /// отсекается до правки, а не только по модели самого блока. Документ не меняется.
+    /// </summary>
+    private static bool LeadingHtmlFitsAtCaret(BlockEditor editor, IReadOnlyList<DitaNode> leading)
+    {
+        if (leading.Count == 0)
+        {
+            return true;
+        }
+
+        // То же содержимое, что вставит PasteHtmlAtCaret: дети ведущих абзацев через пробел.
+        var inline = new List<DitaNode>();
+        for (var i = 0; i < leading.Count; i++)
+        {
+            if (i > 0)
+            {
+                inline.Add(DitaNode.Text(" "));
+            }
+
+            inline.AddRange(leading[i].Children);
+        }
+
+        var selection = editor.TextArea.Selection;
+        var offset = selection.IsEmpty ? editor.CaretOffset : selection.SurroundingSegment.Offset;
+        var length = selection.IsEmpty ? 0 : selection.SurroundingSegment.Length;
+        return InlinePasteFits(editor.Content, offset, length, inline);
     }
 
     /// <summary>
@@ -170,18 +195,12 @@ public sealed partial class AuthorView
         var leading = blocks.TakeWhile(b => b.Name == "p").ToList();
         var rest = blocks.Skip(leading.Count).ToList();
 
-        // Фразовое содержимое ведущих абзацев (b, i, u, xref, image…) должно быть допустимо в текущем блоке:
-        // встроенный каталог разрешает его в любом смешанном блоке, внешние DTD могут ограничивать.
-        if (leading.Count > 0)
+        // Фразовое содержимое ведущих абзацев должно быть допустимо в позиции курсора (с заменой выделения):
+        // проверяем пробной вставкой в копию блока до снимка отмены и первой записи в документ.
+        if (!LeadingHtmlFitsAtCaret(editor, leading))
         {
-            foreach (var name in leading.SelectMany(InsertedInlineNames).Distinct())
-            {
-                if (!DitaCatalog.Default.CanInsert(editor.Node, name, editor.Node.ElementChildren().Count()))
-                {
-                    StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
-                    return false;
-                }
-            }
+            StatusRequested?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+            return false;
         }
 
         var head = editor.Node;
@@ -492,24 +511,6 @@ public sealed partial class AuthorView
 
         probe.WriteBack();
         return FitsDraftSubtree(host);
-    }
-
-    /// <summary>Имена фразовых элементов, которые <see cref="BlockEditor.InsertFragment"/> реально вставит в текст:
-    /// плашки (<c>fn</c>, <c>image</c>, пустые фразы) не раскрываются — их внутреннее содержимое в текущий блок не попадает.</summary>
-    private static IEnumerable<string> InsertedInlineNames(DitaNode node)
-    {
-        foreach (var child in node.ElementChildren())
-        {
-            yield return child.Name;
-            var def = DitaCatalog.Default.Get(child.Name);
-            if (def?.IsInline == true && child.Children.Count > 0 && child.Name != "fn")
-            {
-                foreach (var name in InsertedInlineNames(child))
-                {
-                    yield return name;
-                }
-            }
-        }
     }
 
     /// <summary>

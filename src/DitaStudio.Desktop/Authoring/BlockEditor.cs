@@ -858,16 +858,11 @@ public sealed class BlockEditor : TextEditor
         {
             // Копирование/вырезание выделения, содержащего сноску: самодостаточное представление, чтобы сноска
             // не потерялась. Без сноски — штатное копирование AvaloniaEdit не трогаем.
-            if ((e.Key == Key.C || e.Key == Key.X) && !TextArea.Selection.IsEmpty)
+            if ((e.Key == Key.C || e.Key == Key.X) && SelectionContainsFootnote())
             {
-                var segment = TextArea.Selection.SurroundingSegment;
-                var selected = _content.CopyNodes(segment.Offset, segment.Offset + segment.Length);
-                if (FootnoteClipboard.ContainsFootnote(selected))
-                {
-                    e.Handled = true;
-                    _ = CopyRichSelectionAsync(e.Key == Key.X);
-                    return;
-                }
+                e.Handled = true;
+                _ = CopyRichSelectionAsync(e.Key == Key.X);
+                return;
             }
 
             var wrap = e.Key switch
@@ -1043,6 +1038,47 @@ public sealed class BlockEditor : TextEditor
         }
 
         return true;
+    }
+
+    /// <summary>Есть ли в текущем выделении сноска — для неё копирование/вырезание идёт богатым путём, а не штатным AvaloniaEdit.</summary>
+    private bool SelectionContainsFootnote()
+    {
+        if (TextArea.Selection.IsEmpty)
+        {
+            return false;
+        }
+
+        var segment = TextArea.Selection.SurroundingSegment;
+        var selected = _content.CopyNodes(segment.Offset, segment.Offset + segment.Length);
+        return FootnoteClipboard.ContainsFootnote(selected);
+    }
+
+    /// <summary>
+    /// Пункт меню «Копировать»: выделение со сноской — тем же богатым представлением, что и Ctrl+C;
+    /// без сноски — штатное копирование AvaloniaEdit. Текущее выделение читается в момент щелчка: меню
+    /// могло быть построено с другим offset.
+    /// </summary>
+    private void CopyFromContextMenu()
+    {
+        if (SelectionContainsFootnote())
+        {
+            _ = CopyRichSelectionAsync(cut: false);
+            return;
+        }
+
+        Copy();
+    }
+
+    /// <summary>Пункт меню «Вырезать»: со сноской — богатое копирование и обычная правка текста, без сноски — штатное вырезание.</summary>
+    private void CutFromContextMenu()
+    {
+        if (SelectionContainsFootnote())
+        {
+            _ = CopyRichSelectionAsync(cut: true);
+            return;
+        }
+
+        Cut();
     }
 
     /// <summary>Вставка — только простой текст одной строкой, чтобы в документ не попадала чужая разметка.</summary>
@@ -1411,9 +1447,9 @@ public sealed class BlockEditor : TextEditor
 
         var hasSelection = !TextArea.Selection.IsEmpty;
         var cut = new MenuItem { Header = Loc.T("Menu_Cut"), InputGesture = new KeyGesture(Key.X, KeyModifiers.Control), IsEnabled = hasSelection };
-        cut.Click += (_, _) => Cut();
+        cut.Click += (_, _) => CutFromContextMenu();
         var copy = new MenuItem { Header = Loc.T("Menu_Copy"), InputGesture = new KeyGesture(Key.C, KeyModifiers.Control), IsEnabled = hasSelection };
-        copy.Click += (_, _) => Copy();
+        copy.Click += (_, _) => CopyFromContextMenu();
         var paste = new MenuItem { Header = Loc.T("Author_Paste"), InputGesture = new KeyGesture(Key.V, KeyModifiers.Control) };
         paste.Click += (_, _) => _ = PastePlainTextAsync();
         items.Add(cut);

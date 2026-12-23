@@ -297,6 +297,164 @@ public sealed class FootnoteClipboardTests
         window.Close();
     }
 
+    // ---------------------------------------------------------------- контекстное меню
+
+    private static MenuItem ContextMenuItem(BlockEditor editor, string header, int? offset = 0) =>
+        editor.BuildContextMenu(offset).ItemsSource!.OfType<MenuItem>().Single(i => Equals(i.Header, header));
+
+    private static void ClickMenuItem(MenuItem item) =>
+        item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+
+    [AvaloniaFact]
+    public async Task ContextMenuCopy_OnFootnoteSelection_CopiesDitaInlineWithFootnote_FromCurrentSelection()
+    {
+        var (window, author, document, undo) = Show(Doc);
+        var first = document.Root.FirstElement("conbody")!.ElementChildren().First();
+        var editor = author.EditorFor(first)!;
+        editor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        editor.Select(0, editor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(editor.TextArea.Selection.IsEmpty);
+
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await clipboard.SetTextAsync("сброс");
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        // Меню построено с offset=0, а выделение — весь абзац: пункт обязан взять текущее выделение.
+        var copy = ContextMenuItem(editor, "Копировать");
+        Assert.True(copy.IsEnabled);
+        ClickMenuItem(copy);
+
+        var payload = await WaitForInlineClipboardAsync(clipboard);
+        Assert.Equal(ClipboardKind.DitaInline, ClipboardClassifier.Kind(payload));
+        Assert.True(FootnoteClipboard.TryDecode(payload.Html, out var nodes, out var decodeError));
+        Assert.Null(decodeError);
+        Assert.Contains(nodes, n => n.Name == "fn");
+        Assert.Equal("Текст сноски", nodes.Single(n => n.Name == "fn").InnerText);
+
+        var plain = await clipboard.TryGetTextAsync();
+        Assert.NotNull(plain);
+        Assert.Equal(payload.Text, plain);
+        Assert.Contains("До", plain);
+        Assert.Contains("после.", plain);
+        Assert.DoesNotContain("Текст сноски", plain);
+        Assert.Contains(first.Descendants(), n => n.Name == "fn"); // копирование не меняет источник
+        Assert.Empty(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ContextMenuCut_OnFootnoteSelection_CutsAndCopiesDitaInline_OneUndoRestores()
+    {
+        var history = new UndoStack();
+        var (window, author, document, undo) = Show(Doc, history);
+        var first = document.Root.FirstElement("conbody")!.ElementChildren().First();
+        var original = XmlSerializer.ToXml(document.Root);
+        var editor = author.EditorFor(first)!;
+        editor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        editor.Select(0, editor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await clipboard.SetTextAsync("сброс");
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        var cut = ContextMenuItem(editor, "Вырезать");
+        Assert.True(cut.IsEnabled);
+        ClickMenuItem(cut);
+
+        await WaitForAsync(
+            () =>
+            {
+                author.FlushPendingEdits();
+                return !first.Descendants().Any(n => n.Name == "fn");
+            },
+            "пункт меню «Вырезать» не удалил сноску из исходного абзаца");
+        Assert.Equal(string.Empty, editor.Text);
+        Assert.Equal(string.Empty, first.InnerText);
+
+        // Без богатого представления в буфере вырезание разрушило бы сноску; здесь она в DitaInline.
+        var payload = await WaitForInlineClipboardAsync(clipboard);
+        Assert.Equal(ClipboardKind.DitaInline, ClipboardClassifier.Kind(payload));
+        Assert.True(FootnoteClipboard.TryDecode(payload.Html, out var nodes, out var decodeError));
+        Assert.Null(decodeError);
+        Assert.Equal("Текст сноски", nodes.Single(n => n.Name == "fn").InnerText);
+        var plain = await clipboard.TryGetTextAsync();
+        Assert.NotNull(plain);
+        Assert.Equal(payload.Text, plain);
+        Assert.Contains("До", plain);
+        Assert.Contains("после.", plain);
+
+        // Обычная отмена текста (снимок до правки): одного шага хватает, сноска возвращается.
+        Assert.True(history.CanUndo);
+        Assert.True(history.Undo(document));
+        author.Rebuild();
+        author.FlushPendingEdits();
+        Assert.False(history.CanUndo);
+        Assert.Equal(original, XmlSerializer.ToXml(document.Root));
+        var restoredFirst = document.Root.FirstElement("conbody")!.ElementChildren().First();
+        Assert.Contains(restoredFirst.Descendants(), n => n.Name == "fn");
+        Assert.Empty(undo); // вырезание — обычная правка текста, без структурной обёртки BeforeStructuralEdit
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ContextMenuCopyCut_WithoutFootnote_KeepsNativeTextBehavior_AndDisabledWithoutSelection()
+    {
+        var (window, author, document, _) = Show(Doc);
+        var second = document.Root.FirstElement("conbody")!.ElementChildren().ElementAt(1);
+        var editor = author.EditorFor(second)!;
+        editor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+
+        // Без выделения пункты неактивны — как и раньше.
+        Assert.True(editor.TextArea.Selection.IsEmpty);
+        var emptyItems = editor.BuildContextMenu(0).ItemsSource!.OfType<MenuItem>().ToList();
+        Assert.False(emptyItems.Single(i => Equals(i.Header, "Копировать")).IsEnabled);
+        Assert.False(emptyItems.Single(i => Equals(i.Header, "Вырезать")).IsEnabled);
+
+        editor.Select(2, 3); // «иём» в середине «Приёмник.»
+        Dispatcher.UIThread.RunJobs();
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await clipboard.SetTextAsync("сброс");
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        var copy = ContextMenuItem(editor, "Копировать");
+        Assert.True(copy.IsEnabled);
+        ClickMenuItem(copy);
+
+        string? copied = null;
+        for (var i = 0; i < 100 && copied != "иём"; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            copied = await clipboard.TryGetTextAsync();
+            if (copied != "иём")
+            {
+                await Task.Delay(10);
+            }
+        }
+
+        Assert.Equal("иём", copied);
+        var payload = await ClipboardContent.ReadPayloadAsync(clipboard);
+        Assert.Equal(ClipboardKind.Text, ClipboardClassifier.Kind(payload)); // без маркера DitaInline
+        Assert.Equal("Приёмник.", second.InnerText);
+
+        // Вырезание без сноски — обычное: выделенный текст уходит из модели.
+        editor.Select(0, editor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        var cut = ContextMenuItem(editor, "Вырезать");
+        Assert.True(cut.IsEnabled);
+        ClickMenuItem(cut);
+        author.FlushPendingEdits();
+        Assert.Equal(string.Empty, second.InnerText);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public async Task CopySelection_WithFootnote_PasteIntoAnotherParagraph_WithoutLastCopied()
     {
@@ -542,6 +700,50 @@ public sealed class FootnoteClipboardTests
         Assert.DoesNotContain(fn.Descendants(), n => n.Name == "xref");
         Assert.Single(undo);
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void WordHtml_WithFootnote_AtRestrictedCodePh_Refuses_WithoutMutationOrUndo()
+    {
+        // Как и для DitaInline: codeph с ограниченной моделью (без fn) — позиция, где сноска запрещена.
+        var catalog = DitaCatalog.Builtin.WithElements(new[]
+        {
+            new ElementDef("codeph", "+ topic/ph pr-d/codeph ", DisplayKind.Inline, "(#PCDATA|b|i|u|ph)*",
+                new Dictionary<string, AttributeDef>(), "Фрагмент кода в строке без сносок")
+        });
+        DitaCatalog.Activate(catalog);
+        try
+        {
+            var (window, author, document, undo) = Show(
+                "<concept id=\"c\"><title>Т</title><conbody><p>До <codeph>КОД</codeph> после.</p></conbody></concept>");
+            var p = document.Root.Descendants().First(n => n.Name == "p");
+            var editor = author.EditorFor(p)!;
+            editor.FocusEditor(4); // внутри «КОД» — фразовый предок codeph не допускает fn
+            Dispatcher.UIThread.RunJobs();
+
+            var status = new List<string>();
+            author.StatusRequested += (_, message) => status.Add(message);
+            var before = XmlSerializer.ToXml(document.Root);
+
+            var html = """
+                <!--StartFragment--><p>Текст<sup><a href="#_ftn1">[1]</a></sup>.</p>
+                <div style='mso-element:footnote' id=ftn1><p class=MsoFootnoteText><a href="#_ftnref1">[1]</a> Сноска один.</p></div><!--EndFragment-->
+                """;
+            Assert.False(author.PasteHtml(html));
+            author.FlushPendingEdits();
+
+            // Отказ до правки: документ, история и текст (без отката к простому тексту) не тронуты.
+            Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+            Assert.Empty(undo);
+            Assert.NotEmpty(status);
+            Assert.DoesNotContain(document.Root.Descendants(), n => n.Name == "fn");
+            Assert.Equal("До КОД после.", p.InnerText);
+            window.Close();
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
     }
 
     private static int ParseCfHtmlOffset(string cfHtml, string name)
