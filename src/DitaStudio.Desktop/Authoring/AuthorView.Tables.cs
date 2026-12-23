@@ -19,6 +19,7 @@ public sealed partial class AuthorView
         if (node.FirstElement("title") is { } title)
         {
             var titleEditor = CreateEditor(InlineContent.FromNode(title));
+            titleEditor.SetFirstLineIndent(ParagraphFormatting.FirstLineOf(title));
             titleEditor.FontWeight = FontWeight.SemiBold;
             titleEditor.Margin = new Thickness(0, 0, 0, 4);
             stack.Children.Add(WithTitleBadge(title, titleEditor)); // слева — «Таблица N.»

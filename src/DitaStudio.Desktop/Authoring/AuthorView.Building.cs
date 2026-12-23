@@ -408,6 +408,7 @@ public sealed partial class AuthorView
 
     internal static void ApplyBlockFormat(BlockEditor editor, DitaNode node)
     {
+        editor.SetFirstLineIndent(ParagraphFormatting.FirstLineOf(node));
         // Оформление контейнера (note, section, div) действует на всё внутри: берётся у ближайшего предка с классом.
         var aligned = FormatSource(node, n => TextFormatting.AlignmentOf(n) is not null);
         var sized = FormatSource(node, n => TextFormatting.SizeOf(n) is not null);

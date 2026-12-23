@@ -75,6 +75,9 @@ public sealed class BlockEditor : TextEditor
     private bool _justifyParagraph;
     private List<Misspelling>? _misspellings;
     private string? _placeholderText;
+    private readonly FirstLineIndentElementGenerator _firstLineIndent = new();
+    private double _firstLineIndentDip;
+    private bool _firstLineIndentFallback;
 
     // Backspace стёр последний знак блока: после записи пустого текста в модель блок удаляется отдельным
     // структурным запросом (не синхронно из обработчика правки — это реентерабельная правка дерева).
@@ -116,6 +119,7 @@ public sealed class BlockEditor : TextEditor
         Document.Changed += OnDocumentChanged;
 
         TextArea.TextView.LineTransformers.Add(new InlineColorizer(this));
+        TextArea.TextView.ElementGenerators.Add(_firstLineIndent);
         TextArea.TextView.ElementGenerators.Add(new ChipGenerator(this));
         TextArea.Caret.PositionChanged += (_, _) => CaretMoved?.Invoke(this, EventArgs.Empty);
         TextArea.SelectionChanged += (_, _) => CaretMoved?.Invoke(this, EventArgs.Empty);
@@ -202,6 +206,38 @@ public sealed class BlockEditor : TextEditor
     /// <summary>Плоское содержимое блока или участка между вложенными блоками.</summary>
     public InlineContent Content => _content;
 
+    public double FirstLineIndentDip => _firstLineIndentDip;
+
+    public bool UsesFallbackFirstLineIndent => _firstLineIndentFallback;
+
+    public void SetFirstLineIndent(double? points)
+    {
+        _firstLineIndentDip = points is { } value && value > 0 ? value * 96.0 / 72.0 : 0.0;
+        UpdateFirstLineIndent();
+    }
+
+    private void UpdateFirstLineIndent()
+    {
+        // VisualLine.ConstructVisualElements не запускает генераторы для document line длиннее 3000:
+        // без запасного сдвига длинный абзац/заголовок молча потерял бы отступ.
+        var fallback = _firstLineIndentDip > 0 && Document.TextLength > VisualLine.LENGTH_LIMIT;
+        var generatedWidth = fallback ? 0.0 : _firstLineIndentDip;
+        var changed = Math.Abs(_firstLineIndent.Width - generatedWidth) >= 0.0001;
+        _firstLineIndent.Width = generatedWidth;
+        var padding = fallback ? _firstLineIndentDip : 0.0;
+        if (_firstLineIndentFallback != fallback || Math.Abs(Padding.Left - padding) >= 0.0001)
+        {
+            _firstLineIndentFallback = fallback;
+            Padding = new Thickness(padding, Padding.Top, Padding.Right, Padding.Bottom);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            TextArea.TextView.Redraw();
+        }
+    }
+
     /// <summary>Необязательная фоновая подсказка пустого редактора; в документ и буфер она не входит.</summary>
     public string? PlaceholderText
     {
@@ -286,6 +322,11 @@ public sealed class BlockEditor : TextEditor
 
     private void OnDocumentChanged(object? sender, DocumentChangeEventArgs e)
     {
+        if (_firstLineIndentDip > 0)
+        {
+            UpdateFirstLineIndent();
+        }
+
         if (_syncing)
         {
             return;
@@ -1292,11 +1333,14 @@ public sealed class BlockEditor : TextEditor
     public IReadOnlyList<Rect> SelectionRectangles()
     {
         var selection = TextArea.Selection;
-        if (selection.IsEmpty || !TextArea.TextView.VisualLinesValid)
+        if (selection.IsEmpty)
         {
             return Array.Empty<Rect>();
         }
 
+        // Select() сам сбрасывает строки, пересекающие выделение (TextView.Redraw(offset, length)):
+        // до следующего прохода раскладки VisualLines ещё недействительны, а прямоугольники уже нужны.
+        TextArea.TextView.EnsureVisualLines();
         var segment = selection.SurroundingSegment;
         return SelectionRenderer.SelectionRects(TextArea.TextView, segment.Offset, segment.EndOffset).ToList();
     }

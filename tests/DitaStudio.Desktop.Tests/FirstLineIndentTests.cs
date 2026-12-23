@@ -4,6 +4,9 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using AvaloniaEdit;
+using AvaloniaEdit.Document;
+using AvaloniaEdit.Rendering;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
@@ -326,5 +329,257 @@ public sealed class FirstLineIndentTests
             TableClipboard.LastCopied = null;
             window.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public void Indent_IsTwoDip_OnlyOnFirstLine_AndTextIsUnchanged()
+    {
+        var text = string.Join(' ', Enumerable.Repeat("длинный текст для проверки переноса строк", 10));
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            $"<p outputclass=\"first-line-1_5 align-left\">{text}</p>" +
+            $"<p outputclass=\"align-left\">{text}</p>" +
+            "</conbody></concept>");
+        window.Width = 320;
+        Settle();
+        var paragraphs = document.Root.Descendants().Where(n => n.Name == "p").ToList();
+        var indented = author.EditorFor(paragraphs[0])!;
+        var plain = author.EditorFor(paragraphs[1])!;
+        Assert.Equal(2.0, indented.FirstLineIndentDip, 3);
+        Assert.Equal(0.0, plain.FirstLineIndentDip, 3);
+        var before = XmlSerializer.ToXml(document.Root);
+
+        static (double First, double Next) Geometry(BlockEditor editor)
+        {
+            var view = editor.TextArea.TextView;
+            view.EnsureVisualLines();
+            var line = Assert.Single(view.VisualLines);
+            Assert.True(line.TextLines.Count > 1, "длинный абзац должен переноситься");
+            var first = line.TextLines[0];
+            var next = line.TextLines[1];
+            var startColumn = editor.FirstLineIndentDip > 0 ? 1 : 0;
+            return (line.GetTextLineVisualXPosition(first, startColumn),
+                    line.GetTextLineVisualXPosition(next, line.GetTextLineVisualStartColumn(next)));
+        }
+
+        var i = Geometry(indented);
+        var p = Geometry(plain);
+        Assert.InRange(i.First - p.First, 1.95, 2.05);
+        Assert.InRange(Math.Abs(i.Next - p.Next), 0.0, 0.05);
+        Assert.Equal(text, indented.Text);
+        Assert.Equal(text, plain.Text);
+        author.FlushPendingEdits();
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CaretSelectionHitTest_AndSpellingGeometry_FollowIndentWithoutText()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\">Слово и ещё слово.</p></conbody></concept>");
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        var editor = Focus(window, author, p, 0);
+        var view = editor.TextArea.TextView;
+        view.EnsureVisualLines();
+        var line = Assert.Single(view.VisualLines);
+        var first = line.TextLines[0];
+        var startX = line.GetTextLineVisualXPosition(first, 1);
+        Assert.InRange(startX, 1.95, 2.05);
+        Assert.Equal(0, editor.CaretOffset);
+        Assert.Equal(1, editor.TextArea.Caret.VisualColumn);
+        var caret = editor.TextArea.Caret.CalculateCaretRectangle();
+        Assert.InRange(caret.X, startX - 0.05, startX + 0.05);
+
+        var y = view.GetVisualPosition(new TextViewPosition(editor.Document.GetLocation(0)), VisualYPosition.TextMiddle).Y;
+        var hit = view.GetPosition(new Point(1, y));
+        Assert.NotNull(hit);
+        Assert.Equal(0, editor.Document.GetOffset(hit!.Value.Location));
+        editor.CaretOffset = editor.Document.GetOffset(hit.Value.Location);
+        Assert.Equal(1, editor.TextArea.Caret.VisualColumn);
+
+        editor.Select(0, 5);
+        var selection = Assert.Single(editor.SelectionRectangles());
+        Assert.InRange(selection.Left, startX - 0.05, startX + 0.05);
+        var spelling = BackgroundGeometryBuilder.GetRectsForSegment(view, new TextSegment { StartOffset = 0, Length = 5 }).ToList();
+        Assert.NotEmpty(spelling);
+        Assert.True(spelling.Min(r => r.Left) >= startX - 1.0, "геометрия орфографии начинается у текста, а не у фиктивного пробела");
+
+        editor.TextArea.ClearSelection();
+        editor.CaretOffset = 0;
+        Focus(window, author, p, 0);
+        var before = p.InnerText;
+        window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+        Settle();
+        Assert.Equal(before, p.InnerText);
+        Assert.Equal(before, editor.Text);
+        window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+        Settle();
+        var keyboardOwner = author.Editors.FirstOrDefault(e => e.TextArea.IsKeyboardFocusWithin);
+        Assert.NotNull(keyboardOwner);
+        if (ReferenceEquals(keyboardOwner, editor))
+        {
+            Assert.Equal(0, editor.CaretOffset);
+            Assert.NotEqual(0, editor.TextArea.Caret.VisualColumn);
+        }
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void EmptyParagraph_DrawsNoIndent_AndGetsItAfterFirstCharacter()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\"></p></conbody></concept>");
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        var editor = author.EditorFor(p)!;
+        var view = editor.TextArea.TextView;
+        Assert.Equal(2.0, editor.FirstLineIndentDip, 3);
+        view.EnsureVisualLines();
+        Assert.DoesNotContain(view.VisualLines.SelectMany(l => l.Elements), e => e.DocumentLength == 0);
+        Focus(window, author, p, 0);
+        window.KeyTextInput("Текст");
+        Settle();
+        view.EnsureVisualLines();
+        var line = Assert.Single(view.VisualLines);
+        Assert.Equal(0, line.Elements[0].DocumentLength);
+        Assert.Equal(1, line.Elements[0].VisualLength);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ChipAtOffsetZero_IsAfterIndent_AndDoesNotDisplaceIt()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\"><image href=\"pic.png\"/>Начало.</p>" +
+            "<p><image href=\"pic.png\"/>Начало.</p></conbody></concept>");
+        var paragraphs = document.Root.Descendants().Where(n => n.Name == "p").ToList();
+        var indented = author.EditorFor(paragraphs[0])!;
+        var plain = author.EditorFor(paragraphs[1])!;
+        var beforeText = indented.Text;
+        var iv = indented.TextArea.TextView;
+        var pv = plain.TextArea.TextView;
+        iv.EnsureVisualLines();
+        pv.EnsureVisualLines();
+        var il = Assert.Single(iv.VisualLines);
+        var pl = Assert.Single(pv.VisualLines);
+        Assert.True(il.Elements.Count >= 2);
+        Assert.Equal(0, il.Elements[0].DocumentLength);
+        Assert.Equal(1, il.Elements[0].VisualLength);
+        Assert.Equal(1, il.Elements[1].VisualColumn);
+        Assert.True(il.Elements[1].DocumentLength > 0);
+        var ix = il.GetVisualPosition(1, VisualYPosition.TextMiddle).X;
+        var px = pl.GetVisualPosition(0, VisualYPosition.TextMiddle).X;
+        Assert.InRange(ix - px, 1.95, 2.05);
+        Assert.Equal(beforeText, indented.Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TableTitleAndCells_WithoutBuildTextBlockRow_ReceiveIndent()
+    {
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            "<table><title outputclass=\"first-line-1_5\">Таблица</title>" +
+            "<tgroup cols=\"1\"><colspec colname=\"c1\"/><tbody><row>" +
+            "<entry outputclass=\"first-line-1_5\">Ячейка</entry></row></tbody></tgroup></table>" +
+            "<simpletable><strow><stentry outputclass=\"first-line-1_5\">Простая</stentry></strow></simpletable>" +
+            "</conbody></concept>");
+        var tableTitle = document.Root.Descendants().First(n => n.Name == "table").FirstElement("title")!;
+        var entry = document.Root.Descendants().First(n => n.Name == "entry");
+        var stentry = document.Root.Descendants().First(n => n.Name == "stentry");
+        Assert.Equal(2.0, author.EditorFor(tableTitle)!.FirstLineIndentDip, 3);
+        Assert.Equal(2.0, author.EditorFor(entry)!.FirstLineIndentDip, 3);
+        Assert.Equal(2.0, author.EditorFor(stentry)!.FirstLineIndentDip, 3);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ParagraphLongerThanThreeThousand_UsesWholeBlockFallback_InsteadOfLostIndent()
+    {
+        var text = new string('Ж', 3001);
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            $"<p outputclass=\"first-line-1_5 align-left\">{text}</p>" +
+            $"<p outputclass=\"align-left\">{text}</p>" +
+            "</conbody></concept>");
+        window.Width = 320;
+        Settle();
+        var paragraphs = document.Root.Descendants().Where(n => n.Name == "p").ToList();
+        var indented = author.EditorFor(paragraphs[0])!;
+        var plain = author.EditorFor(paragraphs[1])!;
+        var iv = indented.TextArea.TextView;
+        var pv = plain.TextArea.TextView;
+        Assert.True(indented.UsesFallbackFirstLineIndent);
+        Assert.False(plain.UsesFallbackFirstLineIndent);
+        Assert.Equal(2.0, indented.FirstLineIndentDip, 3);
+        Assert.Equal(2.0, indented.Padding.Left, 3);
+        Assert.Equal(0.0, plain.Padding.Left, 3);
+        iv.EnsureVisualLines();
+        pv.EnsureVisualLines();
+        var il = Assert.Single(iv.VisualLines);
+        var pl = Assert.Single(pv.VisualLines);
+        Assert.True(il.TextLines.Count > 1);
+        Assert.True(pl.TextLines.Count > 1);
+        Assert.DoesNotContain(il.Elements, e => e.DocumentLength == 0);
+        var ix = iv.TranslatePoint(new Point(0, 0), window)!.Value.X;
+        var px = pv.TranslatePoint(new Point(0, 0), window)!.Value.X;
+        Assert.InRange(ix - px, 1.95, 2.05);
+        Assert.Equal(text, indented.Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CrossingThreeThousandCharacters_SwitchesFallbackBothWays()
+    {
+        var text = new string('Ж', 2999);
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            $"<p outputclass=\"first-line-1_5\">{text}</p></conbody></concept>");
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        var editor = author.EditorFor(p)!;
+        Assert.False(editor.UsesFallbackFirstLineIndent);
+        Assert.Equal(0.0, editor.Padding.Left, 3);
+        editor.Document.Insert(editor.Document.TextLength, "аб");
+        Settle();
+        Assert.True(editor.UsesFallbackFirstLineIndent);
+        Assert.Equal(2.0, editor.Padding.Left, 3);
+        Assert.Equal(2.0, editor.FirstLineIndentDip, 3);
+        editor.Document.Remove(editor.Document.TextLength - 2, 2);
+        Settle();
+        Assert.False(editor.UsesFallbackFirstLineIndent);
+        Assert.Equal(0.0, editor.Padding.Left, 3);
+        Assert.Equal(2.0, editor.FirstLineIndentDip, 3);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ReloadAcrossThreeThousandCharacters_RefreshesFallback()
+    {
+        var text = new string('Ж', 2999);
+        var (window, author, document, _) = Show(
+            "<concept id=\"c\"><title>Тема</title><conbody>" +
+            $"<p outputclass=\"first-line-1_5\">{text}</p></conbody></concept>");
+        var p = document.Root.Descendants().First(n => n.Name == "p");
+        var editor = author.EditorFor(p)!;
+        Assert.False(editor.UsesFallbackFirstLineIndent);
+        Assert.Equal(0.0, editor.Padding.Left, 3);
+
+        p.SetText(new string('Ж', 3001));
+        editor.Reload();
+        Settle();
+        Assert.True(editor.UsesFallbackFirstLineIndent);
+        Assert.Equal(2.0, editor.Padding.Left, 3);
+        Assert.Equal(2.0, editor.FirstLineIndentDip, 3);
+
+        p.SetText(text);
+        editor.Reload();
+        Settle();
+        Assert.False(editor.UsesFallbackFirstLineIndent);
+        Assert.Equal(0.0, editor.Padding.Left, 3);
+        Assert.Equal(2.0, editor.FirstLineIndentDip, 3);
+        window.Close();
     }
 }
