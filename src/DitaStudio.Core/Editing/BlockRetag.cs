@@ -1,4 +1,5 @@
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
 
 namespace DitaStudio.Core.Editing;
@@ -54,6 +55,11 @@ public static class BlockRetag
             return null;
         }
 
+        if (target.Name is "ul" or "ol" && elements.All(n => n.Name == "p"))
+        {
+            return PrepareList(span, elements, target);
+        }
+
         if (!ParentAccepts(span, elements, target, grouped: false) ||
             elements.Any(n => !AcceptsContent(n, target) ||
                               !HasRequiredAttributes(n, target) ||
@@ -64,6 +70,92 @@ public static class BlockRetag
 
         return new BlockRetagPlan(span, target, null, elements);
     }
+
+    private static BlockRetagPlan? PrepareList(BlockSpan span, IReadOnlyList<DitaNode> paragraphs, ElementDef target)
+    {
+        var catalog = DitaCatalog.Default;
+        if (target.Attributes.Values.Any(a => a.Required) || catalog.Get("li") is not { } item || !IsBlock(item))
+        {
+            return null;
+        }
+
+        if (!ParentAccepts(span, paragraphs, target, grouped: true) ||
+            !target.Automaton.Validate(Enumerable.Repeat(item.Name, paragraphs.Count).ToList(), out _, out _))
+        {
+            return null;
+        }
+
+        if (paragraphs.Any(p => !AcceptsContent(p, item) ||
+                                !HasRequiredAttributes(p, item) ||
+                                !AttributesValid(p, item)))
+        {
+            return null;
+        }
+
+        return new BlockRetagPlan(span, target, item, paragraphs);
+    }
+
+    public static IReadOnlyList<DitaNode> Apply(DitaDocument document, BlockRetagPlan plan)
+    {
+        if (plan.Item is not null)
+        {
+            return ApplyList(plan);
+        }
+
+        foreach (var node in plan.Blocks)
+        {
+            var oldName = node.Name;
+            if (node.GetAttribute("class") is not null)
+            {
+                node.SetAttribute("class", plan.Target.ClassAttr);
+            }
+
+            EditCommands.ChangeElementName(node, plan.Target.Name);
+
+            if (IsParagraph(oldName) && !IsParagraph(plan.Target.Name))
+            {
+                TextFormatting.SetToken(node, ParagraphFormatting.FirstLinePrefix, null);
+            }
+        }
+
+        return plan.Blocks;
+    }
+
+    private static IReadOnlyList<DitaNode> ApplyList(BlockRetagPlan plan)
+    {
+        var parent = plan.Span.Parent;
+        var itemDef = plan.Item!;
+        var list = DitaNode.Element(plan.Target.Name);
+
+        // ChangeElementName требует, чтобы у меняемого узла был родитель, поэтому имя меняем до переноса.
+        foreach (var paragraph in plan.Blocks)
+        {
+            if (paragraph.GetAttribute("class") is not null)
+            {
+                paragraph.SetAttribute("class", itemDef.ClassAttr);
+            }
+
+            EditCommands.ChangeElementName(paragraph, itemDef.Name);
+            TextFormatting.SetToken(paragraph, ParagraphFormatting.FirstLinePrefix, null);
+        }
+
+        var at = plan.Span.First;
+        var children = plan.Span.Nodes.ToList(); // здесь уже li, но между ними могли быть пробельные текстовые узлы
+        foreach (var child in children)
+        {
+            parent.Remove(child);
+        }
+
+        parent.Insert(at, list);
+        foreach (var child in children)
+        {
+            list.Add(child);
+        }
+
+        return new[] { list };
+    }
+
+    private static bool IsParagraph(string name) => name is "p" or "title";
 
     internal static bool IsBlock(ElementDef def) =>
         def.Display is DisplayKind.Block or DisplayKind.Container;

@@ -1,5 +1,6 @@
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
 using DitaStudio.Core.Validation;
 
@@ -168,6 +169,136 @@ internal static partial class CoreChecks
             var bareP = noLabel.Root.FirstElement("p")!;
             Check(BlockRetag.Candidates(RetagSpan(bareP, bareP)).All(d => d.Name != "callout"),
                 "без обязательного атрибута цели специализация не предложена");
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
+
+        Section("Переназначение блоков: атрибуты, дети и список");
+
+        var renameDocument = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<p id=\"p1\" class=\"- topic/p \" product=\"A\" audience=\"b\" bogus=\"x\" " +
+            "outputclass=\"first-line-1_5 align-center keep\"><b>Жирный</b> и <ph>текст</ph></p>" +
+            "</conbody></concept>");
+        var renameBody = renameDocument.Root.FirstElement("conbody")!;
+        var renameP = renameBody.FirstElement("p")!;
+        var oldChildren = renameP.Children.ToList();
+        var renamePlan = BlockRetag.Prepare(RetagSpan(renameP, renameP), "note");
+        Check(renamePlan is not null, "p с текстом и фразовым содержимым можно сделать note");
+        var renamed = BlockRetag.Apply(renameDocument, renamePlan!);
+        Check(renamed.Count == 1 && ReferenceEquals(renamed[0], renameP) && renameP.Name == "note",
+            "обычное переназначение меняет имя на месте");
+        Check(renameP.Children.SequenceEqual(oldChildren), "дети и их порядок сохранены");
+        Check(renameP.GetAttribute("id") == "p1" && renameP.GetAttribute("product") == "A" &&
+              renameP.GetAttribute("audience") == "b", "разрешённые атрибуты и id сохранены");
+        Check(renameP.GetAttribute("bogus") is null, "атрибут, недопустимый новым типом, снят");
+        Check(renameP.GetAttribute("class") == DitaCatalog.Default.Get("note")!.ClassAttr,
+            "явный @class заменён классом нового типа");
+        Check(renameP.GetAttribute("outputclass") == "align-center keep",
+            "first-line снят при p → note, остальные токены сохранены");
+        Check(!new DitaValidator { CheckStyleRules = false }.Validate(renameDocument)
+            .Any(i => i.Severity == IssueSeverity.Error), "результат валиден по контейнерам DITA");
+
+        var titleDocument = DitaDocument.Parse(
+            "<concept id=\"t\"><title>Т</title><conbody><section>" +
+            "<title outputclass=\"first-line-3_0 keep\">Старый заголовок</title><p>Текст.</p>" +
+            "</section></conbody></concept>");
+        var oldTitle = titleDocument.Root.FirstElement("conbody")!.FirstElement("section")!.FirstElement("title")!;
+        var titlePlan = BlockRetag.Prepare(RetagSpan(oldTitle, oldTitle), "note");
+        Check(titlePlan is not null, "title → note допустим в section");
+        BlockRetag.Apply(titleDocument, titlePlan!);
+        Check(oldTitle.Name == "note" && oldTitle.GetAttribute("outputclass") == "keep",
+            "у title → note first-line тоже снимается");
+
+        var listDocument = DitaDocument.Parse("""
+            <concept id="l"><title>Т</title><conbody>
+            <p id="p1" class="- topic/p " product="A" rev="r1" bogus="x" outputclass="first-line-1_5 align-center keep"><b>Жирный</b> и <ph>текст</ph></p>
+            <p id="p2" product="B" outputclass="first-line-3_0"><i>Курсив</i></p>
+            </conbody></concept>
+            """);
+        var listBody = listDocument.Root.FirstElement("conbody")!;
+        var listPs = listBody.ElementChildren().Where(n => n.Name == "p").ToList();
+        var listSpan = RetagSpan(listPs[0], listPs[1]);
+        var listCandidates = BlockRetag.Candidates(listSpan).Select(d => d.Name).ToList();
+        Check(listCandidates.Contains("ul") && listCandidates.Contains("ol"),
+            "несколько p предлагают один ul и один ol");
+        var p1Children = listPs[0].Children.ToList();
+        var p2Children = listPs[1].Children.ToList();
+        var listPlan = BlockRetag.Prepare(listSpan, "ul");
+        Check(listPlan is not null, "два p можно превратить в один ul");
+        var converted = BlockRetag.Apply(listDocument, listPlan!);
+        Check(converted.Count == 1 && converted[0].Name == "ul" &&
+              ReferenceEquals(converted[0].Parent, listBody), "на месте диапазона один новый список");
+        Check(listBody.ElementChildren().Select(n => n.Name).SequenceEqual(new[] { "ul" }),
+            "прежние p заменены одним ul");
+        var list = converted[0];
+        var items = list.ElementChildren().ToList();
+        Check(items.Count == 2 && items.All(n => n.Name == "li"), "каждый p стал отдельным li");
+        Check(ReferenceEquals(items[0], listPs[0]) && ReferenceEquals(items[1], listPs[1]),
+            "пункты используют узлы абзацев, а не создают новые id");
+        Check(items[0].Children.SequenceEqual(p1Children) && items[1].Children.SequenceEqual(p2Children),
+            "текст, фразы и вложенные дети перенесены в том же порядке");
+        Check(items[0].GetAttribute("id") == "p1" && items[0].GetAttribute("product") == "A" &&
+              items[0].GetAttribute("rev") == "r1" && items[1].GetAttribute("id") == "p2", "id и разрешённые атрибуты li сохранены");
+        Check(items[0].GetAttribute("outputclass") == "align-center keep" &&
+              items[1].GetAttribute("outputclass") is null, "из outputclass li удалены только first-line-токены");
+        Check(items[0].GetAttribute("class") == DitaCatalog.Default.Get("li")!.ClassAttr &&
+              !items[1].HasAttribute("class"), "явный class заменён, отсутствовавший не добавлен");
+        Check(items[0].GetAttribute("bogus") is null && !list.HasAttribute("id") && !list.HasAttribute("class"),
+            "недопустимые атрибуты сняты, новый список не получил лишних id/class");
+        Check(listDocument.Root.DescendantsAndSelf().Where(n => n.Kind == NodeKind.Element)
+            .Select(n => n.GetAttribute("id")).Where(id => id is not null).Distinct().Count() ==
+              listDocument.Root.DescendantsAndSelf().Where(n => n.Kind == NodeKind.Element)
+                  .Select(n => n.GetAttribute("id")).Count(id => id is not null), "дублирующихся id нет");
+        Check(!new DitaValidator { CheckStyleRules = false }.Validate(listDocument)
+            .Any(i => i.Severity == IssueSeverity.Error), "список и его пункты валидны по DITA");
+
+        var mixedDocument = DitaDocument.Parse(
+            "<concept id=\"m\"><title>Т</title><conbody><p>Абзац.</p><note><p>Заметка.</p></note></conbody></concept>");
+        var mixedBody = mixedDocument.Root.FirstElement("conbody")!;
+        var mixedSpan = RetagSpan(mixedBody.FirstElement("p")!, mixedBody.FirstElement("note")!);
+        var mixedNames = BlockRetag.Candidates(mixedSpan).Select(d => d.Name).ToList();
+        Check(!mixedNames.Contains("ul") && !mixedNames.Contains("ol") && BlockRetag.Prepare(mixedSpan, "ul") is null,
+            "смешанное выделение не превращается в список");
+
+        var refListDocument = DitaDocument.Parse(
+            "<concept id=\"r2\"><title>Т</title><conbody>" +
+            "<p conref=\"other.dita#t/p\">А.</p><p>Б.</p></conbody></concept>");
+        var refListBody = refListDocument.Root.FirstElement("conbody")!;
+        var refListPs = refListBody.ElementChildren().Where(n => n.Name == "p").ToList();
+        var refListSpan = RetagSpan(refListPs[0], refListPs[1]);
+        Check(BlockRetag.Candidates(refListSpan).Count == 0 && BlockRetag.Prepare(refListSpan, "ul") is null,
+            "p с conref не превращается в список");
+
+        var ordered = DitaDocument.Parse(
+            "<concept id=\"o\"><title>Т</title><conbody><ul compact=\"yes\" class=\"- topic/ul \">" +
+            "<li id=\"i1\">Один.</li><li id=\"i2\">Два.</li></ul></conbody></concept>");
+        var orderedBody = ordered.Root.FirstElement("conbody")!;
+        var ulNode = orderedBody.FirstElement("ul")!;
+        var orderedChildren = ulNode.ElementChildren().ToList();
+        var orderedPlan = BlockRetag.Prepare(RetagSpan(ulNode, ulNode), "ol")!;
+        BlockRetag.Apply(ordered, orderedPlan);
+        Check(ulNode.Name == "ol" && ulNode.GetAttribute("compact") == "yes" &&
+              ulNode.GetAttribute("class") == DitaCatalog.Default.Get("ol")!.ClassAttr &&
+              ulNode.ElementChildren().SequenceEqual(orderedChildren), "ul → ol сохраняет li и разрешённые атрибуты");
+        var backPlan = BlockRetag.Prepare(RetagSpan(ulNode, ulNode), "ul")!;
+        BlockRetag.Apply(ordered, backPlan);
+        Check(ulNode.Name == "ul" && ulNode.GetAttribute("class") == DitaCatalog.Default.Get("ul")!.ClassAttr &&
+              ulNode.ElementChildren().SequenceEqual(orderedChildren), "ol → ul сохраняет li и разрешённые атрибуты");
+
+        // Родитель, принимающий только p, не даёт преобразовать диапазон p в ul/ol.
+        var onlyPManual = new ElementDef("manual", "- topic/topic ", DisplayKind.Topic, "(p+)",
+            new Dictionary<string, AttributeDef>(), "Тестовая оболочка");
+        DitaCatalog.Activate(DitaCatalog.Builtin.WithElements(new[] { onlyPManual }));
+        try
+        {
+            var onlyP = DitaDocument.Parse("<manual><p>Один.</p><p>Два.</p></manual>");
+            var onlyPs = onlyP.Root.ElementChildren().Where(n => n.Name == "p").ToList();
+            var onlySpan = RetagSpan(onlyPs[0], onlyPs[1]);
+            Check(!BlockRetag.Candidates(onlySpan).Any(d => d.Name is "ul" or "ol") &&
+                  BlockRetag.Prepare(onlySpan, "ul") is null, "родитель не принимает один список");
         }
         finally
         {
