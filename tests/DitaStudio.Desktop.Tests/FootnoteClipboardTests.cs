@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -21,12 +22,27 @@ public sealed class FootnoteClipboardTests
         "<p>До <fn id=\"f1\"><p>Текст сноски</p></fn> после.</p>" +
         "<p>Приёмник.</p></conbody></concept>";
 
-    private static (Window Window, AuthorView Author, DitaDocument Document, List<string> Undo) Show(string xml)
+    private static (Window Window, AuthorView Author, DitaDocument Document, List<string> Undo) Show(
+        string xml, UndoStack? history = null)
     {
         var document = DitaDocument.Parse(xml);
         var author = new AuthorView();
         var undo = new List<string>();
-        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        author.BeforeStructuralEdit += (_, description) =>
+        {
+            undo.Add(description);
+            if (history is not null)
+            {
+                author.FlushPendingEdits();
+                history.Push(document, description);
+            }
+        };
+        if (history is not null)
+        {
+            // Как DocumentView.OnTextChanging: снимок делается ДО записи правки в модель — обычная отмена текста.
+            author.TextChanging += (_, _) => history.Push(document, "Ввод текста");
+        }
+
         author.Load(document);
         var window = new Window { Width = 900, Height = 700, Content = author };
         window.Show();
@@ -39,6 +55,58 @@ public sealed class FootnoteClipboardTests
         var encoded = FootnoteClipboard.Encode(nodes, text);
         var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
         await ClipboardContent.WriteRichAsync(clipboard, encoded.PlainText, encoded.Html);
+    }
+
+    /// <summary>Нажатие клавиши с физической клавишей QWERTY — как настоящая клавиатура.</summary>
+    private static void Press(Window window, Key key, RawInputModifiers modifiers)
+    {
+        var physical = key switch
+        {
+            Key.C => PhysicalKey.C,
+            Key.X => PhysicalKey.X,
+            Key.V => PhysicalKey.V,
+            _ => PhysicalKey.None
+        };
+        window.KeyPress(key, modifiers, physical, null);
+    }
+
+    /// <summary>Ждёт условие, прокручивая очередь диспетчера: продолжение асинхронной записи в буфер идёт на UI-потоке.</summary>
+    private static async Task WaitForAsync(Func<bool> condition, string because, int attempts = 200)
+    {
+        for (var i = 0; i < attempts; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(condition(), because);
+    }
+
+    /// <summary>Ждёт, пока реальное нажатие Ctrl+C/X запишет в системный буфер самодостаточный DitaInline.</summary>
+    private static async Task<ClipboardPayload> WaitForInlineClipboardAsync(IClipboard clipboard, int attempts = 200)
+    {
+        ClipboardPayload? payload = null;
+        for (var i = 0; i < attempts; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            payload = await ClipboardContent.ReadPayloadAsync(clipboard);
+            if (ClipboardClassifier.Kind(payload) == ClipboardKind.DitaInline)
+            {
+                return payload;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.Fail("в системном буфере нет DitaInline: " +
+            (payload is null ? "нет данных" : ClipboardClassifier.Kind(payload).ToString()));
+        return payload!;
     }
 
     private static DitaNode SampleFootnote()
@@ -102,6 +170,132 @@ public sealed class FootnoteClipboardTests
     }
 
     // ---------------------------------------------------------------- копирование/вставка выделения со сноской
+
+    [AvaloniaFact]
+    public async Task RealCtrlC_CopiesFootnoteToSystemClipboard_AndRealCtrlVPastesIntoAnotherEditor()
+    {
+        var (window, author, document, undo) = Show(Doc);
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var second = body.ElementChildren().ElementAt(1);
+
+        var firstEditor = author.EditorFor(first)!;
+        firstEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        firstEditor.Select(0, firstEditor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(firstEditor.TextArea.Selection.IsEmpty);
+
+        // Буфер до нажатия — заведомо не DitaInline, чтобы не принять его за результат.
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await clipboard.SetTextAsync("сброс");
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        Press(window, Key.C, RawInputModifiers.Control);
+
+        // Реальный Ctrl+C: результат в системном буфере (не LastCopied), плоский текст читаем, маркер DitaInline на месте.
+        var payload = await WaitForInlineClipboardAsync(clipboard);
+        Assert.Equal(ClipboardKind.DitaInline, ClipboardClassifier.Kind(payload));
+        var plain = await clipboard.TryGetTextAsync();
+        Assert.NotNull(plain);
+        Assert.Equal(payload.Text, plain);
+        Assert.Contains("До", plain);
+        Assert.Contains("после.", plain);
+        Assert.DoesNotContain("Текст сноски", plain);
+        Assert.Contains(first.Descendants(), n => n.Name == "fn"); // копирование не меняет источник
+        Assert.Empty(undo);
+
+        // Реальный Ctrl+V в другой редактор вставляет настоящую сноску, а не символ-плашку и не текст.
+        var secondEditor = author.EditorFor(second)!;
+        secondEditor.FocusEditor(secondEditor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Press(window, Key.V, RawInputModifiers.Control);
+        await WaitForAsync(() => second.Descendants().Any(n => n.Name == "fn"), "Ctrl+V не вставил сноску");
+        author.FlushPendingEdits();
+
+        var fn = Assert.Single(second.Descendants().Where(n => n.Name == "fn"));
+        Assert.Equal("Текст сноски", fn.InnerText);
+        Assert.NotEqual("f1", fn.GetAttribute("id"));
+        Assert.DoesNotContain('\uFFFC', second.InnerText);
+        Assert.Single(undo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task RealCtrlX_CutsAndCopiesFootnote_OneUndoRestoresIt_AndCtrlVPastesIntoAnotherEditor()
+    {
+        var history = new UndoStack();
+        var (window, author, document, undo) = Show(Doc, history);
+        var body = document.Root.FirstElement("conbody")!;
+        var first = body.ElementChildren().First();
+        var original = XmlSerializer.ToXml(document.Root);
+
+        var firstEditor = author.EditorFor(first)!;
+        firstEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        firstEditor.Select(0, firstEditor.PlainTextLength);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(firstEditor.TextArea.Selection.IsEmpty);
+
+        var clipboard = TopLevel.GetTopLevel(author)!.Clipboard!;
+        await clipboard.SetTextAsync("сброс");
+        BlockClipboard.LastCopiedText = null;
+        TableClipboard.LastCopied = null;
+
+        Press(window, Key.X, RawInputModifiers.Control);
+
+        // Реальный Ctrl+X: выделение (вместе со сноской) уходит из исходного абзаца, модели и редактора.
+        await WaitForAsync(
+            () =>
+            {
+                author.FlushPendingEdits();
+                return !first.Descendants().Any(n => n.Name == "fn");
+            },
+            "Ctrl+X не удалил сноску из исходного абзаца");
+        Assert.Equal(string.Empty, firstEditor.Text);
+        Assert.Equal(string.Empty, first.InnerText);
+
+        // В системном буфере — самодостаточный DitaInline с читаемым плоским текстом.
+        var payload = await WaitForInlineClipboardAsync(clipboard);
+        Assert.Equal(ClipboardKind.DitaInline, ClipboardClassifier.Kind(payload));
+        var plain = await clipboard.TryGetTextAsync();
+        Assert.NotNull(plain);
+        Assert.Equal(payload.Text, plain);
+        Assert.Contains("До", plain);
+        Assert.Contains("после.", plain);
+
+        // Обычная отмена текста (снимок до правки, как в DocumentView.OnTextChanging): одного шага хватает.
+        Assert.True(history.CanUndo);
+        Assert.True(history.Undo(document));
+        author.Rebuild();
+        author.FlushPendingEdits();
+        Assert.False(history.CanUndo);
+        Assert.Equal(original, XmlSerializer.ToXml(document.Root));
+        var restoredBody = document.Root.FirstElement("conbody")!;
+        var restoredFirst = restoredBody.ElementChildren().First();
+        var restoredSecond = restoredBody.ElementChildren().ElementAt(1);
+        Assert.Contains(restoredFirst.Descendants(), n => n.Name == "fn");
+        Assert.Contains('\uFFFC', author.EditorFor(restoredFirst)!.Text);
+
+        // Вырезанное вставляется в другой редактор настоящей сноской со своим id.
+        Dispatcher.UIThread.RunJobs(); // раскладка новых редакторов после перестройки — до фокуса
+        var secondEditor = author.EditorFor(restoredSecond)!;
+        secondEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(secondEditor.TextArea.IsFocused);
+        Press(window, Key.V, RawInputModifiers.Control);
+        await WaitForAsync(() => restoredSecond.Descendants().Any(n => n.Name == "fn"),
+            "Ctrl+V не вставил вырезанную сноску");
+        author.FlushPendingEdits();
+
+        var fn = Assert.Single(restoredSecond.Descendants().Where(n => n.Name == "fn"));
+        Assert.Equal("Текст сноски", fn.InnerText);
+        Assert.NotEqual("f1", fn.GetAttribute("id"));
+        Assert.DoesNotContain('\uFFFC', restoredSecond.InnerText);
+        Assert.Single(undo);
+        window.Close();
+    }
 
     [AvaloniaFact]
     public async Task CopySelection_WithFootnote_PasteIntoAnotherParagraph_WithoutLastCopied()
