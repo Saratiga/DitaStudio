@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Media;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Presentation.Authoring;
 using DitaStudio.Core.Localization;
@@ -315,6 +316,30 @@ public sealed partial class AuthorView
             })).ToList()
         };
 
+        // Список продуктов читается из проекта в момент открытия меню; без него подменю недоступно с подсказкой о списке продуктов.
+        var products = Project?.Products ?? Array.Empty<ProductInfo>();
+        var productMenu = new MenuItem
+        {
+            Header = Loc.T("Author_Product"),
+            IsEnabled = products.Count > 0,
+            ItemsSource = products.Select(product => (Control)Item(product.Name, () =>
+            {
+                var count = selection is { } current ? TableProductAssignment.Targets(current.Table, current.Range).Count : 0;
+                if (Surface.AssignProductToSelectedCells(product.Name))
+                {
+                    MenuStatus(Loc.T("Author_ProductAssigned01", product.Name, count));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            })).ToList()
+        };
+        if (products.Count == 0)
+        {
+            ToolTip.SetTip(productMenu, Loc.T("Attr_ProductListEmpty"));
+        }
+
         var items = new List<Control>
         {
             Item(Loc.T("Menu_TableName"), () =>
@@ -368,6 +393,7 @@ public sealed partial class AuthorView
             align,
             valign,
             new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
+            productMenu,
             new Separator(),
             Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()),
             Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()),

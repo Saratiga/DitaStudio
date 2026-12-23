@@ -5676,4 +5676,16 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_EqualTableColumns" xml:space="preserve">
     <value>Equalizing table column widths</value>
   </data>
+  <data name="Author_Product" xml:space="preserve">
+    <value>Product</value>
+  </data>
+  <data name="Author_ProductAssigned01" xml:space="preserve">
+    <value>Product “{0}” assigned to {1} selected element(s).</value>
+  </data>
+  <data name="Author_TableRow" xml:space="preserve">
+    <value>row</value>
+  </data>
+  <data name="Msg_AssignProductToTableSelection" xml:space="preserve">
+    <value>Apply product to table selection</value>
+  </data>
 </root>

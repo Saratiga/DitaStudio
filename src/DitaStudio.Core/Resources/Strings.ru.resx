@@ -5676,4 +5676,16 @@
   <data name="Msg_EqualTableColumns" xml:space="preserve">
     <value>Выравнивание колонок таблицы</value>
   </data>
+  <data name="Author_Product" xml:space="preserve">
+    <value>Продукт</value>
+  </data>
+  <data name="Author_ProductAssigned01" xml:space="preserve">
+    <value>Продукт «{0}» назначен выделенным элементам ({1}).</value>
+  </data>
+  <data name="Author_TableRow" xml:space="preserve">
+    <value>строка</value>
+  </data>
+  <data name="Msg_AssignProductToTableSelection" xml:space="preserve">
+    <value>Пометка продуктом в таблице</value>
+  </data>
 </root>

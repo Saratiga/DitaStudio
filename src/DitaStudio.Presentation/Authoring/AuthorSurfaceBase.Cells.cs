@@ -272,6 +272,37 @@ public abstract partial class AuthorSurfaceBase
         return true;
     }
 
+    /// <summary>
+    /// Назначает выбранный продукт выделенным строкам и ячейкам (CALS и simpletable): полная строка получает
+    /// product на структурном элементе строки, частичная — на выделенных ячейках; вложенный product снимается.
+    /// Одна правка отмены, выделение остаётся на месте. false — пустое имя, нет выделения или целей;
+    /// снимок и модель тогда не трогаются.
+    /// </summary>
+    public bool AssignProductToSelectedCells(string product)
+    {
+        if (Document is null || CellSelection is not { } selected || string.IsNullOrWhiteSpace(product))
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        if (TableProductAssignment.Targets(selected.Table, selected.Range).Count == 0)
+        {
+            return false;
+        }
+
+        BeforeStructuralEdit(Loc.T("Msg_AssignProductToTableSelection"));
+        var count = TableProductAssignment.Assign(selected.Table, selected.Range, product.Trim());
+        if (count == 0)
+        {
+            return false;
+        }
+
+        Changed(FirstEditable(selected.Table), selected.Table.Parent, selected.Table);
+        ReselectCells(selected.Table, selected.Range);
+        return true;
+    }
+
     /// <summary>Выделяет строку таблицы, в которой курсор.</summary>
     public bool SelectCurrentRow() => SelectWhole(row: true);
 

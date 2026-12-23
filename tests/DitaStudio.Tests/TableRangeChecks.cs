@@ -482,6 +482,252 @@ internal static partial class CoreChecks
               Math.Abs(shortRaggedPercents[0] - 40) < 0.01 && Math.Abs(shortRaggedPercents[1] - 40) < 0.01 &&
               Math.Abs(shortRaggedPercents[2] - 20) < 0.01,
             $"simpletable с недостающими токенами relcolwidth (недостающие как 1*): {shortRaggedTable.GetAttribute("relcolwidth")}");
+
+        TableProductAssignmentChecks();
+    }
+
+    // Назначение продукта выделенным строкам и ячейкам: цели, снятие product с потомков и фильтрация.
+    private static void TableProductAssignmentChecks()
+    {
+        // Полная строка CALS — одна цель-row; вложенные product снимаются; вторая строка не тронута.
+        var document = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"3\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><colspec colname=\"c3\"/><tbody>" +
+            "<row product=\"Бета\"><entry product=\"Гамма\">a<b product=\"Дельта\">b</b></entry><entry>c</entry><entry>d</entry></row>" +
+            "<row><entry>e</entry><entry>f</entry><entry>g</entry></row></tbody></tgroup></table></conbody></concept>");
+        var table = document.Root.Descendants().Single(n => n.Name == "table");
+        var grid = TableCellGrid.Of(table)!;
+        Check(TableProductAssignment.Targets(table, grid.WholeRow(0)).SequenceEqual(new[] { grid.At(0, 0)!.RowNode }),
+            "пометка продуктом: полная строка — одна цель-row");
+        Check(TableProductAssignment.Assign(table, grid.WholeRow(0), "Альфа") == 1,
+            "пометка продуктом: назначена одна цель");
+        var row = table.Descendants().First(n => n.Name == "row");
+        Check(row.GetAttribute("product") == "Альфа" && row.Descendants().All(n => n.GetAttribute("product") is null),
+            "пометка продуктом: строка принадлежит только Альфе, у вложенных product снят");
+        Check(row.Descendants().Single(n => n.Name == "b").GetAttribute("product") is null && row.GetAttribute("audience") is null,
+            "пометка продуктом: остальные атрибуты не получили новых значений");
+        var second = grid.WholeRow(1);
+        Check(TableProductAssignment.Targets(table, second)[0].Name == "row" && row.GetAttribute("product") == "Альфа",
+            "пометка продуктом: вторая строка не затронута");
+        var secondRow = table.Descendants().Where(n => n.Name == "row").Last();
+        Check(secondRow.GetAttribute("product") is null && secondRow.Descendants().All(n => n.GetAttribute("product") is null),
+            "пометка продуктом: вторая строка без product");
+        Check(ErrorCount(document) == 0, "пометка продуктом: документ после назначения строке допустим");
+
+        // Частичное выделение в строке — две цели-entry, а не row.
+        var partialDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"3\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><colspec colname=\"c3\"/><tbody>" +
+            "<row audience=\"expert\"><entry>a</entry><entry product=\"Своя\">b</entry><entry product=\"Соседняя\">c</entry></row>" +
+            "<row product=\"Другая\"><entry>d</entry><entry>e</entry><entry>f</entry></row></tbody></tgroup></table></conbody></concept>");
+        var ptable = partialDoc.Root.Descendants().Single(n => n.Name == "table");
+        var pgrid = TableCellGrid.Of(ptable)!;
+        var partialTargets = TableProductAssignment.Targets(ptable, new CellRange(0, 0, 0, 1));
+        Check(partialTargets.Count == 2 && partialTargets.All(n => n.Name == "entry") &&
+              partialTargets.Select(n => n.InnerText).SequenceEqual(new[] { "a", "b" }),
+            "пометка продуктом: две ячейки в строке — две цели-entry, не row");
+        Check(TableProductAssignment.Assign(ptable, new CellRange(0, 0, 0, 1), "Альфа") == 2,
+            "пометка продуктом: частичное выделение назначило две цели");
+        var prows = ptable.Descendants().Where(n => n.Name == "row").ToList();
+        var pentries = prows[0].ElementChildren().ToList();
+        Check(prows[0].GetAttribute("product") is null && prows[0].GetAttribute("audience") == "expert",
+            "пометка продуктом: строка при частичном выделении не получает product, audience остался");
+        Check(pentries[0].GetAttribute("product") == "Альфа" && pentries[1].GetAttribute("product") == "Альфа" &&
+              pentries[2].GetAttribute("product") == "Соседняя",
+            "пометка продуктом: выделенные ячейки получили Альфу, невыделенная сохранила прежний product");
+        Check(prows[1].GetAttribute("product") == "Другая",
+            "пометка продуктом: другая строка со своим product не тронута");
+        Check(ErrorCount(partialDoc) == 0, "пометка продуктом: документ после частичного выделения допустим");
+
+        // Весь столбец — цели-ячейки этого столбца, строки product не получают.
+        var columnDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"3\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><colspec colname=\"c3\"/><tbody>" +
+            "<row><entry>a</entry><entry>b</entry><entry>c</entry></row>" +
+            "<row><entry>d</entry><entry>e</entry><entry>f</entry></row></tbody></tgroup></table></conbody></concept>");
+        var ctable = columnDoc.Root.Descendants().Single(n => n.Name == "table");
+        var cgrid = TableCellGrid.Of(ctable)!;
+        var columnTargets = TableProductAssignment.Targets(ctable, cgrid.WholeColumn(1));
+        Check(columnTargets.Count == 2 && columnTargets.Select(n => n.InnerText).SequenceEqual(new[] { "b", "e" }) &&
+              columnTargets.All(n => n.Name == "entry"),
+            "пометка продуктом: весь столбец — цели-ячейки этого столбца");
+        Check(TableProductAssignment.Assign(ctable, cgrid.WholeColumn(1), "Альфа") == 2,
+            "пометка продуктом: столбец назначил две ячейки");
+        Check(ctable.Descendants().Where(n => n.Name == "row").All(n => n.GetAttribute("product") is null),
+            "пометка продуктом: строки столбца не получили product");
+        Check(ctable.Descendants().Where(n => n.Name == "entry").Select(n => n.GetAttribute("product"))
+                  .SequenceEqual(new[] { null, "Альфа", null, null, "Альфа", null }),
+            "пометка продуктом: product только у ячеек выделенного столбца");
+        Check(ErrorCount(columnDoc) == 0, "пометка продуктом: документ после выделения столбца допустим");
+
+        // Объединённая ячейка на всю ширину строки — цель-row; объединение, атрибуты и текст сохраняются.
+        var mergedDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"3\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><colspec colname=\"c3\"/><tbody>" +
+            "<row><entry namest=\"c1\" nameend=\"c3\" product=\"Внутри\">a<ph product=\"Ещё\">x</ph></entry></row>" +
+            "<row><entry>d</entry><entry>e</entry><entry>f</entry></row></tbody></tgroup></table></conbody></concept>");
+        var mtable = mergedDoc.Root.Descendants().Single(n => n.Name == "table");
+        var mgrid = TableCellGrid.Of(mtable)!;
+        Check(TableProductAssignment.Targets(mtable, new CellRange(0, 0, 0, 0)).SequenceEqual(new[] { mgrid.At(0, 0)!.RowNode }),
+            "пометка продуктом: объединённая ячейка на всю строку — цель-row");
+        Check(TableProductAssignment.Assign(mtable, new CellRange(0, 0, 0, 0), "Альфа") == 1,
+            "пометка продуктом: объединённая ячейка назначила одну цель");
+        var mergedRow = mtable.Descendants().First(n => n.Name == "row");
+        var mergedEntry = mergedRow.ElementChildren().Single(n => n.Name == "entry");
+        Check(mergedRow.GetAttribute("product") == "Альфа" && mergedEntry.GetAttribute("product") is null &&
+              mergedEntry.GetAttribute("namest") == "c1" && mergedEntry.GetAttribute("nameend") == "c3" &&
+              mergedEntry.Descendants().Single(n => n.Name == "ph").GetAttribute("product") is null &&
+              mergedEntry.InnerText == "ax",
+            "пометка продуктом: объединённая ячейка осталась целой, product с потомков снят, текст сохранён");
+        Check(mgrid.Expand(new CellRange(0, 0, 0, 0)) == new CellRange(0, 0, 0, 2) && ErrorCount(mergedDoc) == 0,
+            "пометка продуктом: объединённая ячейка по-прежнему занимает три колонки, документ допустим");
+
+        // Все условные атрибуты, outputclass, id, href и содержимое сохраняются.
+        var attrsDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table id=\"tbl1\" outputclass=\"framed\" product=\"Таблица\"><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row audience=\"expert\" platform=\"linux\" props=\"p1\" otherprops=\"o1\" deliveryTarget=\"html\" outputclass=\"row-cls\" id=\"r1\" product=\"Старый\">" +
+            "<entry audience=\"expert\" platform=\"linux\" props=\"p1\" otherprops=\"o1\" deliveryTarget=\"html\" outputclass=\"cell-cls\" id=\"e1\">" +
+            "<xref href=\"other.dita#x\" product=\"Ссылка\">ссылка</xref> текст</entry><entry>c</entry></row>" +
+            "<row product=\"Чужая\"><entry>e</entry><entry>f</entry></row></tbody></tgroup></table></conbody></concept>");
+        var atable = attrsDoc.Root.Descendants().Single(n => n.Name == "table");
+        var agrid = TableCellGrid.Of(atable)!;
+        Check(TableProductAssignment.Assign(atable, agrid.WholeRow(0), "Альфа") == 1,
+            "пометка продуктом: строка с атрибутами назначила одну цель");
+        var arow = agrid.At(0, 0)!.RowNode;
+        var acell = agrid.At(0, 0)!.Entry;
+        var axref = acell.Descendants().Single(n => n.Name == "xref");
+        Check(arow.GetAttribute("product") == "Альфа" && arow.GetAttribute("audience") == "expert" &&
+              arow.GetAttribute("platform") == "linux" && arow.GetAttribute("props") == "p1" &&
+              arow.GetAttribute("otherprops") == "o1" && arow.GetAttribute("deliveryTarget") == "html" &&
+              arow.GetAttribute("outputclass") == "row-cls" && arow.GetAttribute("id") == "r1",
+            "пометка продуктом: условные атрибуты, outputclass и id строки сохранены");
+        Check(acell.GetAttribute("product") is null && acell.GetAttribute("audience") == "expert" &&
+              acell.GetAttribute("platform") == "linux" && acell.GetAttribute("props") == "p1" &&
+              acell.GetAttribute("otherprops") == "o1" && acell.GetAttribute("deliveryTarget") == "html" &&
+              acell.GetAttribute("outputclass") == "cell-cls" && acell.GetAttribute("id") == "e1" &&
+              acell.InnerText == "ссылка текст" && axref.GetAttribute("href") == "other.dita#x" &&
+              axref.GetAttribute("product") is null,
+            "пометка продуктом: у ячейки и ссылки сохранились атрибуты, href и содержимое");
+        Check(atable.GetAttribute("id") == "tbl1" && atable.GetAttribute("outputclass") == "framed" &&
+              atable.GetAttribute("product") == "Таблица",
+            "пометка продуктом: атрибуты самой таблицы не тронуты");
+        Check(atable.Descendants().Where(n => n.Name == "row").Last().GetAttribute("product") == "Чужая",
+            "пометка продуктом: невыделенная строка сохранила свой product");
+        Check(ErrorCount(attrsDoc) == 0, "пометка продуктом: документ с сохранёнными атрибутами допустим");
+
+        // Simpletable: шапка — цели-ячейки, тело — цель-строка strow; properties и choicetable — property/chrow.
+        var simpleDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable>" +
+            "<sthead product=\"Шапка\"><stentry>H1</stentry><stentry>H2</stentry></sthead>" +
+            "<strow product=\"Старый\"><stentry product=\"Внутри\">A</stentry><stentry>B</stentry></strow>" +
+            "<strow><stentry>C</stentry><stentry>D</stentry></strow>" +
+            "</simpletable></conbody></concept>");
+        var stable = simpleDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        var sgrid = TableCellGrid.Of(stable)!;
+        var headerTargets = TableProductAssignment.Targets(stable, sgrid.WholeRow(0));
+        Check(headerTargets.Count == 2 && headerTargets.All(n => n.Name == "stentry") &&
+              headerTargets.Select(n => n.InnerText).SequenceEqual(new[] { "H1", "H2" }) &&
+              headerTargets[0].Parent!.Name == "sthead",
+            "пометка продуктом: шапка simpletable — цели-ячейки, не sthead");
+        var strowTargets = TableProductAssignment.Targets(stable, sgrid.WholeRow(1));
+        Check(strowTargets.Count == 1 && strowTargets[0].Name == "strow" && strowTargets[0].GetAttribute("product") == "Старый",
+            "пометка продуктом: строка тела simpletable — цель-строка strow");
+        Check(TableProductAssignment.Assign(stable, sgrid.WholeRow(1), "Альфа") == 1 &&
+              strowTargets[0].GetAttribute("product") == "Альфа" &&
+              strowTargets[0].Descendants().All(n => n.GetAttribute("product") is null) &&
+              stable.Descendants().Where(n => n.Name == "strow").Last().GetAttribute("product") is null,
+            "пометка продуктом: strow получил Альфу, вложенный product снят, вторая строка не тронута");
+        Check(TableProductAssignment.Assign(stable, sgrid.WholeRow(0), "Альфа") == 2 &&
+              stable.Descendants().Where(n => n.Name == "stentry").Take(2).All(n => n.GetAttribute("product") == "Альфа") &&
+              stable.Descendants().Single(n => n.Name == "sthead").GetAttribute("product") == "Шапка" &&
+              stable.Descendants().Where(n => n.Name == "stentry").Skip(2).All(n => n.GetAttribute("product") is null),
+            "пометка продуктом: ячейки шапки simpletable получили Альфу, sthead и тело не тронуты");
+        Check(ErrorCount(simpleDoc) == 0, "пометка продуктом: документ simpletable после назначения допустим");
+
+        var propsDoc = DitaDocument.Parse(
+            "<reference id=\"c\"><title>T</title><refbody><properties>" +
+            "<prophead><proptypehd>Тип</proptypehd><propvaluehd>Значение</propvaluehd><propdeschd>Описание</propdeschd></prophead>" +
+            "<property><proptype>alpha</proptype><propvalue>1</propvalue><propdesc>первый</propdesc></property>" +
+            "</properties></refbody></reference>");
+        var propTable = propsDoc.Root.Descendants().Single(n => n.Name == "properties");
+        var propGrid = TableCellGrid.Of(propTable)!;
+        var propTargets = TableProductAssignment.Targets(propTable, propGrid.WholeRow(1));
+        Check(propTargets.Count == 1 && propTargets[0].Name == "property" &&
+              TableProductAssignment.Assign(propTable, propGrid.WholeRow(1), "Альфа") == 1 &&
+              propTargets[0].GetAttribute("product") == "Альфа" &&
+              propsDoc.Root.Descendants().Single(n => n.Name == "prophead").GetAttribute("product") is null,
+            "пометка продуктом: строка properties — цель property");
+        Check(TableProductAssignment.Targets(propTable, propGrid.WholeRow(0)).All(n => n.Name.Contains("hd")) &&
+              ErrorCount(propsDoc) == 0,
+            "пометка продуктом: шапка properties — цели-ячейки, документ допустим");
+
+        var choiceDoc = DitaDocument.Parse(
+            "<task id=\"c\"><title>T</title><taskbody><steps><step><cmd>Выберите</cmd><choicetable>" +
+            "<chhead><choptionhd>Вариант</choptionhd><chdeschd>Описание</chdeschd></chhead>" +
+            "<chrow><choption>1</choption><chdesc>Первый</chdesc></chrow>" +
+            "</choicetable></step></steps></taskbody></task>");
+        var choiceTable = choiceDoc.Root.Descendants().Single(n => n.Name == "choicetable");
+        var choiceGrid = TableCellGrid.Of(choiceTable)!;
+        var choiceTargets = TableProductAssignment.Targets(choiceTable, choiceGrid.WholeRow(1));
+        Check(choiceTargets.Count == 1 && choiceTargets[0].Name == "chrow" &&
+              TableProductAssignment.Assign(choiceTable, choiceGrid.WholeRow(1), "Альфа") == 1 &&
+              choiceTargets[0].GetAttribute("product") == "Альфа" &&
+              choiceDoc.Root.Descendants().Single(n => n.Name == "chhead").GetAttribute("product") is null &&
+              TableProductAssignment.Targets(choiceTable, choiceGrid.WholeRow(0)).All(n => n.Name is "choptionhd" or "chdeschd") &&
+              ErrorCount(choiceDoc) == 0,
+            "пометка продуктом: строка choicetable — цель chrow, шапка — ячейки, документ допустим");
+
+        // Пустое имя продукта отклоняется и не меняет документ.
+        var blankBefore = document.ToXmlString();
+        var blankRejected = false;
+        try
+        {
+            TableProductAssignment.Assign(table, new CellRange(0, 0, 0, 2), " ");
+        }
+        catch (ArgumentException)
+        {
+            blankRejected = true;
+        }
+
+        Check(blankRejected && document.ToXmlString() == blankBefore,
+            "пометка продуктом: пустое имя отклонено ArgumentException, документ не изменён");
+
+        // Фильтрация существующим PublishFilter: строка видна целиком для своего продукта и исключается целиком для другого.
+        PublishOptions Only(string product)
+        {
+            var options = new PublishOptions();
+            options.ExcludeUnlistedConditions.Add("product");
+            options.IncludeConditions["product"] = new HashSet<string> { product };
+            return options;
+        }
+
+        bool Visible(DitaNode node, PublishOptions options) =>
+            PublishFilter.IsIncluded(node, options) && (node.Parent is null || Visible(node.Parent, options));
+
+        var alphaOptions = Only("Альфа");
+        var betaOptions = Only("Бета");
+        var firstRow = table.Descendants().First(n => n.Name == "row");
+        var firstEntries = firstRow.ElementChildren().Where(n => n.Name == "entry").ToList();
+        Check(PublishFilter.IsIncluded(firstRow, alphaOptions) && firstEntries.Count == 3 &&
+              firstEntries.All(e => PublishFilter.IsIncluded(e, alphaOptions) && Visible(e, alphaOptions)),
+            "пометка продуктом: для Альфы строка и все три её ячейки видны");
+        Check(!PublishFilter.IsIncluded(firstRow, betaOptions) && firstEntries.All(e => !Visible(e, betaOptions)) &&
+              firstEntries.All(e => e.GetAttribute("product") is null),
+            "пометка продуктом: для Беты строка исключена целиком, у ячеек нет собственного product");
+        Check(Visible(secondRow, alphaOptions) && Visible(secondRow, betaOptions),
+            "пометка продуктом: невыделенная строка без product видна при обоих продуктах");
+
+        // Simpletable: строка тела и ячейки шапки фильтруются каждый на своём уровне.
+        var srow = stable.Descendants().First(n => n.Name == "strow");
+        var sheadEntries = stable.Descendants().Where(n => n.Name == "stentry").Take(2).ToList();
+        var simpleAlpha = Only("Альфа");
+        var simpleBeta = Only("Бета");
+        Check(Visible(srow, simpleAlpha) && srow.Descendants().Where(n => n.Name == "stentry").All(e => Visible(e, simpleAlpha)) &&
+              !PublishFilter.IsIncluded(srow, simpleBeta) && srow.Descendants().Where(n => n.Name == "stentry").All(e => !Visible(e, simpleBeta)),
+            "пометка продуктом: строка simpletable видна целиком для Альфы и исключена целиком для Беты");
+        Check(sheadEntries.All(e => PublishFilter.IsIncluded(e, simpleAlpha) && !PublishFilter.IsIncluded(e, simpleBeta)),
+            "пометка продуктом: ячейки шапки simpletable фильтруются по своему product");
     }
 
     internal static void ValignTests()
