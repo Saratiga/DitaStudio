@@ -5688,4 +5688,13 @@
   <data name="Msg_AssignProductToTableSelection" xml:space="preserve">
     <value>Пометка продуктом в таблице</value>
   </data>
+  <data name="Author_MakeTableHeader" xml:space="preserve">
+    <value>Шапка таблицы</value>
+  </data>
+  <data name="Author_TableHeaderMade" xml:space="preserve">
+    <value>Строка стала шапкой таблицы.</value>
+  </data>
+  <data name="Msg_MakeTableHeader" xml:space="preserve">
+    <value>Шапка таблицы</value>
+  </data>
 </root>

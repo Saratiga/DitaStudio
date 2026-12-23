@@ -74,6 +74,9 @@ public sealed class TableHeaderTests
         Dispatcher.UIThread.RunJobs();
     }
 
+    private static MenuItem? HeaderMenu(ContextMenu menu) =>
+        menu.Items.OfType<MenuItem>().SingleOrDefault(item => (string?)item.Header == Loc.T("Author_MakeTableHeader"));
+
     [AvaloniaFact]
     public void DragFromSecondCalsTgroup_MakesOnlyItsRowHeader_AndUndoesOnce()
     {
@@ -149,5 +152,136 @@ public sealed class TableHeaderTests
         Assert.NotSame(rowGrid, s.Author.SelectedCellGrid);
         Assert.Equal(new[] { "ONE" }, groups[0].ElementChildren().Single(n => n.Name == "tbody")
             .ElementChildren().Select(n => n.InnerText));
+    }
+
+    [AvaloniaFact]
+    public void Menu_OnWholeBodyRow_MakesHeader_SelectsNewHeader_AndUndoesOnce()
+    {
+        using var s = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/>" +
+            "<thead id=\"old-head\"><row id=\"h1\"><entry>H1</entry><entry>H2</entry></row>" +
+            "<row id=\"h2\"><entry>H3</entry><entry>H4</entry></row></thead><tbody>" +
+            "<row id=\"r1\"><entry>A1</entry><entry>A2</entry></row>" +
+            "<row id=\"r2\"><entry>B1</entry><entry>B2</entry></row>" +
+            "<row id=\"r3\"><entry>C1</entry><entry>C2</entry></row></tbody></tgroup></table></conbody></concept>");
+        var table = s.Document.Root.Descendants().Single(n => n.Name == "table");
+        var tgroup = table.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        var chosen = s.Document.Root.Descendants().Single(n => n.GetAttribute("id") == "r2");
+        var rowIndex = grid.CellOf(chosen.ElementChildren().First(e => e.Name == "entry"))!.Row;
+        Assert.True(s.Author.SelectCellRange(tgroup, grid.WholeRow(rowIndex)));
+        var before = s.Document.ToXmlString();
+        var item = HeaderMenu(s.Author.BuildCellMenu());
+        Assert.NotNull(item);
+        Assert.True(item!.IsEnabled);
+
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var head = tgroup.ElementChildren().Single(n => n.Name == "thead");
+        var body = tgroup.ElementChildren().Single(n => n.Name == "tbody");
+        Assert.Same(chosen, head.ElementChildren().Single());
+        Assert.Equal("old-head", head.GetAttribute("id"));
+        Assert.Equal(new[] { "h1", "h2", "r1", "r3" }, body.ElementChildren().Select(n => n.GetAttribute("id")));
+        Assert.Equal(new[] { "H1", "H2", "H3", "H4", "A1", "A2", "C1", "C2" },
+            body.ElementChildren().SelectMany(n => n.ElementChildren()).Select(n => n.InnerText));
+        Assert.Equal(new CellRange(0, 0, 0, 1), s.Author.SelectedCells!.Value.Range);
+        Assert.Equal(new[] { "B1", "B2" }, s.Author.SelectedCellEntries.Select(n => n.InnerText));
+        Assert.True(s.Document.IsDirty);
+        Assert.Single(s.Descriptions);
+        Assert.Equal(Loc.T("Msg_MakeTableHeader"), s.Descriptions[0]);
+        Assert.Equal(Loc.T("Msg_MakeTableHeader"), s.View.Undo.NextUndoDescription);
+
+        s.View.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before, s.Document.ToXmlString());
+    }
+
+    [AvaloniaFact]
+    public void Menu_OnSimpletableRow_MakesHeader_AndMovesOldHeaderToBody()
+    {
+        using var s = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable id=\"st\">" +
+            "<sthead id=\"head\"><stentry>H1</stentry><stentry>H2</stentry></sthead>" +
+            "<strow id=\"r1\"><stentry>A</stentry><stentry>B</stentry></strow>" +
+            "<strow id=\"r2\"><stentry>C</stentry><stentry>D</stentry></strow></simpletable></conbody></concept>");
+        var table = s.Document.Root.Descendants().Single(n => n.Name == "simpletable");
+        var grid = TableCellGrid.Of(table)!;
+        var chosen = table.ElementChildren().Single(n => n.GetAttribute("id") == "r2");
+        Assert.True(s.Author.SelectCellRange(table, grid.WholeRow(grid.CellOf(chosen.ElementChildren().First())!.Row)));
+        var before = s.Document.ToXmlString();
+        var item = HeaderMenu(s.Author.BuildCellMenu());
+        Assert.NotNull(item);
+
+        item!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var head = table.ElementChildren().Single(n => n.Name == "sthead");
+        Assert.Equal("head", head.GetAttribute("id"));
+        Assert.Equal(new[] { "C", "D" }, head.ElementChildren().Select(n => n.InnerText));
+        var body = table.ElementChildren().Where(n => n.Name == "strow").ToList();
+        Assert.Equal(new[] { "H1", "H2", "A", "B" },
+            body.SelectMany(n => n.ElementChildren()).Select(n => n.InnerText));
+        Assert.Equal(new[] { "C", "D" }, s.Author.SelectedCellEntries.Select(n => n.InnerText));
+        Assert.True(s.Document.IsDirty);
+        Assert.Single(s.Descriptions);
+        s.View.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before, s.Document.ToXmlString());
+    }
+
+    [AvaloniaFact]
+    public void InvalidSelections_HaveNoMenuItem_AndDoNotChangeDocUndoOrDirty()
+    {
+        static void AssertRejected(Session s, DitaNode scope, CellRange range)
+        {
+            Assert.True(s.Author.SelectCellRange(scope, range));
+            var selected = s.Author.SelectedCells!.Value;
+            var selectedEntries = s.Author.SelectedCellEntries.ToList();
+            var before = s.Document.ToXmlString();
+            Assert.Null(HeaderMenu(s.Author.BuildCellMenu()));
+            Assert.False(s.Author.Surface.MakeSelectedTableHeader());
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(before, s.Document.ToXmlString());
+            Assert.False(s.Document.IsDirty);
+            Assert.False(s.View.Undo.CanUndo);
+            Assert.Empty(s.Descriptions);
+            Assert.Same(selected.Table, s.Author.SelectedCells!.Value.Table);
+            Assert.Equal(selected.Range, s.Author.SelectedCells.Value.Range);
+            Assert.Equal(selectedEntries, s.Author.SelectedCellEntries);
+        }
+
+        const string cals = "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><thead><row><entry>H1</entry><entry>H2</entry></row></thead><tbody>" +
+            "<row><entry>A1</entry><entry>A2</entry></row><row><entry>B1</entry><entry>B2</entry></row></tbody></tgroup></table></conbody></concept>";
+        using (var s = Show(cals))
+        {
+            var tgroup = s.Document.Root.Descendants().Single(n => n.Name == "tgroup");
+            var grid = CellGrid.Of(tgroup)!;
+            AssertRejected(s, tgroup, new CellRange(1, 1, 0, 0)); // часть строки
+            AssertRejected(s, tgroup, new CellRange(1, 2, 0, 1)); // две строки
+            AssertRejected(s, tgroup, grid.WholeRow(0));          // уже шапка
+        }
+
+        using (var s = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable><strow><stentry>ONLY</stentry></strow></simpletable></conbody></concept>"))
+        {
+            var table = s.Document.Root.Descendants().Single(n => n.Name == "simpletable");
+            var grid = TableCellGrid.Of(table)!;
+            AssertRejected(s, table, grid.WholeRow(0));           // после операции тело пустое
+        }
+
+        using (var s = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row><entry morerows=\"1\">A</entry><entry>B</entry></row><row><entry>C</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>"))
+        {
+            var tgroup = s.Document.Root.Descendants().Single(n => n.Name == "tgroup");
+            var grid = CellGrid.Of(tgroup)!;
+            AssertRejected(s, tgroup, new CellRange(0, 0, 0, 1)); // начало вертикального объединения
+            AssertRejected(s, tgroup, new CellRange(1, 1, 0, 1)); // продолжение
+        }
     }
 }

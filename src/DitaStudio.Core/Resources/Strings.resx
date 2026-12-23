@@ -5688,4 +5688,13 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_AssignProductToTableSelection" xml:space="preserve">
     <value>Apply product to table selection</value>
   </data>
+  <data name="Author_MakeTableHeader" xml:space="preserve">
+    <value>Make table header</value>
+  </data>
+  <data name="Author_TableHeaderMade" xml:space="preserve">
+    <value>The row is now the table header.</value>
+  </data>
+  <data name="Msg_MakeTableHeader" xml:space="preserve">
+    <value>Make table header</value>
+  </data>
 </root>

@@ -260,6 +260,7 @@ public sealed partial class AuthorView
         var columnEdit = grid is not null && (cals is not null || range.Columns == 1);
         // Выравнивание колонок работает в обеих сетках: нужны только минимум две выделенные колонки.
         var canEqualize = grid is not null && TableColumnLayoutOperations.CanEqualize(grid, range);
+        var canMakeHeader = grid is not null && TableHeaderOperations.Plan(grid, range) is not null;
 
         void Edit(TableOperation operation, string done)
         {
@@ -395,12 +396,27 @@ public sealed partial class AuthorView
             align,
             valign,
             new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
-            productMenu,
-            new Separator(),
-            Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()),
-            Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()),
-            Item(Loc.T("Author_ClearSelection"), Deselect)
+            productMenu
         };
+        if (canMakeHeader)
+        {
+            items.Add(Item(Loc.T("Author_MakeTableHeader"), () =>
+            {
+                if (Surface.MakeSelectedTableHeader())
+                {
+                    MenuStatus(Loc.T("Author_TableHeaderMade"));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            }));
+        }
+
+        items.Add(new Separator());
+        items.Add(Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()));
+        items.Add(Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()));
+        items.Add(Item(Loc.T("Author_ClearSelection"), Deselect));
         return new ContextMenu { ItemsSource = items };
     }
 
