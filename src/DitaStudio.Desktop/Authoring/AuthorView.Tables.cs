@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
@@ -200,6 +202,15 @@ public sealed partial class AuthorView
 
         content.VerticalAlignment = ValignOf(cellNode);
 
+        // Ячейки таблиц не переносят текст: одна строка, обрезанная по границе ячейки.
+        // Продолжение длинной строки доступно курсору горизонтальной прокруткой редактора.
+        // Обычные абзацы «Автора» (и редакторы сносок внизу топика) сохраняют перенос.
+        foreach (var editor in EditorsIn(content))
+        {
+            editor.WordWrap = false;
+            editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        }
+
         // Общая область отрисовки для всех веток: обрезается не только сам редактор, но и всё,
         // что он рисует за своими строками (плашки, фон маркера, выделение), и пометка атрибутов.
         border.Child = new CellViewport
@@ -210,6 +221,10 @@ public sealed partial class AuthorView
         AttachSelection(border, cellNode);
         return border;
     }
+
+    private static IEnumerable<BlockEditor> EditorsIn(Control content) =>
+        (content is BlockEditor self ? Enumerable.Repeat(self, 1) : Enumerable.Empty<BlockEditor>())
+        .Concat(content.GetLogicalDescendants().OfType<BlockEditor>());
 
     /// <summary>Вертикальное выравнивание содержимого ячейки CALS: @valign → Avalonia; по умолчанию — верх.</summary>
     private static VerticalAlignment ValignOf(DitaNode cellNode) => cellNode.GetAttribute("valign") switch

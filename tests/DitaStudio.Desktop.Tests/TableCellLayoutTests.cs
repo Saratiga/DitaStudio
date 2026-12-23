@@ -1,8 +1,11 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DitaStudio.Core.Model;
@@ -49,6 +52,17 @@ public sealed class TableCellLayoutTests
     private static DitaNode FirstCell(DitaDocument document) =>
         document.Root.Descendants().First(n => n.Name is "entry" or "stentry");
 
+    // AvaloniaEdit держит одну VisualLine на логическую строку, а перенесённые куски — в её TextLines.
+    private static int VisualLineCount(BlockEditor editor)
+    {
+        var view = editor.TextArea.TextView;
+        view.EnsureVisualLines();
+        return view.VisualLines.Sum(line => line.TextLines.Count);
+    }
+
+    private static Border NeighborCell(Border first, Grid grid) =>
+        grid.Children.OfType<Border>().Single(b => b.Tag is not ("column-handle" or "row-handle") && !ReferenceEquals(b, first));
+
     /// <summary>Ячейка — Border, который лежит в сетке таблицы (в той же сетке есть ручки-разделители).</summary>
     private static Border CellBorderOf(Control content)
     {
@@ -83,7 +97,7 @@ public sealed class TableCellLayoutTests
     private static void AssertCellDoesNotOverflow(AuthorView author, Border first, Grid grid, bool equalColumns = true)
     {
         var firstX = first.TranslatePoint(default, author)!.Value.X;
-        var second = grid.Children.OfType<Border>().Single(b => b.Tag is not ("column-handle" or "row-handle") && !ReferenceEquals(b, first));
+        var second = NeighborCell(first, grid);
         var secondX = second.TranslatePoint(default, author)!.Value.X;
         var secondRight = secondX + second.Bounds.Width;
 
@@ -139,6 +153,17 @@ public sealed class TableCellLayoutTests
 
         AssertCellDoesNotOverflow(author, border, grid);
         AssertClippedInsideCell(border, editor!);
+        Assert.False(editor!.WordWrap, "в ячейке таблицы текст не переносится");
+        Assert.Equal(1, VisualLineCount(editor));
+
+        // Такая же таблица с коротким словом: строка с длинным словом занимает столько же места по высоте.
+        var cellHeight = border.Bounds.Height;
+        var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "Коротко"));
+        var shortEditor = shortAuthor.EditorFor(FirstCell(shortDocument))!;
+        var shortBorder = CellBorderOf(shortEditor);
+        Assert.InRange(shortBorder.Bounds.Height, cellHeight - 2, cellHeight + 2);
+        shortWindow.Close();
+
         // Редактор не заменён статическим текстом: тот же контрол, текст цел в документе.
         Assert.Same(editor, author.GetVisualDescendants().OfType<BlockEditor>().First(e => e.Text == LongWord));
         Assert.Equal(LongWord, cell.InnerText);
@@ -161,7 +186,20 @@ public sealed class TableCellLayoutTests
 
         AssertCellDoesNotOverflow(author, border, grid);
         AssertClippedInsideCell(border, editor!);
-        Assert.NotNull(author.EditorFor(cell.FirstElement("p")!.NextSibling!));
+        var secondEditor = author.EditorFor(cell.FirstElement("p")!.NextSibling!)!;
+        Assert.NotNull(secondEditor);
+        Assert.False(editor!.WordWrap, "абзац внутри ячейки таблицы не переносится");
+        Assert.False(secondEditor.WordWrap);
+        Assert.Equal(1, VisualLineCount(editor));
+        Assert.Equal(1, VisualLineCount(secondEditor));
+
+        // Два коротких абзаца — та же высота ячейки, что и с длинным словом в первом абзаце.
+        var cellHeight = border.Bounds.Height;
+        var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "<p>Коротко</p><p>Второй абзац</p>"));
+        var shortBorder = CellBorderOf(shortAuthor.EditorFor(FirstCell(shortDocument).FirstElement("p")!)!);
+        Assert.InRange(shortBorder.Bounds.Height, cellHeight - 2, cellHeight + 2);
+        shortWindow.Close();
+
         Assert.Equal(LongWord, firstParagraph.InnerText);
         window.Close();
     }
@@ -192,6 +230,9 @@ public sealed class TableCellLayoutTests
 
             AssertCellDoesNotOverflow(author, border, grid);
             AssertClippedInsideCell(border, picture);
+            Assert.NotEmpty(border.GetLogicalDescendants().OfType<BlockEditor>());
+            Assert.All(border.GetLogicalDescendants().OfType<BlockEditor>(),
+                e => Assert.False(e.WordWrap, "редактору ячейки с картинкой перенос не нужен"));
             var cell = FirstCell(document);
             Assert.Equal("image", cell.FirstElement("image")!.Name);
             Assert.Equal("Сосед", cell.NextSibling!.InnerText);
@@ -214,8 +255,10 @@ public sealed class TableCellLayoutTests
         Assert.NotNull(editor);
         var border = CellBorderOf(editor!);
         var grid = Assert.IsType<Grid>(border.Parent);
+        Assert.False(editor!.WordWrap, "в ячейке таблицы текст не переносится");
+        Assert.Equal(1, VisualLineCount(editor));
 
-        editor!.FocusEditor(0);
+        editor.FocusEditor(0);
         Dispatcher.UIThread.RunJobs();
         Assert.True(editor.TextArea.IsKeyboardFocusWithin, "Фокус остался в редакторе ячейки");
         window.KeyTextInput("!");
@@ -226,10 +269,15 @@ public sealed class TableCellLayoutTests
 
         window.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, null);
         Dispatcher.UIThread.RunJobs();
-        // Длинное слово переносится на несколько видимых строк: End ведёт курсор по строке,
-        // Ctrl+End — к продолжению в конце текста; курсор не застревает на границе ячейки.
-        Assert.True(editor.TextArea.Caret.Offset > 0, "End не сдвинул курсор к концу видимой строки длинного слова");
-        window.KeyPress(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
+        // Без переноса End — конец единственной строки, то есть весь длинный текст.
+        Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
+        Assert.True(editor.HorizontalOffset > 0,
+            $"длинный текст прокручен к курсору по горизонтали: {editor.HorizontalOffset:0.##}");
+        window.KeyPress(Key.Home, RawInputModifiers.Shift, PhysicalKey.Home, null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(editor.TextArea.Selection.IsEmpty, "выделение текста в ячейке работает");
+        Assert.Equal(editor.Text, editor.SelectedText);
+        window.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, null);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
         window.KeyTextInput("хвост");
@@ -237,6 +285,22 @@ public sealed class TableCellLayoutTests
         editor.Flush();
         Assert.Equal("!" + LongWord + "хвост", cell.InnerText);
         Assert.Equal("!" + LongWord + "хвост", editor.Text);
+        Assert.Equal(1, VisualLineCount(editor));
+
+        // Home / Ctrl+End / стрелки тоже проводят курсор по всему тексту одной строки.
+        window.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, editor.TextArea.Caret.Offset);
+        window.KeyPress(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
+        window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(editor.Text.Length - 1, editor.TextArea.Caret.Offset);
+        window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
+
         // Длинное слово по-прежнему в том же редакторе, доступном по клавиатуре; колонка не раздулась.
         AssertCellDoesNotOverflow(author, border, grid);
         AssertClippedInsideCell(border, editor);
@@ -252,6 +316,9 @@ public sealed class TableCellLayoutTests
         var border = CellBorderOf(editor);
         var grid = Assert.IsType<Grid>(border.Parent);
         var initialWidth = border.Bounds.Width;
+        var initialHeight = border.Bounds.Height;
+        Assert.False(editor.WordWrap);
+        Assert.Equal(1, VisualLineCount(editor));
         var viewport = FindClipViewport(border, editor);
         Assert.True(viewport is not null, "до перетаскивания у ячейки нет обрезающей области");
         var initialClipWidth = viewport!.Bounds.Width;
@@ -271,6 +338,8 @@ public sealed class TableCellLayoutTests
         Assert.True(newViewport is not null, "после изменения ширины обрезающая область пропала");
         Assert.True(newViewport!.Bounds.Width < initialClipWidth - 50,
             $"область обрезки сузилась вместе с колонкой: было {initialClipWidth:0.##}, стало {newViewport.Bounds.Width:0.##}");
+        Assert.Equal(1, VisualLineCount(editor));
+        Assert.InRange(border.Bounds.Height, initialHeight - 2, initialHeight + 2);
         AssertClippedInsideCell(border, editor);
         AssertCellDoesNotOverflow(author, border, grid, equalColumns: false);
         Assert.Same(editor, author.EditorFor(cell));
@@ -290,6 +359,8 @@ public sealed class TableCellLayoutTests
         Assert.NotNull(editor);
         var border = CellBorderOf(editor!);
         var grid = Assert.IsType<Grid>(border.Parent);
+        Assert.False(editor!.WordWrap);
+        Assert.Equal(1, VisualLineCount(editor));
 
         // Плашка и пометка атрибутов — тот же редактор внутри общего viewport: обрезаются заодно с текстом.
         Assert.Contains(author.GetVisualDescendants().OfType<TextBlock>(),
@@ -299,5 +370,74 @@ public sealed class TableCellLayoutTests
         AssertCellDoesNotOverflow(author, border, grid);
         AssertClippedInsideCell(border, editor!);
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void OrdinaryParagraph_KeepsWordWrap_AndWrapsTheLongWord()
+    {
+        var (window, author, document) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><p>" + LongWord + "</p></conbody></concept>");
+        var paragraph = document.Root.Descendants().Single(n => n.Name == "p");
+        var editor = author.EditorFor(paragraph);
+        Assert.NotNull(editor);
+        Assert.True(editor!.WordWrap, "обычный абзац «Автора» по-прежнему переносится");
+        Assert.True(VisualLineCount(editor) > 1, "длинное слово в обычном абзаце разбито на несколько строк");
+        window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LongWord_IsNotDrawnIntoNeighborCell_OrCellPadding_RenderedFrameMatchesShortWord(bool simpleTable)
+    {
+        var (longWindow, longAuthor, longDocument) = Show(Topic(simpleTable, LongWord));
+        var longEditor = longAuthor.EditorFor(FirstCell(longDocument))!;
+        var longBorder = CellBorderOf(longEditor);
+        var grid = Assert.IsType<Grid>(longBorder.Parent);
+        var longViewport = FindClipViewport(longBorder, longEditor)!;
+        longWindow.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        var longFrame = longWindow.CaptureRenderedFrame()!;
+
+        // Справа от viewport ячейки: её padding и рамка, затем вся соседняя ячейка. Здесь картинка обязана
+        // совпадать с таблицей, где в первой ячейке короткое слово, иначе текст вылез за границу обрезки.
+        var viewportRight = longViewport.TranslatePoint(new Point(longViewport.Bounds.Width, 0), longWindow)!.Value.X;
+        var borderTop = longBorder.TranslatePoint(default, longWindow)!.Value.Y;
+        var borderBottom = borderTop + longBorder.Bounds.Height;
+        var neighbor = NeighborCell(longBorder, grid);
+        var neighborRight = neighbor.TranslatePoint(new Point(neighbor.Bounds.Width, 0), longWindow)!.Value.X;
+        var scale = longFrame.PixelSize.Width / longWindow.Bounds.Width;
+        var region = new PixelRect(
+            (int)Math.Ceiling((viewportRight + 1) * scale),
+            (int)Math.Ceiling((borderTop + 1) * scale),
+            Math.Max(1, (int)Math.Floor((neighborRight - 1) * scale) - (int)Math.Ceiling((viewportRight + 1) * scale)),
+            Math.Max(1, (int)Math.Floor((borderBottom - 1) * scale) - (int)Math.Ceiling((borderTop + 1) * scale)));
+        longWindow.Close();
+
+        var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "Коротко"));
+        Assert.NotNull(shortAuthor.EditorFor(FirstCell(shortDocument)));
+        shortWindow.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        var shortFrame = shortWindow.CaptureRenderedFrame()!;
+        shortWindow.Close();
+
+        Assert.Equal(shortFrame.PixelSize, longFrame.PixelSize);
+        var longPixels = CopyPixels(longFrame, region);
+        var shortPixels = CopyPixels(shortFrame, region);
+        Assert.True(longPixels.AsSpan().SequenceEqual(shortPixels),
+            "длинное слово не рисуется в padding ячейки и поверх соседней колонки");
+    }
+
+    private static byte[] CopyPixels(WriteableBitmap frame, PixelRect region)
+    {
+        using var buffer = frame.Lock();
+        var rowBytes = region.Width * 4;
+        var bytes = new byte[rowBytes * region.Height];
+        for (var y = 0; y < region.Height; y++)
+        {
+            Marshal.Copy(buffer.Address + (region.Y + y) * buffer.RowBytes + region.X * 4, bytes, y * rowBytes, rowBytes);
+        }
+
+        return bytes;
     }
 }
