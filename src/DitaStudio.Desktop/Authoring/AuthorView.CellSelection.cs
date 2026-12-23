@@ -255,6 +255,9 @@ public sealed partial class AuthorView
         // поэтому при выделении нескольких строк (столбцов) пункт не предлагаем.
         var rowEdit = grid is not null && (cals is not null || range.Rows == 1);
         var columnEdit = grid is not null && (cals is not null || range.Columns == 1);
+        // Выравнивание колонок работает в обеих сетках: нужны только минимум две выделенные колонки.
+        var canEqualize = selection is not null && grid is not null &&
+                          TableColumnLayoutOperations.CanEqualize(selection.Value.Table, range);
 
         void Edit(TableOperation operation, string done)
         {
@@ -335,6 +338,17 @@ public sealed partial class AuthorView
                 MenuStatus(Surface.MergeCurrentCellRight() ? Loc.T("Author_CellsMerged") : Loc.T("Author_TheseCellsCannotBeMergedA"));
             }, canMerge),
             Item(Loc.T("Menu_SplitCell"), () => Edit(TableOperation.SplitCell, Loc.T("Author_CellSplit")), single),
+            Item(Loc.T("Author_EqualColumnWidths"), () =>
+            {
+                if (Surface.EqualizeSelectedColumns())
+                {
+                    MenuStatus(Loc.T("Author_EqualColumnWidthsDone"));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            }, canEqualize),
             Item(Loc.T("Author_ClearContents"), () =>
             {
                 if (cals is null)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -7,8 +8,11 @@ using Avalonia.Threading;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Desktop.Authoring;
+using DitaStudio.Desktop.Views;
+using DitaStudio.Presentation.Services;
 using Xunit;
 
 namespace DitaStudio.Desktop.Tests;
@@ -46,6 +50,50 @@ public sealed class TableSelectionTests
         "<strow><stentry>A</stentry><stentry>B</stentry></strow>" +
         "<strow><stentry>C</stentry><stentry>D</stentry></strow></simpletable>" +
         "</entry><entry>outer</entry></row></tbody></tgroup></table></conbody></concept>";
+
+    // CALS с явными долями 1*:3*:2*:4* → 10 %, 30 %, 20 %, 40 %. Выделение колонок 1..2 даёт им по 25 %.
+    private const string CalsWidthsTopic =
+        "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"4\">" +
+        "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"3*\"/>" +
+        "<colspec colname=\"c3\" colwidth=\"2*\"/><colspec colname=\"c4\" colwidth=\"4*\"/>" +
+        "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row></tbody>" +
+        "</tgroup></table></conbody></concept>";
+
+    // simpletable с долями 1*:3*:4* → 12,5 %, 37,5 %, 50 %. Выделение колонок 0..1 даёт им по 25 %.
+    private const string SimpleWidthsTopic =
+        "<concept id=\"c\"><title>Т</title><conbody><simpletable relcolwidth=\"1* 3* 4*\">" +
+        "<strow><stentry>A</stentry><stentry>B</stentry><stentry>C</stentry></strow>" +
+        "</simpletable></conbody></concept>";
+
+    private static double StarWeight(string? width) =>
+        double.TryParse((width ?? string.Empty).TrimEnd('*'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
+
+    private static MenuItem MenuItemNamed(ContextMenu menu, string key) =>
+        menu.Items.OfType<MenuItem>().First(item => (string?)item.Header == Loc.T(key));
+
+    private static (Window Window, AuthorView Author, DitaDocument Document, UndoStack Undo, List<string> Descriptions) ShowUndoable(string xml)
+    {
+        var document = DitaDocument.Parse(xml);
+        var undo = new UndoStack();
+        var descriptions = new List<string>();
+        var author = new AuthorView();
+        author.Load(document);
+        author.BeforeStructuralEdit += (_, description) =>
+        {
+            descriptions.Add(description);
+            undo.Push(document, description);
+        };
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (window, author, document, undo, descriptions);
+    }
+
+    private sealed class NullPdfPrinter : IPdfPrinter
+    {
+        public Task<string?> ExportAsync(string htmlPath, string pdfPath, bool showHeaderFooter, string? headerText,
+            string? footerText) => Task.FromResult<string?>(null);
+    }
 
     private static (Window Window, AuthorView Author, DitaDocument Document) Show(string xml = SimpleTopic)
     {
@@ -234,10 +282,11 @@ public sealed class TableSelectionTests
             Assert.False(Item(key).IsEnabled, $"«{Loc.T(key)}» недоступно для simpletable");
         }
 
-        // Выделение строки/столбца и снятие выделения работают для обеих таблиц.
+        // Выделение строки/столбца, выравнивание колонок по ширине и снятие выделения работают для обеих таблиц.
         Assert.True(Item("Menu_SelectRow").IsEnabled);
         Assert.True(Item("Menu_SelectColumn").IsEnabled);
         Assert.True(Item("Author_ClearSelection").IsEnabled);
+        Assert.True(Item("Author_EqualColumnWidths").IsEnabled);
 
         // Выделена одна строка, но два столбца: команды строки работают (TableCommands умеет simpletable),
         // а диапазонные команды столбцов отключены — иначе изменился бы только первый столбец.
@@ -257,6 +306,9 @@ public sealed class TableSelectionTests
         {
             Assert.True(singleItems.First(i => (string?)i.Header == Loc.T(key)).IsEnabled, $"«{Loc.T(key)}» доступно для одной ячейки simpletable");
         }
+
+        // Одна колонка — выравнивание колонок недоступно и простой таблице.
+        Assert.False(singleItems.First(i => (string?)i.Header == Loc.T("Author_EqualColumnWidths")).IsEnabled);
 
         Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 0, 1)));
         var currentMenu = author.BuildCellMenu();
@@ -288,6 +340,8 @@ public sealed class TableSelectionTests
             Assert.True(Item(key).IsEnabled, $"«{Loc.T(key)}» доступно для CALS");
         }
 
+        // Две колонки выделены — выравнивание по ширине доступно и в CALS.
+        Assert.True(Item("Author_EqualColumnWidths").IsEnabled);
         window.Close();
     }
 
@@ -524,5 +578,153 @@ public sealed class TableSelectionTests
         Assert.Equal(before, document.ToXmlString());
         Assert.Empty(undo);
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CellMenu_EqualColumnWidths_OnCals_EqualizesReselectsAndUndoes()
+    {
+        var (window, author, document, undo, descriptions) = ShowUndoable(CalsWidthsTopic);
+        var table = document.Root.Descendants().Single(n => n.Name == "table");
+        var before = document.ToXmlString();
+        Assert.True(author.SelectCellRange(table, new CellRange(0, 0, 1, 2)));
+        var statuses = new List<string>();
+        author.StatusRequested += (_, message) => statuses.Add(message);
+
+        var item = MenuItemNamed(author.BuildCellMenu(), "Author_EqualColumnWidths");
+        Assert.True(item.IsEnabled);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var widths = table.Descendants().Where(n => n.Name == "colspec").Select(n => n.GetAttribute("colwidth")!).ToArray();
+        Assert.Equal("10*", widths[0]);
+        Assert.Equal("40*", widths[3]);
+        Assert.InRange(StarWeight(widths[1]), 24.99, 25.01);
+        Assert.InRange(StarWeight(widths[2]), 24.99, 25.01);
+        Assert.Equal(new[] { "a", "b", "c", "d" },
+            table.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText).ToArray());
+
+        Assert.Same(table, author.SelectedCells!.Value.Table);
+        Assert.Equal(new CellRange(0, 0, 1, 2), author.SelectedCells!.Value.Range);
+        Assert.Equal(new[] { "b", "c" }, author.SelectedCellEntries.Select(e => e.InnerText).ToArray());
+        Assert.Equal(new[] { Loc.T("Msg_EqualTableColumns") }, descriptions);
+        Assert.Contains(Loc.T("Author_EqualColumnWidthsDone"), statuses);
+
+        Assert.True(undo.Undo(document));
+        author.Load(document);
+        Assert.Equal(before, document.ToXmlString());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CellMenu_EqualColumnWidths_OnSimpletable_EqualizesReselectsAndUndoes()
+    {
+        var (window, author, document, undo, descriptions) = ShowUndoable(SimpleWidthsTopic);
+        var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        var before = document.ToXmlString();
+        Assert.True(author.SelectCellRange(table, new CellRange(0, 0, 0, 1)));
+        var statuses = new List<string>();
+        author.StatusRequested += (_, message) => statuses.Add(message);
+
+        var item = MenuItemNamed(author.BuildCellMenu(), "Author_EqualColumnWidths");
+        Assert.True(item.IsEnabled);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var tokens = (table.GetAttribute("relcolwidth") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, tokens.Length);
+        Assert.InRange(StarWeight(tokens[0]), 24.99, 25.01);
+        Assert.InRange(StarWeight(tokens[1]), 24.99, 25.01);
+        Assert.InRange(StarWeight(tokens[2]), 49.99, 50.01);
+        Assert.Equal(new[] { "A", "B", "C" },
+            table.Descendants().Where(n => n.Name == "stentry").Select(n => n.InnerText).ToArray());
+
+        Assert.Same(table, author.SelectedCells!.Value.Table);
+        Assert.Equal(new CellRange(0, 0, 0, 1), author.SelectedCells!.Value.Range);
+        Assert.Equal(new[] { "A", "B" }, author.SelectedCellEntries.Select(e => e.InnerText).ToArray());
+        Assert.Equal(new[] { Loc.T("Msg_EqualTableColumns") }, descriptions);
+        Assert.Contains(Loc.T("Author_EqualColumnWidthsDone"), statuses);
+
+        Assert.True(undo.Undo(document));
+        author.Load(document);
+        Assert.Equal(before, document.ToXmlString());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void EqualColumnWidths_RequiresAtLeastTwoColumns_AndNoOpDoesNotPushSnapshot()
+    {
+        foreach (var (topic, tableName, column) in new[]
+                 {
+                     (CalsWidthsTopic, "table", 1),
+                     (SimpleWidthsTopic, "simpletable", 0)
+                 })
+        {
+            var (window, author, document, undo, descriptions) = ShowUndoable(topic);
+            var table = document.Root.Descendants().Single(n => n.Name == tableName);
+            var before = document.ToXmlString();
+
+            // Без выделения прямой вызов — false, снимка и изменения XML нет.
+            Assert.False(author.Surface.EqualizeSelectedColumns());
+            Assert.Empty(descriptions);
+            Assert.False(undo.CanUndo);
+            Assert.Equal(before, document.ToXmlString());
+
+            // Одна колонка: пункт меню недоступен, прямой вызов — false до снимка.
+            Assert.True(author.SelectCellRange(table, new CellRange(0, 0, column, column)));
+            var item = MenuItemNamed(author.BuildCellMenu(), "Author_EqualColumnWidths");
+            Assert.False(item.IsEnabled);
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(author.Surface.EqualizeSelectedColumns());
+            Assert.Empty(descriptions);
+            Assert.False(undo.CanUndo);
+            Assert.Equal(before, document.ToXmlString());
+            Assert.Equal(new CellRange(0, 0, column, column), author.SelectedCells!.Value.Range);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void DocumentView_EqualColumnWidths_OnSimpletable_GoesThroughSurfaceAndUndoRestores()
+    {
+        var projectRoot = Path.Combine(Path.GetTempPath(), "DitaStudioTableEqualize", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(projectRoot);
+        try
+        {
+            var document = DitaDocument.Parse(SimpleWidthsTopic);
+            var project = new DitaProject(projectRoot);
+            var pane = new DocumentView(project, document, new NullPdfPrinter());
+            var window = new Window { Width = 900, Height = 700, Content = pane };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var author = pane.AuthorEditor;
+            var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
+            var before = document.ToXmlString();
+            Assert.True(author.SelectCellRange(table, new CellRange(0, 0, 0, 1)));
+
+            // Тот же путь, которым команду зовёт оболочка: интерфейс вкладки и поверхность «Автора».
+            IDocumentView view = pane;
+            Assert.False(pane.Undo.CanUndo);
+            Assert.True(view.EqualizeSelectedColumns());
+            Dispatcher.UIThread.RunJobs();
+
+            var tokens = (table.GetAttribute("relcolwidth") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            Assert.InRange(StarWeight(tokens[0]), 24.99, 25.01);
+            Assert.InRange(StarWeight(tokens[1]), 24.99, 25.01);
+            Assert.InRange(StarWeight(tokens[2]), 49.99, 50.01);
+            Assert.Equal(new CellRange(0, 0, 0, 1), author.SelectedCells!.Value.Range);
+            Assert.True(pane.Undo.CanUndo);
+            Assert.Equal(Loc.T("Msg_EqualTableColumns"), pane.Undo.NextUndoDescription);
+
+            pane.PerformUndo();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(before, document.ToXmlString());
+            window.Close();
+            pane.Dispose();
+        }
+        finally
+        {
+            try { Directory.Delete(projectRoot, true); } catch (IOException) { }
+        }
     }
 }

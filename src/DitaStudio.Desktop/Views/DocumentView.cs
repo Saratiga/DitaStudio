@@ -177,6 +177,9 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
 
     public IAuthorSurface Author => _author.Surface;
 
+    /// <summary>Выравнивает ширины выделенных колонок таблицы в «Авторе» (CALS и simpletable).</summary>
+    public bool EqualizeSelectedColumns() => _author.Surface.EqualizeSelectedColumns();
+
     /// <summary>Визуальный редактор (для тестов).</summary>
     public AuthorView AuthorEditor => _author;
 

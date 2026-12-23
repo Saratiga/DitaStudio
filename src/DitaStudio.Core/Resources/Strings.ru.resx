@@ -5667,4 +5667,13 @@
   <data name="Msg_FootnoteCrossReferenceSaveFailed" xml:space="preserve">
     <value>Не удалось сохранить цель перекрёстной ссылки: {0}. Сноска не вставлена; устраните причину и повторите «Вставить».</value>
   </data>
+  <data name="Author_EqualColumnWidths" xml:space="preserve">
+    <value>Выровнять колонки по ширине</value>
+  </data>
+  <data name="Author_EqualColumnWidthsDone" xml:space="preserve">
+    <value>Ширины выделенных колонок выровнены.</value>
+  </data>
+  <data name="Msg_EqualTableColumns" xml:space="preserve">
+    <value>Выравнивание колонок таблицы</value>
+  </data>
 </root>

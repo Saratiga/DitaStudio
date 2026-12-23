@@ -88,12 +88,19 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     public virtual bool InsertText(string text) => false;
 
+    /// <summary>Ячейки simpletable и её специализаций, которые считаются текстовыми даже без флага смешанного содержимого.</summary>
+    private static readonly string[] SimpleTableTextCells =
+    {
+        "stentry", "choption", "chdesc", "proptype", "propvalue", "propdesc"
+    };
+
     /// <summary>Первый элемент со смешанным содержимым внутри узла — куда ставить курсор после правки.</summary>
     protected static DitaNode FirstEditable(DitaNode node)
     {
         foreach (var candidate in node.DescendantsAndSelf())
         {
-            if (candidate.Kind == NodeKind.Element && DitaCatalog.Default.Get(candidate.Name) is { IsMixed: true })
+            if (candidate.Kind == NodeKind.Element &&
+                (DitaCatalog.Default.Get(candidate.Name) is { IsMixed: true } || SimpleTableTextCells.Contains(candidate.Name)))
             {
                 return candidate;
             }

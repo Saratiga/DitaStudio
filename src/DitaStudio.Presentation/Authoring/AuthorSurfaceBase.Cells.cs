@@ -251,6 +251,27 @@ public abstract partial class AuthorSurfaceBase
         return complete;
     }
 
+    /// <summary>
+    /// Выравнивает ширины выделенных колонок (CALS и simpletable): каждая получает среднее от их прежней суммы,
+    /// невыделенные доли не меняются. Одна правка отмены, выделение остаётся на месте. false — выделено меньше
+    /// двух колонок или ячейки не выделены; снимок и модель тогда не трогаются.
+    /// </summary>
+    public bool EqualizeSelectedColumns()
+    {
+        if (Document is null || CellSelection is not { } selected ||
+            !TableColumnLayoutOperations.CanEqualize(selected.Table, selected.Range))
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_EqualTableColumns"));
+        TableColumnLayoutOperations.Equalize(selected.Table, selected.Range);
+        Changed(FirstEditable(selected.Table), selected.Table.Parent, selected.Table);
+        ReselectCells(selected.Table, selected.Range);
+        return true;
+    }
+
     /// <summary>Выделяет строку таблицы, в которой курсор.</summary>
     public bool SelectCurrentRow() => SelectWhole(row: true);
 

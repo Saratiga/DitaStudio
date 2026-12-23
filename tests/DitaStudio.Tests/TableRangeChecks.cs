@@ -1,3 +1,4 @@
+using System.Globalization;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
@@ -20,6 +21,9 @@ internal static partial class CoreChecks
 
     private static int ErrorCount(DitaDocument document) =>
         new DitaValidator { CheckStyleRules = false }.Validate(document).Count(i => i.Severity == IssueSeverity.Error);
+
+    private static double StarWeight(string? width) =>
+        double.TryParse((width ?? string.Empty).TrimEnd('*'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
 
     internal static void TableRangeTests()
     {
@@ -175,6 +179,142 @@ internal static partial class CoreChecks
             "CellGrid.Of не переходит от simpletable к внешней CALS-таблице");
         Check(CellGrid.Of(outerTable) is { } outerByCals && ReferenceEquals(outerByCals.Table, outerTable),
             "CellGrid.Of от внешней CALS-таблицы по-прежнему даёт её сетку");
+
+        // Равные доли выделенных колонок (CALS): выделены средние колонки 1..2 (по 0), их сумма 30 % + 20 % = 50 %,
+        // значит обе получают по 25 %, крайние невыделенные сохраняют прежние 10 % и 40 %.
+        var equalDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\">" +
+            "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"3*\"/>" +
+            "<colspec colname=\"c3\" colwidth=\"2*\"/><colspec colname=\"c4\" colwidth=\"4*\"/>" +
+            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>");
+        var equalTable = equalDoc.Root.Descendants().Single(n => n.Name == "table");
+        Check(TableColumnLayoutOperations.CanEqualize(equalTable, new CellRange(0, 0, 1, 2)),
+            "две соседние колонки CALS можно выровнять");
+        Check(!TableColumnLayoutOperations.CanEqualize(equalTable, new CellRange(0, 0, 1, 1)),
+            "одну колонку CALS выровнять нельзя");
+        Check(TableColumnLayoutOperations.Equalize(equalTable, new CellRange(0, 0, 1, 2)),
+            "операция выравнивания CALS сообщила об изменении");
+        var equalWidths = equalTable.Descendants().Where(n => n.Name == "colspec").Select(n => n.GetAttribute("colwidth")!).ToArray();
+        Check(equalWidths[0] == "10*" && equalWidths[3] == "40*",
+            "крайние невыделенные доли CALS сохранили прежние 10 % и 40 %");
+        Check(Math.Abs(StarWeight(equalWidths[1]) - 25) < 0.01 && Math.Abs(StarWeight(equalWidths[2]) - 25) < 0.01 &&
+              StarWeight(equalWidths[1]) + StarWeight(equalWidths[2]) > 49.99,
+            $"выделенные колонки CALS получили равные доли внутри прежней суммы 50 %: {string.Join(" ", equalWidths)}");
+        Check(equalDoc.Root.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText).SequenceEqual(new[] { "a", "b", "c", "d" }),
+            "выравнивание CALS не тронуло текст ячеек");
+        Check(ErrorCount(equalDoc) == 0, "документ CALS после выравнивания допустим");
+
+        // Одна колонка: false и ни одного изменения XML.
+        var oneColumnDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\">" +
+            "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"3*\"/>" +
+            "<colspec colname=\"c3\" colwidth=\"2*\"/><colspec colname=\"c4\" colwidth=\"4*\"/>" +
+            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>");
+        var oneColumnTable = oneColumnDoc.Root.Descendants().Single(n => n.Name == "table");
+        var oneColumnBefore = oneColumnDoc.ToXmlString();
+        Check(!TableColumnLayoutOperations.CanEqualize(oneColumnTable, new CellRange(0, 0, 2, 2)) &&
+              !TableColumnLayoutOperations.Equalize(oneColumnTable, new CellRange(0, 0, 2, 2)) &&
+              oneColumnDoc.ToXmlString() == oneColumnBefore,
+            "одна колонка: CanEqualize=false, Equalize=false, XML не изменился");
+        Check(!TableColumnLayoutOperations.Equalize(oneColumnTable, new CellRange(0, 0, 3, 2)) &&
+              oneColumnDoc.ToXmlString() == oneColumnBefore,
+            "пустой диапазон колонок: Equalize=false, XML не изменился");
+
+        // CALS без colspec: раскладка становится равными долями всех колонок, colspec создаются с уникальными именами.
+        var noSpecDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\"><tbody>" +
+            "<row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var noSpecTable = noSpecDoc.Root.Descendants().Single(n => n.Name == "table");
+        Check(TableColumnLayoutOperations.CanEqualize(noSpecTable, new CellRange(0, 0, 1, 2)),
+            "CALS без colspec: две колонки можно выровнять");
+        Check(TableColumnLayoutOperations.Equalize(noSpecTable, new CellRange(0, 0, 1, 2)),
+            "CALS без colspec: операция сообщила об изменении");
+        var createdSpecs = noSpecTable.Descendants().Where(n => n.Name == "colspec").ToList();
+        var createdNames = createdSpecs.Select(n => n.GetAttribute("colname")).ToArray();
+        Check(createdSpecs.Count == 4 && createdNames.All(n => !string.IsNullOrEmpty(n)) && createdNames.Distinct().Count() == 4,
+            $"CALS без colspec: созданы четыре colspec с уникальными именами ({string.Join(",", createdNames)})");
+        Check(createdSpecs.All(n => Math.Abs(StarWeight(n.GetAttribute("colwidth")) - 25) < 0.01),
+            $"CALS без colspec: исходные равные доли всех колонок записаны как 25 %: {string.Join(" ", createdSpecs.Select(n => n.GetAttribute("colwidth")))}");
+        Check(noSpecDoc.Root.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText).SequenceEqual(new[] { "a", "b", "c", "d" }),
+            "CALS без colspec: текст ячеек не потерян");
+        Check(ErrorCount(noSpecDoc) == 0, "документ с созданными colspec допустим");
+
+        // CALS без colspec и выделением одной колонки: colspec не создаются, XML не меняется.
+        var untouchedDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\"><tbody>" +
+            "<row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var untouchedTable = untouchedDoc.Root.Descendants().Single(n => n.Name == "table");
+        var untouchedBefore = untouchedDoc.ToXmlString();
+        Check(!TableColumnLayoutOperations.CanEqualize(untouchedTable, new CellRange(0, 0, 1, 1)) &&
+              !TableColumnLayoutOperations.Equalize(untouchedTable, new CellRange(0, 0, 1, 1)) &&
+              untouchedDoc.ToXmlString() == untouchedBefore && !untouchedTable.Descendants().Any(n => n.Name == "colspec"),
+            "CALS без colspec и одна колонка: false, colspec не созданы, XML не изменился");
+
+        // simpletable relcolwidth="1* 3* 4*": выделены колонки 0..1 (12,5 % + 37,5 % = 50 %) → по 25 %, третья остаётся 50 %.
+        var simpleWidthsDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable relcolwidth=\"1* 3* 4*\">" +
+            "<sthead><stentry>H1</stentry><stentry>H2</stentry><stentry>H3</stentry></sthead>" +
+            "<strow><stentry>a</stentry><stentry>b</stentry><stentry>c</stentry></strow>" +
+            "<strow><stentry>d</stentry><stentry>e</stentry><stentry>f</stentry></strow>" +
+            "</simpletable></conbody></concept>");
+        var simpleWidthsTable = simpleWidthsDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        Check(TableColumnLayoutOperations.CanEqualize(simpleWidthsTable, new CellRange(0, 0, 0, 1)),
+            "simpletable: две колонки можно выровнять");
+        Check(!TableColumnLayoutOperations.CanEqualize(simpleWidthsTable, new CellRange(0, 0, 1, 1)),
+            "simpletable: одну колонку выровнять нельзя");
+        Check(TableColumnLayoutOperations.Equalize(simpleWidthsTable, new CellRange(0, 0, 0, 1)),
+            "simpletable: операция сообщила об изменении");
+        var simpleTokens = (simpleWidthsTable.GetAttribute("relcolwidth") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        Check(simpleTokens.Length == 3 && Math.Abs(StarWeight(simpleTokens[0]) - 25) < 0.01 &&
+              Math.Abs(StarWeight(simpleTokens[1]) - 25) < 0.01 && Math.Abs(StarWeight(simpleTokens[2]) - 50) < 0.01,
+            $"simpletable: выделенные колонки стали равными 25 %, невыделенная осталась 50 %: {string.Join(" ", simpleTokens)}");
+        Check(simpleWidthsDoc.Root.Descendants().Where(n => n.Name == "stentry").Select(n => n.InnerText)
+                  .SequenceEqual(new[] { "H1", "H2", "H3", "a", "b", "c", "d", "e", "f" }),
+            "simpletable: текст ячеек не потерян");
+        Check(ErrorCount(simpleWidthsDoc) == 0, "документ simpletable после выравнивания допустим");
+
+        // simpletable без relcolwidth: база — равные доли. Выделение колонок 1..2 оставляет колонку 0 нетронутой.
+        var bareSimpleDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable>" +
+            "<strow><stentry>a</stentry><stentry>b</stentry><stentry>c</stentry></strow>" +
+            "</simpletable></conbody></concept>");
+        var bareSimpleTable = bareSimpleDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        Check(TableColumnLayoutOperations.Equalize(bareSimpleTable, new CellRange(0, 0, 1, 2)) &&
+              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[0]) - 33.3) < 0.01 &&
+              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[1]) - 33.3) < 0.01 &&
+              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[2]) - 33.3) < 0.01,
+            $"simpletable без relcolwidth: исходные равные доли всех колонок и после выравнивания: {bareSimpleTable.GetAttribute("relcolwidth")}");
+
+        // Объединённая ячейка на две колонки: остаётся на месте, ширины выделенных колонок меняются, документ допустим.
+        var mergedWidthDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\">" +
+            "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"3*\"/>" +
+            "<colspec colname=\"c3\" colwidth=\"2*\"/><colspec colname=\"c4\" colwidth=\"4*\"/>" +
+            "<tbody><row><entry>a</entry><entry namest=\"c2\" nameend=\"c3\">bc</entry><entry>d</entry></row>" +
+            "<row><entry>x</entry><entry>y</entry><entry>z</entry><entry>w</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>");
+        var mergedWidthTable = mergedWidthDoc.Root.Descendants().Single(n => n.Name == "table");
+        var mergedBefore = mergedWidthDoc.Root.Descendants().Single(n => n.Name == "entry" && n.GetAttribute("namest") == "c2");
+        Check(TableColumnLayoutOperations.CanEqualize(mergedWidthTable, new CellRange(0, 0, 1, 2)),
+            "объединённая ячейка: выделение двух колонок можно выровнять");
+        Check(TableColumnLayoutOperations.Equalize(mergedWidthTable, new CellRange(0, 0, 1, 2)),
+            "объединённая ячейка: операция сообщила об изменении");
+        var mergedWidths = mergedWidthTable.Descendants().Where(n => n.Name == "colspec").Select(n => n.GetAttribute("colwidth")!).ToArray();
+        Check(Math.Abs(StarWeight(mergedWidths[1]) - 25) < 0.01 && Math.Abs(StarWeight(mergedWidths[2]) - 25) < 0.01 &&
+              mergedWidths[0] == "10*" && mergedWidths[3] == "40*",
+            $"объединённая ячейка: ширины колонок равны внутри выделения: {string.Join(" ", mergedWidths)}");
+        Check(ReferenceEquals(mergedBefore, mergedWidthTable.Descendants().Single(n => n.Name == "entry" && n.GetAttribute("namest") == "c2")) &&
+              mergedBefore.GetAttribute("nameend") == "c3" && mergedBefore.InnerText == "bc" &&
+              TableCellGrid.Of(mergedWidthTable) is { } mergedGrid && mergedGrid.CellOf(mergedBefore) is { ColSpan: 2 },
+            "объединённая ячейка осталась на месте и по-прежнему занимает две колонки");
+        Check(mergedWidthTable.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText)
+                  .SequenceEqual(new[] { "a", "bc", "d", "x", "y", "z", "w" }),
+            "объединённая ячейка: текст и порядок ячеек не изменились");
+        Check(ErrorCount(mergedWidthDoc) == 0, "документ с объединённой ячейкой после выравнивания допустим");
     }
 
     internal static void ValignTests()

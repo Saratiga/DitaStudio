@@ -5667,4 +5667,13 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_FootnoteCrossReferenceSaveFailed" xml:space="preserve">
     <value>Could not save the cross-reference target: {0}. The footnote was not inserted; fix the cause and click Insert again.</value>
   </data>
+  <data name="Author_EqualColumnWidths" xml:space="preserve">
+    <value>Equalize column widths</value>
+  </data>
+  <data name="Author_EqualColumnWidthsDone" xml:space="preserve">
+    <value>Selected columns now have equal widths.</value>
+  </data>
+  <data name="Msg_EqualTableColumns" xml:space="preserve">
+    <value>Equalizing table column widths</value>
+  </data>
 </root>
