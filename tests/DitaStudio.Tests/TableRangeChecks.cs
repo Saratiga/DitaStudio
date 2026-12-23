@@ -171,6 +171,10 @@ internal static partial class CoreChecks
         var outerCals = TableCellGrid.Of(outerTable);
         Check(outerCals is CellGrid && ReferenceEquals(outerCals.Table, outerTable) && outerCals.Rows == 1 && outerCals.Columns == 1,
             "внешняя CALS-таблица по-прежнему даёт свою CALS-сетку");
+        Check(CellGrid.Of(innerSimple) is null && CellGrid.Of(innerSimpleEntry) is null,
+            "CellGrid.Of не переходит от simpletable к внешней CALS-таблице");
+        Check(CellGrid.Of(outerTable) is { } outerByCals && ReferenceEquals(outerByCals.Table, outerTable),
+            "CellGrid.Of от внешней CALS-таблицы по-прежнему даёт её сетку");
     }
 
     internal static void ValignTests()

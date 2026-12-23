@@ -525,7 +525,7 @@ public sealed partial class AuthorView
                 e.Handled = true;
                 Deselect();
             }
-            else if (CellGrid.Of(_cellTable) is not null)
+            else if (TableCellGrid.Of(_cellTable) is CellGrid)
             {
                 if (e.Key is Key.Delete or Key.Back)
                 {

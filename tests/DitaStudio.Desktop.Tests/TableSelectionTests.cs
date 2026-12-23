@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Desktop.Authoring;
 using Xunit;
 
@@ -38,6 +39,14 @@ public sealed class TableSelectionTests
         "<row><entry>a</entry><entry>b</entry></row>" +
         "</tbody></tgroup></table></conbody></concept>";
 
+    private const string SimpleInsideCalsTopic =
+        "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+        "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody><row><entry>" +
+        "<simpletable><sthead><stentry>H1</stentry><stentry>H2</stentry></sthead>" +
+        "<strow><stentry>A</stentry><stentry>B</stentry></strow>" +
+        "<strow><stentry>C</stentry><stentry>D</stentry></strow></simpletable>" +
+        "</entry><entry>outer</entry></row></tbody></tgroup></table></conbody></concept>";
+
     private static (Window Window, AuthorView Author, DitaDocument Document) Show(string xml = SimpleTopic)
     {
         var document = DitaDocument.Parse(xml);
@@ -47,6 +56,17 @@ public sealed class TableSelectionTests
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return (window, author, document);
+    }
+
+    private static void AssertSimpleInsideCalsIntact(DitaDocument document)
+    {
+        var outerEntries = document.Root.Descendants().Where(n => n.Name == "entry" && n.Parent?.Name == "row").ToList();
+        Assert.Equal(2, outerEntries.Count);
+        Assert.Equal("outer", outerEntries[1].InnerText);
+        Assert.Contains(outerEntries[0].Descendants(), n => n.Name == "simpletable");
+        var simple = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.Equal(new[] { "H1", "H2", "A", "B", "C", "D" },
+            simple.Descendants().Where(n => n.Name == "stentry").Select(n => n.InnerText).ToArray());
     }
 
     [AvaloniaFact]
@@ -269,5 +289,148 @@ public sealed class TableSelectionTests
         }
 
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Keys_OnSimpletableInsideCals_AreNotIntercepted_AndClearCutDoNotTouchOuterEntry()
+    {
+        var (window, author, document) = Show(SimpleInsideCalsTopic);
+        var simple = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author.SelectCellRange(simple, new CellRange(0, 0, 0, 1), focus: true));
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(author.IsKeyboardFocusWithin);
+        Assert.Equal(new[] { "H1", "H2" }, author.SelectedCellEntries.Select(e => e.InnerText).ToArray());
+
+        var handled = new Dictionary<(Key Key, KeyModifiers Modifiers), bool>();
+        window.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key is Key.Delete or Key.Back or Key.C or Key.X or Key.V or Key.Escape)
+            {
+                handled[(e.Key, e.KeyModifiers)] = e.Handled;
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        var statuses = new List<string>();
+        author.StatusRequested += (_, message) => statuses.Add(message);
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+
+        foreach (var (key, modifiers, physical) in new[]
+                 {
+                     (Key.Delete, RawInputModifiers.None, PhysicalKey.Delete),
+                     (Key.Back, RawInputModifiers.None, PhysicalKey.Backspace),
+                     (Key.C, RawInputModifiers.Control, PhysicalKey.C),
+                     (Key.X, RawInputModifiers.Control, PhysicalKey.X),
+                     (Key.V, RawInputModifiers.Control, PhysicalKey.V)
+                 })
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        // Вложенная в CALS простая таблица не считается CALS: клавиши не перехвачены, внешняя ячейка цела.
+        foreach (var (key, modifiers) in new[]
+                 {
+                     (Key.Delete, KeyModifiers.None), (Key.Back, KeyModifiers.None), (Key.C, KeyModifiers.Control),
+                     (Key.X, KeyModifiers.Control), (Key.V, KeyModifiers.Control)
+                 })
+        {
+            Assert.True(handled.TryGetValue((key, modifiers), out var isHandled), $"{key} с {modifiers} дошла до окна");
+            Assert.False(isHandled, $"{key} с {modifiers} не должна перехватываться вложенной simpletable");
+        }
+
+        Assert.Empty(statuses);
+        Assert.Empty(undo);
+        AssertSimpleInsideCalsIntact(document);
+        Assert.Equal(new[] { "H1", "H2" }, author.SelectedCellEntries.Select(e => e.InnerText).ToArray());
+
+        // Прямые CALS-only вызовы поверхности тоже не должны попасть во внешнюю таблицу.
+        var before = document.ToXmlString();
+        Assert.False(author.Surface.ClearSelectedCells());
+        Assert.Null(author.Surface.CopySelectedCells(cut: false));
+        Assert.Null(author.Surface.CopySelectedCells(cut: true));
+        Assert.False(author.Surface.SetCellValign("middle"));
+        Assert.Null(author.Surface.SetCellBorders(BorderEdges.All));
+        Assert.Equal(before, document.ToXmlString());
+        AssertSimpleInsideCalsIntact(document);
+        Assert.Empty(undo);
+        Assert.Empty(statuses);
+
+        // Escape по-прежнему снимает выделение.
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(handled[(Key.Escape, KeyModifiers.None)]);
+        Assert.Null(author.SelectedCells);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CellMenu_OnSimpletableInsideCals_DisablesCalsOnlyActions_OuterCalsStillHasThem()
+    {
+        var (window, author, document) = Show(SimpleInsideCalsTopic);
+        var simple = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        var outer = document.Root.Descendants().Single(n => n.Name == "table");
+        Assert.True(author.SelectCellRange(simple, new CellRange(0, 0, 0, 1)));
+        var menu = author.BuildCellMenu();
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        MenuItem Item(string key) => items.First(i => (string?)i.Header == Loc.T(key));
+
+        foreach (var key in new[]
+                 {
+                     "Menu_TableName", "Author_MergeCells", "Menu_SplitCell", "Author_ClearContents",
+                     "Author_Align", "Author_Valign", "Menu_Borders"
+                 })
+        {
+            Assert.False(Item(key).IsEnabled, $"«{Loc.T(key)}» недоступно для вложенной simpletable");
+        }
+
+        Assert.True(Item("Menu_SelectRow").IsEnabled);
+        Assert.True(Item("Menu_SelectColumn").IsEnabled);
+        Assert.True(Item("Author_ClearSelection").IsEnabled);
+
+        // Программный щелчок по недоступной очистке не меняет внешнюю CALS-ячейку.
+        var before = document.ToXmlString();
+        var statuses = new List<string>();
+        author.StatusRequested += (_, message) => statuses.Add(message);
+        Item("Author_ClearContents").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        Assert.DoesNotContain(Loc.T("Author_CellContentsCleared"), statuses);
+        Assert.Equal(before, document.ToXmlString());
+        AssertSimpleInsideCalsIntact(document);
+
+        // Сама внешняя CALS-таблица остаётся CALS: её меню по-прежнему с CALS-пунктами.
+        Assert.True(author.SelectCellRange(outer, new CellRange(0, 0, 0, 1)));
+        var outerMenu = author.BuildCellMenu();
+        var outerItems = outerMenu.Items.OfType<MenuItem>().ToList();
+        foreach (var key in new[] { "Menu_TableName", "Author_ClearContents", "Author_Align", "Author_Valign", "Menu_Borders" })
+        {
+            Assert.True(outerItems.First(i => (string?)i.Header == Loc.T(key)).IsEnabled, $"«{Loc.T(key)}» доступно для внешней CALS");
+        }
+
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ToolbarAlignment_OnSimpletableMultiCellSelection_DoesNotAlignOnlyFirstCell()
+    {
+        // Обычная simpletable: диапазон из двух ячеек не должен выровнять только CurrentNode/первую ячейку.
+        var (window, author, document) = Show();
+        var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 0, 1)));
+        var before = document.ToXmlString();
+        Assert.False(author.Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, "align-center"));
+        Assert.Equal(before, document.ToXmlString());
+        window.Close();
+
+        // Вложенная в CALS simpletable: то же самое, и внешние entry не получают @align.
+        var (window2, author2, document2) = Show(SimpleInsideCalsTopic);
+        var simple = document2.Root.Descendants().Single(n => n.Name == "simpletable");
+        var outer = document2.Root.Descendants().Single(n => n.Name == "table");
+        Assert.True(author2.SelectCellRange(simple, new CellRange(0, 0, 0, 1)));
+        var before2 = document2.ToXmlString();
+        Assert.False(author2.Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, "align-center"));
+        Assert.Equal(before2, document2.ToXmlString());
+        Assert.All(outer.DescendantsAndSelf().Where(n => n.Name == "entry"), e => Assert.Null(e.GetAttribute("align")));
+        Assert.All(outer.DescendantsAndSelf().Where(n => n.Name == "entry"), e => Assert.Null(e.GetAttribute("outputclass")));
+        window2.Close();
     }
 }

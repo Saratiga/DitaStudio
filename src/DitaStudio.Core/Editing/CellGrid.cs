@@ -92,11 +92,11 @@ public sealed class CellGrid : ITableCellGrid
 
     public IReadOnlyList<GridCell> Cells { get; }
 
-    /// <summary>Сетка группы, в которой лежит узел (ячейка CALS, строка, <c>tgroup</c> или таблица — первая её группа); null — не CALS.</summary>
+    /// <summary>Сетка группы, в которой лежит узел (ячейка CALS, строка, <c>tgroup</c> или таблица — первая её группа);
+    /// null — не CALS. Границу ближайшей simpletable не пересекает: простая таблица в ячейке CALS — не CALS.</summary>
     public static CellGrid? Of(DitaNode node)
     {
-        var tgroup = node.Name == "tgroup" ? node : node.Closest("tgroup") ?? node.ElementChildren().FirstOrDefault(e => e.Name == "tgroup");
-        if (tgroup is null)
+        if (NearestTgroup(node) is not { } tgroup)
         {
             return null;
         }
@@ -104,6 +104,30 @@ public sealed class CellGrid : ITableCellGrid
         var layout = CalsBorders.PlaceLayout(tgroup);
         var cells = layout.Placed.Select(p => new GridCell(p.Entry, p.RowNode, p.R, p.C, p.ColSpan, p.RowSpan)).ToList();
         return new CellGrid(tgroup, layout.Rows.Count, layout.Columns, layout.Owner, cells);
+    }
+
+    /// <summary>Ближайший CALS-<c>tgroup</c> узла; null, если ближайшая таблица-владелец — simpletable/её специализация.</summary>
+    internal static DitaNode? NearestTgroup(DitaNode node)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (current.Name == "tgroup")
+            {
+                return current;
+            }
+
+            if (current.Name is "simpletable" or "properties" or "choicetable")
+            {
+                return null;
+            }
+
+            if (current.ElementChildren().FirstOrDefault(e => e.Name == "tgroup") is { } tgroup)
+            {
+                return tgroup;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Ячейка, занимающая место (<paramref name="row"/>, <paramref name="column"/>); null — места нет или оно пустое.</summary>

@@ -1196,16 +1196,25 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
-        // Выделены ячейки (прямоугольник): выравнивание — у всех сразу.
-        if (prefix == TextFormatting.AlignPrefix && CellSelection is { } selected && CellGrid.Of(selected.Table) is { } selectedGrid)
+        // Выделены ячейки (прямоугольник): выравнивание — у всех сразу. У simpletable диапазон не выравниваем:
+        // его блочное выравнивание работает через один блок, поэтому иначе изменилась бы только первая ячейка.
+        if (prefix == TextFormatting.AlignPrefix && CellSelection is { } selected && TableCellGrid.Of(selected.Table) is { } selectedShape)
         {
-            var cells = selectedGrid.CellsIn(selected.Range).Select(c => c.Entry).ToList();
-            FlushPendingEdits();
-            BeforeStructuralEdit(Loc.T("Msg_CellAlignment"));
-            TableRanges.SetAlign(cells, TextFormatting.Alignments.FirstOrDefault(a => a.Token == token).Css);
-            Changed(FirstEditable(cells[0]), selected.Table.Parent, selected.Table);
-            ReselectCells(selected.Table, selected.Range);
-            return true;
+            if (selectedShape is CellGrid selectedGrid)
+            {
+                var cells = selectedGrid.CellsIn(selected.Range).Select(c => c.Entry).ToList();
+                FlushPendingEdits();
+                BeforeStructuralEdit(Loc.T("Msg_CellAlignment"));
+                TableRanges.SetAlign(cells, TextFormatting.Alignments.FirstOrDefault(a => a.Token == token).Css);
+                Changed(FirstEditable(cells[0]), selected.Table.Parent, selected.Table);
+                ReselectCells(selected.Table, selected.Range);
+                return true;
+            }
+
+            if (selectedShape.CellsIn(selectedShape.Expand(selected.Range)).Count > 1)
+            {
+                return false; // simpletable: диапазон больше одной ячейки не выравниваем частично
+            }
         }
 
         var node = CurrentNode;

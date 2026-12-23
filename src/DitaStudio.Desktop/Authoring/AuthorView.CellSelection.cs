@@ -245,7 +245,7 @@ public sealed partial class AuthorView
     {
         var selection = SelectedCells;
         var grid = selection is { } s ? TableCellGrid.Of(s.Table) : null;
-        var cals = selection is { } c ? CellGrid.Of(c.Table) : null;
+        var cals = grid as CellGrid;
         var range = grid is not null && selection is { } sel ? grid.Expand(sel.Range) : default;
         var rows = grid is null ? 0 : range.Rows;
         var columns = grid is null ? 0 : range.Columns;

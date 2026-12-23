@@ -11,19 +11,13 @@ public static class TableCellGrid
     {
         for (var current = node; current is not null; current = current.Parent)
         {
-            if (current.Name == "tgroup")
-            {
-                return CellGrid.Of(current);
-            }
-
             if (current.Name is "simpletable" or "properties" or "choicetable")
             {
                 return SimpleCellGrid.Of(current);
             }
 
-            if (current.ElementChildren().FirstOrDefault(e => e.Name == "tgroup") is { } tgroup)
+            if (CellGrid.NearestTgroup(current) is { } tgroup)
             {
-                // CALS-таблица (в т.ч. специализация) — узел с дочерним tgroup; берём именно его tgroup, а не предка.
                 return CellGrid.Of(tgroup);
             }
         }
