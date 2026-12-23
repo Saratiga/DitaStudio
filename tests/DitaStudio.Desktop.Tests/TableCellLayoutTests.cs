@@ -8,6 +8,7 @@ using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Desktop.Authoring;
 using Xunit;
@@ -47,6 +48,19 @@ public sealed class TableCellLayoutTests
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return (window, author, document);
+    }
+
+    private static (Window Window, AuthorView Author, DitaDocument Document, UndoStack Undo) ShowWithUndo(string xml, double width = 640)
+    {
+        var document = DitaDocument.Parse(xml);
+        var undo = new UndoStack();
+        var author = new AuthorView();
+        author.BeforeStructuralEdit += (_, description) => undo.Push(document, description);
+        author.Load(document);
+        var window = new Window { Width = width, Height = 600, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (window, author, document, undo);
     }
 
     private static DitaNode FirstCell(DitaDocument document) =>
@@ -426,6 +440,157 @@ public sealed class TableCellLayoutTests
         var shortPixels = CopyPixels(shortFrame, region);
         Assert.True(longPixels.AsSpan().SequenceEqual(shortPixels),
             "длинное слово не рисуется в padding ячейки и поверх соседней колонки");
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StructuralCell_BackspaceMergingParagraphs_RebuiltEditorStaysSingleLine(bool simpleTable)
+    {
+        var (window, author, document, undo) = ShowWithUndo(Topic(simpleTable, $"<p>{LongWord}</p><p>Второй абзац</p>"));
+        var cell = FirstCell(document);
+        var firstParagraph = cell.FirstElement("p")!;
+        var secondParagraph = firstParagraph.NextSibling!;
+        var firstEditor = author.EditorFor(firstParagraph)!;
+        var secondEditor = author.EditorFor(secondParagraph)!;
+        Assert.False(firstEditor.WordWrap);
+        Assert.False(secondEditor.WordWrap);
+        Assert.Equal(1, VisualLineCount(firstEditor));
+        var twoParagraphHeight = CellBorderOf(firstEditor).Bounds.Height;
+
+        secondEditor.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+        Dispatcher.UIThread.RunJobs();
+
+        var merged = cell.FirstElement("p");
+        Assert.NotNull(merged);
+        Assert.Null(merged!.NextSibling);
+        Assert.Equal(LongWord + "Второй абзац", merged.InnerText);
+        var rebuilt = author.EditorFor(merged);
+        Assert.NotNull(rebuilt);
+        Assert.False(rebuilt!.WordWrap, "абзац, пересобранный слиянием, остаётся без переноса");
+        Assert.Equal(1, VisualLineCount(rebuilt));
+        var border = CellBorderOf(rebuilt);
+        var singleLineHeight = border.Bounds.Height;
+        Assert.True(singleLineHeight < twoParagraphHeight - 5,
+            $"после слияния осталась одна строка: {singleLineHeight:0.##} против {twoParagraphHeight:0.##}");
+
+        // Один короткий абзац в такой же ячейке — эталон высоты одной строки.
+        var (referenceWindow, referenceAuthor, referenceDocument) = Show(Topic(simpleTable, "<p>Коротко</p>"));
+        var referenceBorder = CellBorderOf(referenceAuthor.EditorFor(FirstCell(referenceDocument).FirstElement("p")!)!);
+        Assert.InRange(singleLineHeight, referenceBorder.Bounds.Height - 2, referenceBorder.Bounds.Height + 2);
+        referenceWindow.Close();
+
+        // Поведение сохраняется и после ввода в пересобранный редактор.
+        rebuilt.FocusEditor(rebuilt.Text.Length);
+        Dispatcher.UIThread.RunJobs();
+        window.KeyTextInput("!");
+        Dispatcher.UIThread.RunJobs();
+        rebuilt.Flush();
+        Assert.Equal(LongWord + "Второй абзац!", merged.InnerText);
+        Assert.Equal(1, VisualLineCount(rebuilt));
+        Assert.InRange(border.Bounds.Height, singleLineHeight - 2, singleLineHeight + 2);
+
+        // Отмена возвращает два абзаца — оба редактора снова без переноса и в одну строку.
+        Assert.True(undo.CanUndo);
+        Assert.True(undo.Undo(document));
+        author.Load(document);
+        Dispatcher.UIThread.RunJobs();
+        var restored = FirstCell(document).ElementChildren().Where(n => n.Name == "p").ToList();
+        Assert.Equal(2, restored.Count);
+        Assert.All(restored, paragraph =>
+        {
+            var editor = author.EditorFor(paragraph);
+            Assert.NotNull(editor);
+            Assert.False(editor!.WordWrap);
+            Assert.Equal(1, VisualLineCount(editor));
+        });
+        Assert.InRange(CellBorderOf(author.EditorFor(restored[0])!).Bounds.Height,
+            twoParagraphHeight - 2, twoParagraphHeight + 2);
+        window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StructuralCell_EnterSplittingParagraph_RebuiltEditorsStaySingleLine(bool simpleTable)
+    {
+        var (window, author, document, undo) = ShowWithUndo(Topic(simpleTable, $"<p>{LongWord}</p><p>Второй абзац</p>"));
+        var cell = FirstCell(document);
+        var firstEditor = author.EditorFor(cell.FirstElement("p")!)!;
+        var secondEditor = author.EditorFor(cell.FirstElement("p")!.NextSibling!)!;
+        Assert.False(firstEditor.WordWrap);
+        Assert.False(secondEditor.WordWrap);
+        Assert.Equal(1, VisualLineCount(firstEditor));
+        var twoParagraphHeight = CellBorderOf(firstEditor).Bounds.Height;
+
+        firstEditor.FocusEditor(5);
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Dispatcher.UIThread.RunJobs();
+
+        var paragraphs = cell.ElementChildren().Where(n => n.Name == "p").ToList();
+        Assert.Equal(3, paragraphs.Count);
+        Assert.Equal(LongWord[..5], paragraphs[0].InnerText);
+        Assert.Equal(LongWord[5..], paragraphs[1].InnerText);
+        Assert.Equal("Второй абзац", paragraphs[2].InnerText);
+        var editors = paragraphs.Select(p => author.EditorFor(p)).ToList();
+        Assert.All(editors, editor => Assert.NotNull(editor));
+        Assert.All(editors, editor =>
+        {
+            Assert.False(editor!.WordWrap, "абзац, пересобранный разделением, остаётся без переноса");
+            Assert.Equal(1, VisualLineCount(editor));
+        });
+
+        var border = CellBorderOf(author.EditorFor(paragraphs[1])!);
+        var (referenceWindow, referenceAuthor, referenceDocument) = Show(
+            Topic(simpleTable, "<p>Коротко</p><p>Второй абзац</p><p>Третий абзац</p>"));
+        var referenceBorder = CellBorderOf(referenceAuthor.EditorFor(FirstCell(referenceDocument).FirstElement("p")!)!);
+        Assert.InRange(border.Bounds.Height, referenceBorder.Bounds.Height - 2, referenceBorder.Bounds.Height + 2);
+        referenceWindow.Close();
+        Assert.True(border.Bounds.Height > twoParagraphHeight + 5, "после разделения добавилась одна строка, а не несколько");
+
+        Assert.True(undo.CanUndo);
+        Assert.True(undo.Undo(document));
+        author.Load(document);
+        Dispatcher.UIThread.RunJobs();
+        var restored = FirstCell(document).ElementChildren().Where(n => n.Name == "p").ToList();
+        Assert.Equal(2, restored.Count);
+        Assert.All(restored, paragraph =>
+        {
+            var editor = author.EditorFor(paragraph);
+            Assert.NotNull(editor);
+            Assert.False(editor!.WordWrap);
+            Assert.Equal(1, VisualLineCount(editor));
+        });
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void DirectTextCell_EnterSplit_RebuiltParagraphEditorsStaySingleLine()
+    {
+        var (window, author, document) = Show(Topic(false, LongWord));
+        var cell = FirstCell(document);
+        var editor = author.EditorFor(cell)!;
+        Assert.False(editor.WordWrap);
+        editor.FocusEditor(5);
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Dispatcher.UIThread.RunJobs();
+
+        var paragraphs = cell.ElementChildren().Where(n => n.Name == "p").ToList();
+        Assert.Equal(2, paragraphs.Count);
+        Assert.Equal(LongWord[..5], paragraphs[0].InnerText);
+        Assert.Equal(LongWord[5..], paragraphs[1].InnerText);
+        Assert.All(paragraphs, paragraph =>
+        {
+            var rebuilt = author.EditorFor(paragraph);
+            Assert.NotNull(rebuilt);
+            Assert.False(rebuilt!.WordWrap, "новый абзац ячейки, созданный при разделении, не переносит текст");
+            Assert.Equal(1, VisualLineCount(rebuilt));
+        });
+        window.Close();
     }
 
     private static byte[] CopyPixels(WriteableBitmap frame, PixelRect region)

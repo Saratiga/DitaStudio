@@ -442,6 +442,16 @@ public sealed partial class AuthorView
     {
         var node = content.Node;
         var editor = new BlockEditor(content, Spelling);
+        // Редакторы, созданные для ячейки таблицы (включая пересобранные частично абзацы и
+        // списки внутри неё), живут в одну строку: без автопереноса, а продолжение длинной
+        // строки доступно курсору горизонтальной прокруткой редактора. Текст сноски правится
+        // в панели «Сноски» внизу топика, а не в ячейке, поэтому он по-прежнему переносится.
+        if (node.Name != "fn" && TableCommands.CellOf(node) is not null)
+        {
+            editor.WordWrap = false;
+            editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        }
+
         if (node.Name == "fn")
         {
             // Подсказка — фон BlockEditor, а не текст fn (нижняя область и будущее окно).
