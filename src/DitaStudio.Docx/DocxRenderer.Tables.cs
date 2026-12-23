@@ -107,20 +107,24 @@ public sealed partial class DocxRenderer
         var pending = new List<PendingSpan>();
 
         var thead = tgroup.FirstElement("thead");
+        var tbody = tgroup.FirstElement("tbody");
+        var headerRows = thead?.ElementChildren().Where(e => e.Name == "row").ToList() ?? new List<DitaNode>();
+        var bodyRows = tbody?.ElementChildren().Where(e => e.Name == "row").ToList() ?? new List<DitaNode>();
+        var allRows = headerRows.Concat(bodyRows).ToList();
+        var includedRows = allRows.Select(Include).ToList(); // Include(row) — ровно один раз на строку
         if (thead is not null)
         {
-            foreach (var row in thead.ElementChildren().Where(e => e.Name == "row"))
+            for (var i = 0; i < headerRows.Count; i++)
             {
-                AppendTableRow(table, row, colNames, numCols, pending, isHeader: true, allowRowSplit);
+                AppendTableRow(table, headerRows[i], colNames, numCols, pending, includedRows, i, isHeader: true, allowRowSplit);
             }
         }
 
-        var tbody = tgroup.FirstElement("tbody");
         if (tbody is not null)
         {
-            foreach (var row in tbody.ElementChildren().Where(e => e.Name == "row"))
+            for (var i = 0; i < bodyRows.Count; i++)
             {
-                AppendTableRow(table, row, colNames, numCols, pending, isHeader: false, allowRowSplit);
+                AppendTableRow(table, bodyRows[i], colNames, numCols, pending, includedRows, headerRows.Count + i, isHeader: false, allowRowSplit);
             }
         }
 
@@ -132,33 +136,38 @@ public sealed partial class DocxRenderer
         tgroup.ElementChildren().Where(e => e.Name is "thead" or "tbody")
             .SelectMany(section => section.ElementChildren().Where(r => r.Name == "row"));
 
-    /// <summary>Вертикальное объединение из morerows: колонки [Start, End] и сколько ещё строк покрыть.</summary>
-    private readonly record struct PendingSpan(int Start, int End, int Remaining);
+    /// <summary>Вертикальное объединение из morerows: колонки [Start, End], сколько ещё строк покрыть и
+    /// можно ли продолжать vMerge (false — после исключённой строки колонки резервируются только плейсхолдерами).</summary>
+    private readonly record struct PendingSpan(int Start, int End, int Remaining, bool Merge);
 
     /// <summary>
-    /// Строка CALS в таблицу Word. Исключённая по product строка не выводится и не участвует в геометрии —
-    /// так же, как её нет в HTML-таблице: действующие rowspan продолжают покрывать следующие видимые строки.
+    /// Строка CALS в таблицу Word. Исключённая по product строка не выводится, но её геометрия важна:
+    /// свои morerows она резервирует колонками-плейсхолдерами для следующих видимых строк, а действующие
+    /// span прошлых строк «взрослеют» и перестают продолжать vMerge (разрыв на исключённой строке).
     /// </summary>
     private void AppendTableRow(W.Table table, DitaNode row, Dictionary<string, int> colNames, int numCols,
-        List<PendingSpan> pending, bool isHeader, bool allowRowSplit)
+        List<PendingSpan> pending, IReadOnlyList<bool> includedRows, int rowIndex, bool isHeader, bool allowRowSplit)
     {
-        if (!Include(row))
+        var included = includedRows[rowIndex];
+        if (!included)
         {
-            return; // строка исключена целиком и в раскладке не участвует
+            PlaceRow(row, colNames, numCols, pending, out var skippedSpans);
+            AdvanceSpans(pending, skippedSpans, rowIncluded: false);
+            return; // сама строка в документ не выводится
         }
 
-        table.Append(RenderTableRow(row, colNames, numCols, pending, isHeader, allowRowSplit));
+        table.Append(RenderTableRow(row, colNames, numCols, pending, includedRows, rowIndex, isHeader, allowRowSplit));
     }
 
     /// <summary>Раскладка ячеек строки по колонкам с учётом вертикальных объединений прошлых строк.</summary>
-    private static List<(int Col, int Span, DitaNode? Entry)> PlaceRow(
+    private static List<(int Col, int Span, DitaNode? Entry, bool Merge)> PlaceRow(
         DitaNode row, Dictionary<string, int> colNames, int numCols, IReadOnlyList<PendingSpan> pending,
         out List<(DitaNode Entry, int Start, int End)> newSpans)
     {
-        var placements = new List<(int Col, int Span, DitaNode? Entry)>();
+        var placements = new List<(int Col, int Span, DitaNode? Entry, bool Merge)>();
         foreach (var p in pending)
         {
-            placements.Add((p.Start, p.End - p.Start + 1, null));
+            placements.Add((p.Start, p.End - p.Start + 1, null, p.Merge));
         }
 
         newSpans = new List<(DitaNode Entry, int Start, int End)>();
@@ -183,7 +192,7 @@ public sealed partial class DocxRenderer
                 end = e2;
             }
 
-            placements.Add((start, end - start + 1, entry));
+            placements.Add((start, end - start + 1, entry, true));
             cursor = end + 1;
 
             if (int.TryParse(entry.GetAttribute("morerows"), out var more) && more > 0)
@@ -196,8 +205,12 @@ public sealed partial class DocxRenderer
         return placements;
     }
 
-    /// <summary>Сдвиг вертикальных объединений на одну строку: покрыть оставшиеся и добавить новые morerows.</summary>
-    private static void AdvanceSpans(List<PendingSpan> pending, List<(DitaNode Entry, int Start, int End)> newSpans)
+    /// <summary>
+    /// Сдвиг вертикальных объединений на одну строку: покрыть оставшиеся, добавить новые morerows.
+    /// В excluded-строке действующие span «взрослеют» (уменьшают Remaining) и теряют Merge — их колонки
+    /// дальше резервируются пустыми плейсхолдерами без vMerge. Новые span исключённой строки тоже без Merge.
+    /// </summary>
+    private static void AdvanceSpans(List<PendingSpan> pending, List<(DitaNode Entry, int Start, int End)> newSpans, bool rowIncluded)
     {
         for (var i = pending.Count - 1; i >= 0; i--)
         {
@@ -208,19 +221,34 @@ public sealed partial class DocxRenderer
             }
             else
             {
-                pending[i] = p with { Remaining = p.Remaining - 1 };
+                pending[i] = p with { Remaining = p.Remaining - 1, Merge = p.Merge && rowIncluded };
             }
         }
 
         foreach (var (entry, start, end) in newSpans)
         {
             int.TryParse(entry.GetAttribute("morerows"), out var more);
-            pending.Add(new PendingSpan(start, end, more));
+            pending.Add(new PendingSpan(start, end, more, rowIncluded));
         }
     }
 
+    private static int MorerowsOf(DitaNode entry) =>
+        int.TryParse(entry.GetAttribute("morerows"), out var more) && more > 0 ? more : 0;
+
+    /// <summary>Действующий vMerge/rowspan исходной ячейки: только до первой исключённой строки (и не дальше morerows).</summary>
+    private static int EffectiveRowspan(int rowIndex, int morerows, IReadOnlyList<bool> includedRows)
+    {
+        var span = 1;
+        for (var i = rowIndex + 1; i < includedRows.Count && i <= rowIndex + morerows && includedRows[i]; i++)
+        {
+            span++;
+        }
+
+        return span;
+    }
+
     private W.TableRow RenderTableRow(DitaNode row, Dictionary<string, int> colNames, int numCols,
-        List<PendingSpan> pending, bool isHeader, bool allowRowSplit)
+        List<PendingSpan> pending, IReadOnlyList<bool> includedRows, int rowIndex, bool isHeader, bool allowRowSplit)
     {
         var placements = PlaceRow(row, colNames, numCols, pending, out var newSpans);
 
@@ -234,27 +262,34 @@ public sealed partial class DocxRenderer
         {
             if (placement.Entry is null)
             {
-                tr.Append(ContinuationCell(placement.Col, placement.Span));
-            }
-            else if (!Include(placement.Entry))
-            {
-                // Ячейка исключена по product: пустая ячейка той же геометрии, чтобы gridSpan и
-                // вертикальные объединения соседних (в том числе видимых) ячеек не поехали.
-                var isSpanStart = newSpans.Any(sp => ReferenceEquals(sp.Entry, placement.Entry));
-                tr.Append(PlaceholderCell(placement.Col, placement.Span, isSpanStart ? W.MergedCellValues.Restart : null));
+                tr.Append(placement.Merge
+                    ? ContinuationCell(placement.Col, placement.Span)
+                    : PlaceholderCell(placement.Col, placement.Span, merge: null));
             }
             else
             {
-                var isSpanStart = newSpans.Any(sp => ReferenceEquals(sp.Entry, placement.Entry));
-                tr.Append(RealCell(placement.Entry, placement.Col, placement.Span, isSpanStart, isHeader));
+                // vMerge restart — только если span реально продолжается на следующую включённую строку:
+                // исключённая строка-продолжение обрывает объединение (и rowspan в HTML).
+                var isOriginSpan = newSpans.Any(sp => ReferenceEquals(sp.Entry, placement.Entry));
+                var isSpanStart = isOriginSpan && EffectiveRowspan(rowIndex, MorerowsOf(placement.Entry), includedRows) > 1;
+                if (!Include(placement.Entry))
+                {
+                    // Ячейка исключена по product: пустая ячейка той же геометрии, чтобы gridSpan и
+                    // вертикальные объединения соседних (в том числе видимых) ячеек не поехали.
+                    tr.Append(PlaceholderCell(placement.Col, placement.Span, isSpanStart ? W.MergedCellValues.Restart : null));
+                }
+                else
+                {
+                    tr.Append(RealCell(placement.Entry, placement.Col, placement.Span, isSpanStart, isHeader));
+                }
             }
         }
 
-        AdvanceSpans(pending, newSpans);
+        AdvanceSpans(pending, newSpans, rowIncluded: true);
         return tr;
     }
 
-    private static int NextFreeColumn(int from, List<(int Col, int Span, DitaNode? Entry)> placements, int numCols)
+    private static int NextFreeColumn(int from, List<(int Col, int Span, DitaNode? Entry, bool Merge)> placements, int numCols)
     {
         var col = from;
         while (col < numCols && placements.Any(p => col >= p.Col && col < p.Col + p.Span))
