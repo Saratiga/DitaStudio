@@ -1004,6 +1004,30 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return wrapper;
     }
 
+    /// <summary>
+    /// Переназначает выделенные соседние блоки в допустимый блочный тип одним снимком отмены.
+    /// null — проверка не прошла: документ, история и <see cref="DitaDocument.IsDirty"/> не меняются.
+    /// Непустой результат — новые/переназначенные блоки для выделения.
+    /// </summary>
+    public IReadOnlyList<DitaNode>? RetagBlocks(BlockSpan span, string targetName)
+    {
+        if (Document is null)
+        {
+            return null;
+        }
+
+        FlushPendingEdits();
+        if (BlockRetag.Prepare(span, targetName) is not { } plan)
+        {
+            return null;
+        }
+
+        BeforeStructuralEdit(Loc.T("Msg_RetagBlocks0", targetName));
+        var result = BlockRetag.Apply(Document, plan);
+        Changed(FirstEditable(result[0]), plan.Span.Parent, result.ToArray());
+        return result;
+    }
+
     public bool MoveCurrent(bool up)
     {
         if (Document is null || CurrentNode is null)
