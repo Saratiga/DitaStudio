@@ -2,5 +2,5 @@
 <!DOCTYPE glossentry PUBLIC "-//OASIS//DTD DITA Glossary Entry//EN" "glossentry.dtd">
 <glossentry id="shortdesc" xml:lang="ru-RU">
   <glossterm>краткое описание</glossterm>
-  <glossdef>Одно-два предложения о сути топика сразу под заголовком (элемент shortdesc). Показывается в подсказках ссылок и результатах поиска.</glossdef>
+  <glossdef>Одно-два предложения о сути топика сразу под заголовком (элемент shortdesc). Показывается в подсказках ссылок и результатах поиска, а при наведении на строку топика — в дереве вкладки «Карта» и оглавлении «Автора».</glossdef>
 </glossentry>
