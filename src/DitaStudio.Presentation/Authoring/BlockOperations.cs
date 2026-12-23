@@ -1,5 +1,6 @@
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
 
 namespace DitaStudio.Presentation.Authoring;
@@ -17,16 +18,28 @@ public static class BlockOperations
     /// атрибуты предыдущего (id, оформление, условия) не копируются. Null — второй такой элемент здесь
     /// не допускается контент-моделью.
     /// </summary>
-    public static DitaNode? SplitBlock(DitaNode block, int offset) => SplitBlock(InlineContent.FromNode(block), offset);
+    public static DitaNode? SplitBlock(DitaNode block, int offset, DitaDocument? document = null) =>
+        SplitBlock(InlineContent.FromNode(block), offset, document);
 
     /// <summary>
     /// То же для участка смешанного содержимого: хвост участка и вложенные блоки после него
     /// переходят в новый элемент (Enter в тексте пункта перед вложенным списком уносит список
     /// в новый пункт вместе с хвостом).
     /// </summary>
-    public static DitaNode? SplitBlock(InlineContent segment, int offset)
+    public static DitaNode? SplitBlock(InlineContent segment, int offset, DitaDocument? document = null)
     {
         var block = segment.Node;
+
+        DitaNode Finish(DitaNode created)
+        {
+            if (document is not null)
+            {
+                ParagraphFormatting.WithDocumentDefault(document, created, block);
+            }
+
+            return created;
+        }
+
         if (InsertionPlanner.NextListItem(block) is { } next)
         {
             var tail = DitaNode.Element("p");
@@ -38,7 +51,7 @@ public static class BlockOperations
             var newItem = DitaNode.Element("li");
             newItem.Add(tail);
             next.Parent.Insert(EditCommands.ChildIndexForElementIndex(next.Parent, next.ElementIndex), newItem);
-            return tail;
+            return Finish(tail);
         }
 
         if (block.Parent is not { } parent ||
@@ -54,7 +67,7 @@ public static class BlockOperations
             // Enter в самом конце текста, за которым идут вложенные блоки (подсписок пункта): новый пункт — пустой сосед на том же
             // уровне, а вложенные блоки остаются в прежнем пункте — список продолжается своим уровнем, а не «уезжает» в новый.
             parent.Insert(parent.IndexOf(block) + 1, created);
-            return created;
+            return Finish(created);
         }
 
         if (!segment.SplitInto(offset, created))
@@ -63,7 +76,7 @@ public static class BlockOperations
         }
 
         parent.Insert(parent.IndexOf(block) + 1, created);
-        return created;
+        return Finish(created);
     }
 
     /// <summary>

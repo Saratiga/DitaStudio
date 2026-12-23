@@ -428,6 +428,7 @@ public sealed partial class AuthorView
             return;
         }
 
+        ParagraphFormatting.WithDocumentDefaults(Document!, new[] { created }, anchor);
         Modified();
         var focus = created.DescendantsAndSelf().FirstOrDefault(n => n.Kind == NodeKind.Element &&
             DitaCatalog.Default.Get(n.Name) is { IsMixed: true }) ?? created;
@@ -456,6 +457,7 @@ public sealed partial class AuthorView
             return;
         }
 
+        ParagraphFormatting.WithDocumentDefaults(Document!, new[] { created }, CurrentNode);
         Modified();
         var focus = created.DescendantsAndSelf().FirstOrDefault(n => n.Kind == NodeKind.Element && DitaCatalog.Default.Get(n.Name) is { IsMixed: true }) ?? created;
         RebuildAround(cell, focus);
@@ -478,6 +480,7 @@ public sealed partial class AuthorView
                 return true;
             }
 
+            ParagraphFormatting.WithDocumentDefault(Document!, appended);
             Modified();
             RebuildAround(cell, appended);
             return true;
@@ -499,6 +502,7 @@ public sealed partial class AuthorView
 
         cell.Add(head);
         cell.Add(tail);
+        ParagraphFormatting.WithDocumentDefaults(Document!, new[] { head, tail });
         Modified();
         RebuildAround(cell, tail);
         return true;
@@ -537,7 +541,7 @@ public sealed partial class AuthorView
         }
 
         BeforeStructuralEdit?.Invoke(this, Loc.T("Author_SplitBlock"));
-        if (BlockOperations.SplitBlock(editor.Content, caretOffset) is not { } created)
+        if (BlockOperations.SplitBlock(editor.Content, caretOffset, Document) is not { } created)
         {
             return false;
         }

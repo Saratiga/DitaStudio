@@ -14,7 +14,7 @@ namespace DitaStudio.Presentation.ViewModels;
 /// <summary>Строит узел CALS-таблицы DITA по параметрам диалога «Вставить таблицу».</summary>
 public static class TableNodeBuilder
 {
-    public static DitaNode Build(TableResult options)
+    public static DitaNode Build(TableResult options, DitaDocument? document = null, DitaNode? anchor = null)
     {
         var table = DitaNode.Element("table");
         if (!string.IsNullOrWhiteSpace(options.Title))
@@ -22,6 +22,11 @@ public static class TableNodeBuilder
             var title = DitaNode.Element("title");
             title.SetText(options.Title);
             table.Add(title);
+            if (document is not null)
+            {
+                ParagraphFormatting.WithDocumentDefault(document, title,
+                    anchor is { Name: "p" or "title" } ? anchor : null);
+            }
         }
 
         var tgroup = DitaNode.Element("tgroup");

@@ -15,6 +15,8 @@ public static class ParagraphFormatting
     public const string IndentLeftPrefix = "indent-left-";
     public const string IndentRightPrefix = "indent-right-";
     public const string FirstLinePrefix = "first-line-";
+    public const double FirstLine15Pt = 1.5;
+    public const string FirstLine15Token = "first-line-1_5";
     public const string SpaceBeforePrefix = "space-before-";
     public const string SpaceAfterPrefix = "space-after-";
     public const string LineHeightPrefix = "line-height-";
@@ -38,6 +40,204 @@ public static class ParagraphFormatting
     public static double? IndentLeftOf(DitaNode node) => Of(node, IndentLeftPrefix);
     public static double? IndentRightOf(DitaNode node) => Of(node, IndentRightPrefix);
     public static double? FirstLineOf(DitaNode node) => Of(node, FirstLinePrefix);
+
+    private static IEnumerable<string> OutputTokens(DitaNode node) =>
+        (node.GetAttribute("outputclass") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    private static string? FirstLineTokenOf(DitaNode node) =>
+        FirstLineOf(node) is { } value ? MakeToken(FirstLinePrefix, value) : null;
+
+    private static bool HasOnlyFirstLine(DitaNode node, string token)
+    {
+        var own = OutputTokens(node).Where(t => t.StartsWith(FirstLinePrefix, StringComparison.Ordinal)).ToList();
+        return own.Count == 1 && own[0] == token;
+    }
+
+    private static string FirstLineTokenFor(double points)
+    {
+        if (points < 0 || double.IsNaN(points) || double.IsInfinity(points))
+        {
+            throw new ArgumentOutOfRangeException(nameof(points), points, "Отступ первой строки должен быть неотрицательным.");
+        }
+
+        return MakeToken(FirstLinePrefix, points);
+    }
+
+    public static IReadOnlyList<DitaNode> FirstLineTargets(DitaDocument document, double points)
+    {
+        var token = FirstLineTokenFor(points);
+        return document.Root.DescendantsAndSelf()
+            .Where(n => n.Kind == NodeKind.Element && (n.Name == "p" || n.Name == "title") &&
+                        !HasOnlyFirstLine(n, token))
+            .ToList();
+    }
+
+    public static bool ApplyFirstLineToAll(DitaDocument document, double points)
+    {
+        var token = FirstLineTokenFor(points);
+        var targets = FirstLineTargets(document, points);
+        foreach (var node in targets)
+        {
+            TextFormatting.SetToken(node, FirstLinePrefix, token);
+        }
+
+        return targets.Count > 0;
+    }
+
+    /// <summary>
+    /// Новый <c>p</c>/<c>title</c> получает first-line-* документа: единое значение всех существующих
+    /// p/title, иначе — значение явного якоря или ближайшего существующего соседа. Узел уже должен
+    /// быть подключён к окончательному родителю. true — токен цели изменён.
+    /// </summary>
+    public static bool WithDocumentDefault(DitaDocument document, DitaNode newNode, DitaNode? anchor = null)
+    {
+        if (newNode.Kind != NodeKind.Element || newNode.Name is not ("p" or "title"))
+        {
+            return false;
+        }
+
+        return WithDocumentDefaults(document, new[] { newNode }, anchor, includeSubtree: false) > 0;
+    }
+
+    /// <summary>То же для новых корней и всех их потомков p/title; снимок существующих берётся один раз до записи.</summary>
+    public static int WithDocumentDefaults(DitaDocument document, IReadOnlyList<DitaNode> newRoots,
+        DitaNode? anchor = null) =>
+        WithDocumentDefaults(document, newRoots, anchor, includeSubtree: true);
+
+    private static int WithDocumentDefaults(DitaDocument document, IReadOnlyList<DitaNode> newRoots,
+        DitaNode? anchor, bool includeSubtree)
+    {
+        var roots = newRoots.Where(n => n is not null).Distinct<DitaNode>(ReferenceEqualityComparer.Instance).ToList();
+        if (roots.Count == 0)
+        {
+            return 0;
+        }
+
+        var newNodes = new HashSet<DitaNode>(ReferenceEqualityComparer.Instance);
+        var targets = new List<DitaNode>();
+        var seen = new HashSet<DitaNode>(ReferenceEqualityComparer.Instance);
+        foreach (var root in roots)
+        {
+            foreach (var node in includeSubtree ? root.DescendantsAndSelf() : new[] { root })
+            {
+                newNodes.Add(node);
+                if (node.Kind == NodeKind.Element && (node.Name == "p" || node.Name == "title") && seen.Add(node))
+                {
+                    targets.Add(node);
+                }
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return 0;
+        }
+
+        var old = document.Root.DescendantsAndSelf()
+            .Where(n => n.Kind == NodeKind.Element && (n.Name == "p" || n.Name == "title") &&
+                        !newNodes.Contains(n))
+            .ToList();
+        var oldTokens = old.Select(FirstLineTokenOf).ToList();
+        var uniform = oldTokens.Count > 0 && oldTokens.Skip(1).All(t => string.Equals(t, oldTokens[0], StringComparison.Ordinal));
+        var explicitAnchor = anchor is not null && anchor.Kind == NodeKind.Element &&
+                             (anchor.Name == "p" || anchor.Name == "title") && !newNodes.Contains(anchor) ? anchor : null;
+        Dictionary<DitaNode, int>? positions = null;
+        if (!uniform)
+        {
+            positions = new Dictionary<DitaNode, int>(ReferenceEqualityComparer.Instance);
+            var index = 0;
+            foreach (var node in document.Root.DescendantsAndSelf())
+            {
+                positions[node] = index++;
+            }
+        }
+
+        var changed = 0;
+        foreach (var target in targets)
+        {
+            string? token;
+            if (uniform)
+            {
+                token = oldTokens[0];
+            }
+            else if (explicitAnchor is not null)
+            {
+                token = FirstLineTokenOf(explicitAnchor);
+            }
+            else if (positions is not null && positions.TryGetValue(target, out var position))
+            {
+                DitaNode? before = null;
+                DitaNode? after = null;
+                foreach (var candidate in old)
+                {
+                    if (!positions.TryGetValue(candidate, out var candidatePosition))
+                    {
+                        continue;
+                    }
+
+                    if (candidatePosition < position)
+                    {
+                        before = candidate;
+                    }
+                    else if (candidatePosition > position)
+                    {
+                        after = candidate;
+                        break;
+                    }
+                }
+
+                token = (before ?? after) is { } neighbor ? FirstLineTokenOf(neighbor) : null;
+            }
+            else
+            {
+                token = null;
+            }
+
+            if (token is null || HasOnlyFirstLine(target, token))
+            {
+                continue;
+            }
+
+            if (TextFormatting.SetToken(target, FirstLinePrefix, token))
+            {
+                changed++;
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Переназначение элемента в <c>p</c>/<c>title</c> (retag): берётся только единое непустое
+    /// значение остальных p/title документа, без якоря и соседей. true — токен элемента изменён.
+    /// </summary>
+    public static bool ApplyDocumentDefaultToRetagged(DitaDocument document, DitaNode node)
+    {
+        if (node.Kind != NodeKind.Element || node.Name is not ("p" or "title"))
+        {
+            return false;
+        }
+
+        var others = document.Root.DescendantsAndSelf()
+            .Where(n => n.Kind == NodeKind.Element && (n.Name == "p" || n.Name == "title") &&
+                        !ReferenceEquals(n, node))
+            .ToList();
+        if (others.Count == 0)
+        {
+            return false;
+        }
+
+        var tokens = others.Select(FirstLineTokenOf).ToList();
+        var token = tokens[0];
+        if (token is null || tokens.Skip(1).Any(t => !string.Equals(t, token, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        return !HasOnlyFirstLine(node, token) &&
+               TextFormatting.SetToken(node, FirstLinePrefix, token);
+    }
+
     public static double? SpaceBeforeOf(DitaNode node) => Of(node, SpaceBeforePrefix);
     public static double? SpaceAfterOf(DitaNode node) => Of(node, SpaceAfterPrefix);
     public static double? LineHeightOf(DitaNode node) => Of(node, LineHeightPrefix);

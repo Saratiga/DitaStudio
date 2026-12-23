@@ -31,7 +31,7 @@ public partial class InsertViewModel
             return;
         }
 
-        var table = TableNodeBuilder.Build(options);
+        var table = TableNodeBuilder.Build(options, pane.Document, node);
         if (!pane.Author.InsertBlock(table))
         {
             _shell.StatusText = Loc.T("Msg_ATableCannotBeInsertedHere");

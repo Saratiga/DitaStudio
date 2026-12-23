@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
 using DitaStudio.Core.Localization;
 
@@ -271,12 +272,14 @@ public sealed partial class AuthorView
         }
 
         ClearInsertPoint();
+        var anchor = CurrentNode;
         BeforeStructuralEdit?.Invoke(this, Loc.T("Author_Insert0", element));
         if (EditCommands.InsertInto(point.Parent, element, point.Index) is not { } created)
         {
             return false;
         }
 
+        ParagraphFormatting.WithDocumentDefaults(Document!, new[] { created }, anchor);
         Modified();
         var focus = created.DescendantsAndSelf().FirstOrDefault(n => n.Kind == NodeKind.Element && DitaCatalog.Default.Get(n.Name) is { IsMixed: true }) ?? created;
         // Курсор ставится после перестройки (отложенно) — сразу за набранным текстом.
