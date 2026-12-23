@@ -268,4 +268,16 @@ public abstract partial class AuthorSurfaceBase
         ReselectCells(grid.Table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
         return true;
     }
+
+    /// <summary>Выделено больше одной ячейки simpletable (не CALS): форматирование блока идёт через один CurrentNode
+    /// и затронуло бы только первую выбранную ячейку.</summary>
+    protected bool IsMultiCellSimpleSelection()
+    {
+        if (CellSelection is not { } selected || TableCellGrid.Of(selected.Table) is not SimpleCellGrid grid)
+        {
+            return false;
+        }
+
+        return grid.CellsIn(grid.Expand(selected.Range)).Count > 1;
+    }
 }

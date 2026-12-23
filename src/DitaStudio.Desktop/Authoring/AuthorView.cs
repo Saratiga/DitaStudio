@@ -914,7 +914,7 @@ public sealed partial class AuthorView : UserControl
 
         public override bool ToggleCurrentInline(string element)
         {
-            if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor || editor.ToggleMode(element) is not { } unwrap)
+            if (CurrentNode is null || IsMultiCellSimpleSelection() || _view.ActiveEditorFor(CurrentNode) is not { } editor || editor.ToggleMode(element) is not { } unwrap)
             {
                 return false;
             }
@@ -985,7 +985,7 @@ public sealed partial class AuthorView : UserControl
 
         public override bool WrapCurrentInline(string element)
         {
-            if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor)
+            if (CurrentNode is null || IsMultiCellSimpleSelection() || _view.ActiveEditorFor(CurrentNode) is not { } editor)
             {
                 return false;
             }
@@ -997,7 +997,7 @@ public sealed partial class AuthorView : UserControl
 
         public override bool ApplyTextFormat(string prefix, string? token)
         {
-            if (CurrentNode is null)
+            if (CurrentNode is null || IsMultiCellSimpleSelection())
             {
                 return false;
             }

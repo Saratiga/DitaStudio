@@ -433,4 +433,96 @@ public sealed class TableSelectionTests
         Assert.All(outer.DescendantsAndSelf().Where(n => n.Name == "entry"), e => Assert.Null(e.GetAttribute("outputclass")));
         window2.Close();
     }
+
+    [AvaloniaFact]
+    public void ParagraphSettingsAlignment_OnSimpletableMultiCellSelection_DoesNotPartiallyFormat()
+    {
+        // Обычная simpletable: «Параметры абзаца» (SetBlockFormats) не меняют только первую ячейку диапазона.
+        var (window, author, document) = Show();
+        var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 0, 1)));
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        var before = document.ToXmlString();
+        Assert.False(author.Surface.SetBlockFormats(new[] { (TextFormatting.AlignPrefix, "align-center") }));
+        Assert.Equal(before, document.ToXmlString());
+        Assert.Empty(undo);
+        // Тот же отказ и для набора групп, как их передаёт ParagraphSettings (выравнивание + отступ).
+        Assert.False(author.Surface.SetBlockFormats(new[]
+        {
+            (TextFormatting.AlignPrefix, "align-center"),
+            (ParagraphFormatting.IndentLeftPrefix, "indent-left-20")
+        }));
+        Assert.Equal(before, document.ToXmlString());
+        Assert.Empty(undo);
+        window.Close();
+
+        // Вложенная в CALS simpletable: ни её первая ячейка, ни внешние entry не меняются.
+        var (window2, author2, document2) = Show(SimpleInsideCalsTopic);
+        var simple = document2.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author2.SelectCellRange(simple, new CellRange(0, 0, 0, 1)));
+        var undo2 = new List<string>();
+        author2.BeforeStructuralEdit += (_, description) => undo2.Add(description);
+        var before2 = document2.ToXmlString();
+        Assert.False(author2.Surface.SetBlockFormats(new[] { (TextFormatting.AlignPrefix, "align-center") }));
+        Assert.Equal(before2, document2.ToXmlString());
+        Assert.Empty(undo2);
+        Assert.All(document2.Root.Descendants().Where(n => n.Name == "entry"), e => Assert.Null(e.GetAttribute("align")));
+        Assert.All(simple.Descendants().Where(n => n.Name == "stentry"), e => Assert.Null(e.GetAttribute("outputclass")));
+        window2.Close();
+    }
+
+    [AvaloniaFact]
+    public void ParagraphSettings_OnSimpletableSingleCell_StillApplies_AndCalsBehaviorUnchanged()
+    {
+        // Одна ячейка simpletable: прежний блочный путь работает и по-прежнему даёт одну правку.
+        var (window, author, document) = Show();
+        var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 0, 0)));
+        var cell = author.SelectedCellEntries.Single();
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        Assert.True(author.Surface.SetBlockFormats(new[] { (TextFormatting.AlignPrefix, "align-center") }));
+        Assert.Equal("align-center", cell.GetAttribute("outputclass"));
+        Assert.Equal(new[] { Loc.T("Msg_ParagraphSettings") }, undo);
+        window.Close();
+
+        // CALS: guard не срабатывает — SetBlockFormats, как и раньше, работает через CurrentNode.
+        var (window2, author2, document2) = Show(CalsTopic);
+        var cals = document2.Root.Descendants().Single(n => n.Name == "table");
+        Assert.True(author2.SelectCellRange(cals, new CellRange(0, 0, 0, 1)));
+        var entry = author2.SelectedCellEntries[0];
+        Assert.True(author2.Surface.SetBlockFormats(new[] { (TextFormatting.AlignPrefix, "align-center") }));
+        Assert.Equal("center", entry.GetAttribute("align"));
+        window2.Close();
+
+        // Та же одна ячейка simpletable через SetCurrentBlockFormat — прежний блочный путь.
+        var (window3, author3, document3) = Show();
+        var table3 = document3.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author3.SelectCellRange(table3, new CellRange(1, 1, 0, 0)));
+        var cell3 = author3.SelectedCellEntries.Single();
+        Assert.True(author3.Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, "align-center"));
+        Assert.Equal("align-center", cell3.GetAttribute("outputclass"));
+        window3.Close();
+    }
+
+    [AvaloniaFact]
+    public void OtherFormattingPaths_OnSimpletableMultiCellSelection_DoNotPartiallyFormat()
+    {
+        // Форматирование остальными публичными путями поверхности не должно менять только первую ячейку диапазона.
+        var (window, author, document) = Show();
+        var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
+        Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 0, 1)));
+        var undo = new List<string>();
+        author.BeforeStructuralEdit += (_, description) => undo.Add(description);
+        var before = document.ToXmlString();
+
+        Assert.False(author.Surface.ApplyTextFormat(TextFormatting.SizePrefix, "size-18"));
+        Assert.False(author.Surface.ToggleCurrentInline("b"));
+        Assert.False(author.Surface.WrapCurrentInline("b"));
+        Assert.Null(author.Surface.ToggleCurrentOutputClass("page-break-before"));
+        Assert.Equal(before, document.ToXmlString());
+        Assert.Empty(undo);
+        window.Close();
+    }
 }
