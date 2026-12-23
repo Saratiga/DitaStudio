@@ -59,7 +59,7 @@ public static class TableLayout
         return Fractions(Enumerable.Range(0, Math.Max(columns, tokens.Length)).Select(i => i < tokens.Length ? tokens[i] : "1*").ToList());
     }
 
-    /// <summary>Записывает доли столбцов CALS в colwidth («N*»), создавая colspec, если их нет.</summary>
+    /// <summary>Записывает доли столбцов CALS в colwidth («N*»), создавая недостающие colspec.</summary>
     public static void SetCalsWidths(DitaNode tgroup, IReadOnlyList<double> weights)
     {
         EditCommands.EnsureColumnNames(tgroup);
@@ -75,12 +75,25 @@ public static class TableLayout
     public static void SetSimpleWidths(DitaNode table, IReadOnlyList<double> weights) =>
         table.SetAttribute("relcolwidth", string.Join(' ', Shares(weights).Select(s => s + "*")));
 
-    /// <summary>Доли в сотых (сумма ≈ 100), без хвостов после запятой — читаемо в XML.</summary>
+    /// <summary>
+    /// Доли в процентах (сумма ≈ 100) для записи в XML. Без нижнего порога: маленькие доли остаются
+    /// маленькими, равные веса записываются одинаково. По умолчанию 4 знака после запятой; для совсем
+    /// крошечных долей точность повышается, чтобы ненулевой вес не округлился в ноль.
+    /// </summary>
     private static List<string> Shares(IReadOnlyList<double> weights)
     {
         var total = weights.Sum();
-        return weights.Select(w => (total <= 0 ? 1 : Math.Max(1, Math.Round(w / total * 100, 1)))
-            .ToString("0.#", CultureInfo.InvariantCulture)).ToList();
+        var percents = weights.Select(w => total <= 0 ? 100d / Math.Max(weights.Count, 1) : w / total * 100d).ToList();
+        var smallest = percents.Where(p => p > 0).DefaultIfEmpty(0d).Min();
+        var decimals = 4;
+        while (decimals < 15 && smallest > 0 && Math.Round(smallest, decimals, MidpointRounding.AwayFromZero) <= 0)
+        {
+            decimals++;
+        }
+
+        var format = "0." + new string('#', decimals);
+        return percents.Select(p => Math.Round(p, decimals, MidpointRounding.AwayFromZero)
+            .ToString(format, CultureInfo.InvariantCulture)).ToList();
     }
 
     /// <summary>Минимальная высота строки из класса row-height-Nmm, мм; null — не задана.</summary>

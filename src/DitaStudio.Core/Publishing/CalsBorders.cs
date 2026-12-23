@@ -158,17 +158,10 @@ public static class CalsBorders
 
     private static Layout Place(DitaNode tgroup)
     {
-        var rows = new List<DitaNode>();
-        foreach (var part in tgroup.ElementChildren().Where(e => e.Name is "thead" or "tbody"))
-        {
-            rows.AddRange(part.ElementChildren().Where(r => r.Name == "row"));
-        }
-
+        var rows = Rows(tgroup);
         var colspecs = tgroup.ElementChildren().Where(e => e.Name == "colspec").ToList();
-        var colNames = colspecs.Count > 0
-            ? colspecs.Select((spec, i) => spec.GetAttribute("colname") is { Length: > 0 } name ? name : $"c{i + 1}").ToList()
-            : Enumerable.Range(1, ColumnCount(tgroup, rows)).Select(i => $"c{i}").ToList();
-        var columns = Math.Max(colNames.Count, 1);
+        var colNames = ColumnNames(tgroup, rows);
+        var columns = colNames.Count;
 
         var owner = new DitaNode?[rows.Count, columns];
         var placed = new List<(DitaNode, DitaNode, int, int, int, int)>();
@@ -272,6 +265,67 @@ public static class CalsBorders
         int.TryParse(tgroup.GetAttribute("cols"), out var cols) && cols > 0
             ? cols
             : rows.Count == 0 ? 1 : Math.Max(1, rows.Max(r => r.ElementChildren().Count(c => c.Name == "entry")));
+
+    /// <summary>Строки группы CALS по порядку: из <c>thead</c> и <c>tbody</c> (как их видит сетка).</summary>
+    private static List<DitaNode> Rows(DitaNode tgroup)
+    {
+        var rows = new List<DitaNode>();
+        foreach (var part in tgroup.ElementChildren().Where(e => e.Name is "thead" or "tbody"))
+        {
+            rows.AddRange(part.ElementChildren().Where(r => r.Name == "row"));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// Имена всех ожидаемых колонок CALS по порядку: из <c>colspec</c> (пустое имя получает уникальное
+    /// производное <c>cN</c>), затем уникальные имена для колонок, которых ещё нет среди <c>colspec</c>.
+    /// Число колонок — наибольшее из <c>tgroup/@cols</c>, числа <c>colspec</c> и числа ячеек в строке,
+    /// поэтому частичный список <c>colspec</c> не прячет остальные колонки от сетки. Сами <c>colspec</c>
+    /// не создаются — это делает <see cref="EditCommands.EnsureColumnNames"/>.
+    /// </summary>
+    internal static List<string> ColumnNames(DitaNode tgroup) => ColumnNames(tgroup, Rows(tgroup));
+
+    private static List<string> ColumnNames(DitaNode tgroup, List<DitaNode> rows)
+    {
+        var colspecs = tgroup.ElementChildren().Where(e => e.Name == "colspec").ToList();
+        var columns = Math.Max(1, Math.Max(ColumnCount(tgroup, rows), colspecs.Count));
+        var explicitNames = colspecs.Select(spec => spec.GetAttribute("colname")).ToList();
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var existing in explicitNames)
+        {
+            if (!string.IsNullOrEmpty(existing))
+            {
+                used.Add(existing);
+            }
+        }
+
+        var names = new List<string>(columns);
+        for (var i = 0; i < colspecs.Count; i++)
+        {
+            var existing = explicitNames[i];
+            names.Add(string.IsNullOrEmpty(existing) ? UniqueColumnName($"c{i + 1}", used) : existing);
+        }
+
+        while (names.Count < columns)
+        {
+            names.Add(UniqueColumnName($"c{names.Count + 1}", used));
+        }
+
+        return names;
+    }
+
+    private static string UniqueColumnName(string preferred, HashSet<string> used)
+    {
+        var name = preferred;
+        for (var suffix = 2; !used.Add(name); suffix++)
+        {
+            name = $"{preferred}_{suffix}";
+        }
+
+        return name;
+    }
 
     // ------------------------------------------------------------------ правка
 

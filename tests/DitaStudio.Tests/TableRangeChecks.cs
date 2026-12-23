@@ -25,6 +25,12 @@ internal static partial class CoreChecks
     private static double StarWeight(string? width) =>
         double.TryParse((width ?? string.Empty).TrimEnd('*'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
 
+    private static double[] CalsWidthPercents(DitaNode table) =>
+        table.Descendants().Where(n => n.Name == "colspec").Select(n => StarWeight(n.GetAttribute("colwidth"))).ToArray();
+
+    private static double[] SimpleWidthPercents(DitaNode table) =>
+        (table.GetAttribute("relcolwidth") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(StarWeight).ToArray();
+
     internal static void TableRangeTests()
     {
         Section("Выделение ячеек таблицы: сетка и действия над диапазоном");
@@ -183,10 +189,11 @@ internal static partial class CoreChecks
         // Равные доли выделенных колонок (CALS): выделены средние колонки 1..2 (по 0), их сумма 30 % + 20 % = 50 %,
         // значит обе получают по 25 %, крайние невыделенные сохраняют прежние 10 % и 40 %.
         var equalDoc = DitaDocument.Parse(
-            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\">" +
+            "<concept id=\"c\"><title>T</title><conbody><table frame=\"topbot\" outputclass=\"tbl\"><tgroup cols=\"4\">" +
             "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"3*\"/>" +
             "<colspec colname=\"c3\" colwidth=\"2*\"/><colspec colname=\"c4\" colwidth=\"4*\"/>" +
-            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row></tbody>" +
+            "<tbody><row outputclass=\"row-height-12mm\"><entry align=\"center\" outputclass=\"cell-a\" product=\"p1\">a</entry>" +
+            "<entry>b</entry><entry>c</entry><entry>d</entry></row></tbody>" +
             "</tgroup></table></conbody></concept>");
         var equalTable = equalDoc.Root.Descendants().Single(n => n.Name == "table");
         Check(TableColumnLayoutOperations.CanEqualize(equalTable, new CellRange(0, 0, 1, 2)),
@@ -203,6 +210,12 @@ internal static partial class CoreChecks
             $"выделенные колонки CALS получили равные доли внутри прежней суммы 50 %: {string.Join(" ", equalWidths)}");
         Check(equalDoc.Root.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText).SequenceEqual(new[] { "a", "b", "c", "d" }),
             "выравнивание CALS не тронуло текст ячеек");
+        var equalRow = equalTable.Descendants().First(n => n.Name == "row");
+        var equalFirstEntry = equalTable.Descendants().First(n => n.Name == "entry");
+        Check(equalTable.GetAttribute("frame") == "topbot" && equalTable.GetAttribute("outputclass") == "tbl" &&
+              equalRow.GetAttribute("outputclass") == "row-height-12mm" && equalFirstEntry.GetAttribute("align") == "center" &&
+              equalFirstEntry.GetAttribute("outputclass") == "cell-a" && equalFirstEntry.GetAttribute("product") == "p1",
+            "выравнивание CALS не тронуло границы таблицы, высоту строки, оформление и product ячеек");
         Check(ErrorCount(equalDoc) == 0, "документ CALS после выравнивания допустим");
 
         // Одна колонка: false и ни одного изменения XML.
@@ -284,9 +297,9 @@ internal static partial class CoreChecks
             "</simpletable></conbody></concept>");
         var bareSimpleTable = bareSimpleDoc.Root.Descendants().Single(n => n.Name == "simpletable");
         Check(TableColumnLayoutOperations.Equalize(bareSimpleTable, new CellRange(0, 0, 1, 2)) &&
-              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[0]) - 33.3) < 0.01 &&
-              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[1]) - 33.3) < 0.01 &&
-              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[2]) - 33.3) < 0.01,
+              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[0]) - 100d / 3) < 0.01 &&
+              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[1]) - 100d / 3) < 0.01 &&
+              Math.Abs(StarWeight(bareSimpleTable.GetAttribute("relcolwidth")?.Split(' ')[2]) - 100d / 3) < 0.01,
             $"simpletable без relcolwidth: исходные равные доли всех колонок и после выравнивания: {bareSimpleTable.GetAttribute("relcolwidth")}");
 
         // Объединённая ячейка на две колонки: остаётся на месте, ширины выделенных колонок меняются, документ допустим.
@@ -315,6 +328,146 @@ internal static partial class CoreChecks
                   .SequenceEqual(new[] { "a", "bc", "d", "x", "y", "z", "w" }),
             "объединённая ячейка: текст и порядок ячеек не изменились");
         Check(ErrorCount(mergedWidthDoc) == 0, "документ с объединённой ячейкой после выравнивания допустим");
+        Check(TableColumnLayoutOperations.CanEqualize(mergedWidthTable, new CellRange(0, 0, 1, 1)),
+            "объединённая ячейка на две колонки: выделение одной ячейки раскрывается до двух колонок и допускает выравнивание");
+
+        // CALS с неполным списком colspec: tgroup cols=4 и четыре ячейки в строках, а colspec только два,
+        // причём их имена c3/c4 уже заняты — недостающим колонкам нужны безопасные уникальные имена.
+        var partialDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"4\">" +
+            "<colspec colname=\"c3\" colnum=\"1\" colwidth=\"1*\"/><colspec colname=\"c4\" colnum=\"2\" colwidth=\"3*\"/>" +
+            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row>" +
+            "<row><entry>e</entry><entry>f</entry><entry>g</entry><entry>h</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>");
+        var partialTable = partialDoc.Root.Descendants().Single(n => n.Name == "table");
+        var partialGrid = TableCellGrid.Of(partialTable);
+        Check(partialGrid is { Rows: 2, Columns: 4 } && partialGrid.Cells.Count == 8 &&
+              partialGrid.At(0, 2)?.Entry.InnerText == "c" && partialGrid.At(1, 3)?.Entry.InnerText == "h",
+            $"CALS с двумя colspec из четырёх: сетка видит все четыре колонки и ячейки 3–4 ({partialGrid?.Columns} колонок, {partialGrid?.Cells.Count} ячеек)");
+        Check(TableColumnLayoutOperations.CanEqualize(partialTable, new CellRange(0, 0, 2, 3)),
+            "CALS с неполным списком colspec: колонки 2..3 (без colspec) можно выровнять");
+        Check(TableColumnLayoutOperations.Equalize(partialTable, new CellRange(0, 0, 2, 3)),
+            "CALS с неполным списком colspec: операция сообщила об изменении");
+        var partialSpecs = partialTable.Descendants().Where(n => n.Name == "colspec").ToList();
+        var partialNames = partialSpecs.Select(n => n.GetAttribute("colname")).ToArray();
+        Check(partialSpecs.Count == 4 && partialNames.All(n => !string.IsNullOrEmpty(n)) && partialNames.Distinct().Count() == 4 &&
+              partialNames[0] == "c3" && partialNames[1] == "c4",
+            $"CALS с неполным списком colspec: дописаны colspec с уникальными именами без конфликта с c3/c4 ({string.Join(",", partialNames)})");
+        Check(partialSpecs.All(n => Math.Abs(StarWeight(n.GetAttribute("colwidth")) - 25) < 0.01),
+            $"CALS с неполным списком colspec: все четыре colspec получили доли равной базы: {string.Join(" ", partialSpecs.Select(n => n.GetAttribute("colwidth")))}");
+        Check(partialTable.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText)
+                  .SequenceEqual(new[] { "a", "b", "c", "d", "e", "f", "g", "h" }),
+            "CALS с неполным списком colspec: текст всех восьми ячеек сохранён");
+        Check(ErrorCount(partialDoc) == 0, "CALS с дописанными colspec допустим");
+        var partialGridAfter = TableCellGrid.Of(partialTable);
+        Check(partialGridAfter is { Columns: 4 } && partialGridAfter.Cells.Count == 8 &&
+              partialGridAfter.At(1, 3)?.Entry.InnerText == "h",
+            "CALS с дописанными colspec: сетка по-прежнему видит четыре колонки и восемь ячеек");
+
+        // То же без @cols: ожидаемое число колонок берётся из фактических ячеек строк (четыре entry).
+        var noColsDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup>" +
+            "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"3*\"/>" +
+            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>");
+        var noColsTable = noColsDoc.Root.Descendants().Single(n => n.Name == "table");
+        var noColsGrid = TableCellGrid.Of(noColsTable);
+        Check(noColsGrid is { Columns: 4 } && noColsGrid.At(0, 3)?.Entry.InnerText == "d",
+            $"CALS без @cols и с двумя colspec: сетка достраивает число колонок по строкам ({noColsGrid?.Columns})");
+        Check(TableColumnLayoutOperations.Equalize(noColsTable, new CellRange(0, 0, 0, 1)) &&
+              noColsTable.Descendants().Count(n => n.Name == "colspec") == 4 &&
+              noColsTable.Descendants().Where(n => n.Name == "colspec").Select(n => n.GetAttribute("colname")).Distinct().Count() == 4,
+            "CALS без @cols и с двумя colspec: после выравнивания четыре colspec с уникальными именами");
+
+        // Крошечные доли (1* 1* 500*): сериализатор не должен поднимать их до 1 % и ломать сумму/пропорции.
+        const string tinyCalsXml =
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"3\">" +
+            "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"1*\"/>" +
+            "<colspec colname=\"c3\" colwidth=\"500*\"/>" +
+            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>";
+        var tinyEqualDoc = DitaDocument.Parse(tinyCalsXml);
+        var tinyEqualTable = tinyEqualDoc.Root.Descendants().Single(n => n.Name == "table");
+        Check(TableColumnLayoutOperations.Equalize(tinyEqualTable, new CellRange(0, 0, 0, 1)),
+            "крошечные доли 1* 1* 500*: выравнивание уже равных колонок 0..1 сообщило об успехе");
+        var tinyEqualPercents = CalsWidthPercents(tinyEqualTable);
+        Check(tinyEqualPercents.Length == 3 && Math.Abs(tinyEqualPercents.Sum() - 100) < 0.01,
+            $"крошечные доли: сумма ширин после сериализации ≈ 100 % ({tinyEqualPercents.Sum().ToString("0.####", CultureInfo.InvariantCulture)})");
+        Check(tinyEqualPercents[0] < 1 && Math.Abs(tinyEqualPercents[0] - tinyEqualPercents[1]) < 1e-9,
+            $"крошечные равные колонки не подняты до 1 % и остались равны ({tinyEqualPercents[0].ToString(CultureInfo.InvariantCulture)})");
+        var tinyEqualFractions = tinyEqualPercents.Select(w => w / tinyEqualPercents.Sum()).ToArray();
+        Check(Math.Abs(tinyEqualFractions[0] - 1d / 502) < 1e-5 && Math.Abs(tinyEqualFractions[1] - 1d / 502) < 1e-5 &&
+              Math.Abs(tinyEqualFractions[2] - 500d / 502) < 1e-5,
+            "уже равные крошечные колонки 0..1 сохранили прежние доли 1:1:500");
+        Check(ErrorCount(tinyEqualDoc) == 0, "документ с крошечными долями после выравнивания допустим");
+
+        var tinyUnequalDoc = DitaDocument.Parse(tinyCalsXml);
+        var tinyUnequalTable = tinyUnequalDoc.Root.Descendants().Single(n => n.Name == "table");
+        Check(TableColumnLayoutOperations.Equalize(tinyUnequalTable, new CellRange(0, 0, 1, 2)),
+            "крошечные доли: выравнивание колонок 1 и 2 сообщило об успехе");
+        var tinyUnequalPercents = CalsWidthPercents(tinyUnequalTable);
+        Check(Math.Abs(tinyUnequalPercents.Sum() - 100) < 0.01 &&
+              Math.Abs(tinyUnequalPercents[1] - tinyUnequalPercents[2]) < 0.01 &&
+              Math.Abs(tinyUnequalPercents[0] - 1d / 502 * 100) < 0.01,
+            $"крошечные доли: выделенные 1 и 2 стали равны (~49,9 %), невыделенная сохранила ~0,199 %, сумма ≈100 %: {string.Join(" ", tinyUnequalPercents.Select(w => w.ToString("0.####", CultureInfo.InvariantCulture)))}");
+
+        const string tinySimpleXml =
+            "<concept id=\"c\"><title>T</title><conbody><simpletable relcolwidth=\"1* 1* 500*\">" +
+            "<strow><stentry>a</stentry><stentry>b</stentry><stentry>c</stentry></strow>" +
+            "</simpletable></conbody></concept>";
+        var tinySimpleEqualDoc = DitaDocument.Parse(tinySimpleXml);
+        var tinySimpleEqualTable = tinySimpleEqualDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        Check(TableColumnLayoutOperations.Equalize(tinySimpleEqualTable, new CellRange(0, 0, 0, 1)),
+            "simpletable с крошечными долями 1* 1* 500*: выравнивание уже равных колонок сообщило об успехе");
+        var tinySimpleEqualPercents = SimpleWidthPercents(tinySimpleEqualTable);
+        Check(tinySimpleEqualPercents.Length == 3 && Math.Abs(tinySimpleEqualPercents.Sum() - 100) < 0.01 &&
+              tinySimpleEqualPercents[0] < 1 && Math.Abs(tinySimpleEqualPercents[0] - tinySimpleEqualPercents[1]) < 1e-9 &&
+              Math.Abs(tinySimpleEqualPercents[0] / tinySimpleEqualPercents.Sum() - 1d / 502) < 1e-5 &&
+              Math.Abs(tinySimpleEqualPercents[2] / tinySimpleEqualPercents.Sum() - 500d / 502) < 1e-5,
+            $"simpletable: уже равные крошечные колонки сохранили доли 1:1:500, сумма ≈100 %: {tinySimpleEqualTable.GetAttribute("relcolwidth")}");
+
+        var tinySimpleUnequalDoc = DitaDocument.Parse(tinySimpleXml);
+        var tinySimpleUnequalTable = tinySimpleUnequalDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        Check(TableColumnLayoutOperations.Equalize(tinySimpleUnequalTable, new CellRange(0, 0, 1, 2)),
+            "simpletable с крошечными долями: выравнивание колонок 1 и 2 сообщило об успехе");
+        var tinySimpleUnequalPercents = SimpleWidthPercents(tinySimpleUnequalTable);
+        Check(Math.Abs(tinySimpleUnequalPercents.Sum() - 100) < 0.01 &&
+              Math.Abs(tinySimpleUnequalPercents[1] - tinySimpleUnequalPercents[2]) < 0.01 &&
+              Math.Abs(tinySimpleUnequalPercents[0] - 1d / 502 * 100) < 0.01,
+            $"simpletable: выделенные 1 и 2 стали равны (~49,9 %), невыделенная ~0,199 %, сумма ≈100 %: {tinySimpleUnequalTable.GetAttribute("relcolwidth")}");
+
+        // Прямая запись долей (масштабирование и ресайз): без нижнего порога 1 % и с суммой ≈100 %.
+        var tinyDirect = DitaDocument.Parse("<tgroup cols=\"3\"><tbody><row><entry>a</entry><entry>b</entry><entry>c</entry></row></tbody></tgroup>").Root;
+        TableLayout.SetCalsWidths(tinyDirect, new[] { 1d, 1d, 500d });
+        var tinyDirectPercents = CalsWidthPercents(tinyDirect);
+        Check(tinyDirectPercents.Length == 3 && Math.Abs(tinyDirectPercents.Sum() - 100) < 0.01 &&
+              tinyDirectPercents[0] < 1 && Math.Abs(tinyDirectPercents[0] - tinyDirectPercents[1]) < 1e-9 &&
+              Math.Abs(tinyDirectPercents[0] - 0.1992) < 0.001,
+            $"writers: SetCalsWidths сохраняет крошечные доли без порога 1 % и сумму ≈100 % ({string.Join(" ", tinyDirectPercents.Select(w => w.ToString("0.####", CultureInfo.InvariantCulture)))})");
+
+        // Рваный relcolwidth: лишние токены → равная база всех колонок; недостающие токены → как 1*.
+        var longRaggedDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable relcolwidth=\"1* 3* 4*\">" +
+            "<strow><stentry>a</stentry><stentry>b</stentry></strow></simpletable></conbody></concept>");
+        var longRaggedTable = longRaggedDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        Check(TableColumnLayoutOperations.Equalize(longRaggedTable, new CellRange(0, 0, 0, 1)),
+            "simpletable с лишними токенами relcolwidth: выравнивание сообщило об успехе");
+        var longRaggedPercents = SimpleWidthPercents(longRaggedTable);
+        Check(longRaggedPercents.Length == 2 && Math.Abs(longRaggedPercents.Sum() - 100) < 0.01 &&
+              Math.Abs(longRaggedPercents[0] - 50) < 0.01 && Math.Abs(longRaggedPercents[1] - 50) < 0.01,
+            $"simpletable с лишними токенами relcolwidth: база — равные доли всех колонок: {longRaggedTable.GetAttribute("relcolwidth")}");
+
+        var shortRaggedDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable relcolwidth=\"1* 3*\">" +
+            "<strow><stentry>a</stentry><stentry>b</stentry><stentry>c</stentry></strow></simpletable></conbody></concept>");
+        var shortRaggedTable = shortRaggedDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+        Check(TableColumnLayoutOperations.Equalize(shortRaggedTable, new CellRange(0, 0, 0, 1)),
+            "simpletable с недостающими токенами relcolwidth: выравнивание сообщило об успехе");
+        var shortRaggedPercents = SimpleWidthPercents(shortRaggedTable);
+        Check(shortRaggedPercents.Length == 3 && Math.Abs(shortRaggedPercents.Sum() - 100) < 0.01 &&
+              Math.Abs(shortRaggedPercents[0] - 40) < 0.01 && Math.Abs(shortRaggedPercents[1] - 40) < 0.01 &&
+              Math.Abs(shortRaggedPercents[2] - 20) < 0.01,
+            $"simpletable с недостающими токенами relcolwidth (недостающие как 1*): {shortRaggedTable.GetAttribute("relcolwidth")}");
     }
 
     internal static void ValignTests()

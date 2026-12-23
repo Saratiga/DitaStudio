@@ -727,4 +727,38 @@ public sealed class TableSelectionTests
             try { Directory.Delete(projectRoot, true); } catch (IOException) { }
         }
     }
+
+    [AvaloniaFact]
+    public void PartialColspecs_AreVisibleToSelection_AndMenuEqualizeCompletesThem()
+    {
+        var (window, author, document) = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"4\">" +
+            "<colspec colname=\"c3\" colnum=\"1\" colwidth=\"1*\"/><colspec colname=\"c4\" colnum=\"2\" colwidth=\"3*\"/>" +
+            "<tbody><row><entry>a</entry><entry>b</entry><entry>c</entry><entry>d</entry></row>" +
+            "<row><entry>e</entry><entry>f</entry><entry>g</entry><entry>h</entry></row></tbody>" +
+            "</tgroup></table></conbody></concept>");
+        var table = document.Root.Descendants().Single(n => n.Name == "table");
+
+        // Колонки 2..3 существуют только как ячейки: сетка обязана их видеть, иначе выделить и выровнять их нельзя.
+        Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 2, 3)));
+        Assert.Equal(new CellRange(1, 1, 2, 3), author.SelectedCells!.Value.Range);
+        Assert.Equal(new[] { "g", "h" }, author.SelectedCellEntries.Select(e => e.InnerText).ToArray());
+
+        var item = MenuItemNamed(author.BuildCellMenu(), "Author_EqualColumnWidths");
+        Assert.True(item.IsEnabled);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var specs = table.Descendants().Where(n => n.Name == "colspec").ToList();
+        Assert.Equal(4, specs.Count);
+        var names = specs.Select(s => s.GetAttribute("colname")).ToArray();
+        Assert.All(names, n => Assert.False(string.IsNullOrEmpty(n)));
+        Assert.Equal(4, names.Distinct().Count());
+        Assert.Equal(new[] { "c3", "c4" }, names.Take(2).ToArray());
+        Assert.All(specs, s => Assert.InRange(StarWeight(s.GetAttribute("colwidth")), 24.99, 25.01));
+        Assert.Equal(new[] { "a", "b", "c", "d", "e", "f", "g", "h" },
+            table.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText).ToArray());
+        Assert.Equal(new CellRange(1, 1, 2, 3), author.SelectedCells!.Value.Range);
+        window.Close();
+    }
 }
