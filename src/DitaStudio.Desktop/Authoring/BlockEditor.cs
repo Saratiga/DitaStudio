@@ -69,6 +69,7 @@ public sealed record TextChange(int Offset, int RemovalLength, int InsertionLeng
 public sealed class BlockEditor : TextEditor
 {
     private readonly InlineContent _content;
+    private readonly SpellChecker _spellChecker;
     private bool _syncing;
     private bool _dirty;
     private bool _justifyParagraph;
@@ -83,9 +84,10 @@ public sealed class BlockEditor : TextEditor
     // TextEditor стилизуется темой AvaloniaEdit по своему типу — наследник берёт ту же тему.
     protected override Type StyleKeyOverride => typeof(TextEditor);
 
-    public BlockEditor(InlineContent content)
+    public BlockEditor(InlineContent content, SpellChecker? spellChecker = null)
     {
         _content = content;
+        _spellChecker = spellChecker ?? SpellChecker.Default;
 
         WordWrap = true;
         ShowLineNumbers = false;
@@ -132,10 +134,10 @@ public sealed class BlockEditor : TextEditor
         TextArea.AddHandler(PointerReleasedEvent, OnChipPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         AttachedToVisualTree += (_, _) =>
         {
-            SpellChecker.Default.Changed += OnSpellingChanged;
-            _ = SpellChecker.Default.EnsureLoadedAsync();
+            _spellChecker.Changed += OnSpellingChanged;
+            _ = _spellChecker.EnsureLoadedAsync();
         };
-        DetachedFromVisualTree += (_, _) => SpellChecker.Default.Changed -= OnSpellingChanged;
+        DetachedFromVisualTree += (_, _) => _spellChecker.Changed -= OnSpellingChanged;
         TextArea.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
         TextArea.GotFocus += (_, _) =>
         {
@@ -237,6 +239,10 @@ public sealed class BlockEditor : TextEditor
     /// <summary>В буфере обмена картинка: оболочка сохраняет её в проект и вставляет изображение.</summary>
     public event EventHandler<ImagePasteEventArgs>? PasteImageRequested;
 
+    /// <summary>В буфере обмена внутреннее фразовое выделение со сноской: оболочка вставляет его настоящей <c>fn</c>
+    /// одним шагом отмены (в этом редакторе или, при недопустимом месте, в точную точку вставки).</summary>
+    public event EventHandler<InlinePasteEventArgs>? RichPasteRequested;
+
     /// <summary>«Рисунок с нумерацией» в меню картинки: оболочка выносит изображение в <c>fig</c> с подписью.</summary>
     public event EventHandler? ImageAsFigureRequested;
 
@@ -251,6 +257,9 @@ public sealed class BlockEditor : TextEditor
 
     /// <summary>Меню по правой кнопке строится: подписчик добавляет свои пункты (например, «Вставить»).</summary>
     public event Action<BlockEditor, List<Control>>? ContextMenuBuilding;
+
+    /// <summary>Сообщение для строки состояния — итог команды «Добавить в словарь».</summary>
+    public event EventHandler<string>? StatusMessage;
 
     public event EventHandler? Focused;
 
@@ -847,6 +856,15 @@ public sealed class BlockEditor : TextEditor
 
         if (ctrl)
         {
+            // Копирование/вырезание выделения, содержащего сноску: самодостаточное представление, чтобы сноска
+            // не потерялась. Без сноски — штатное копирование AvaloniaEdit не трогаем.
+            if ((e.Key == Key.C || e.Key == Key.X) && SelectionContainsFootnote())
+            {
+                e.Handled = true;
+                _ = CopyRichSelectionAsync(e.Key == Key.X);
+                return;
+            }
+
             var wrap = e.Key switch
             {
                 Key.B => "b",
@@ -980,8 +998,91 @@ public sealed class BlockEditor : TextEditor
         }
     }
 
+    /// <summary>
+    /// Копирует (или вырезает) выделение, содержащее сноску, самодостаточным представлением: плоский текст
+    /// остаётся читаемым, а HTML-вариант несёт собственный маркер DitaStudio, по которому сноска и оформление
+    /// восстанавливаются при вставке — без опоры на <c>LastCopied</c>. Вырезание убирает только выделенные знаки
+    /// обычной правкой текста. false — выделения со сноской нет либо системного буфера нет.
+    /// </summary>
+    public async Task<bool> CopyRichSelectionAsync(bool cut)
+    {
+        var selection = TextArea.Selection;
+        if (selection.IsEmpty)
+        {
+            return false;
+        }
+
+        var segment = selection.SurroundingSegment;
+        var offset = segment.Offset;
+        var length = segment.Length;
+        var selected = _content.CopyNodes(offset, offset + length);
+        if (!FootnoteClipboard.ContainsFootnote(selected))
+        {
+            return false;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+        {
+            return false;
+        }
+
+        var plainText = Document.GetText(offset, length);
+        var encoded = FootnoteClipboard.Encode(selected, plainText);
+        await ClipboardContent.WriteRichAsync(clipboard, encoded.PlainText, encoded.Html);
+
+        if (cut)
+        {
+            // Вырезать: убрать только выделенные знаки — обычная отмена текста вернёт их вместе со сноской.
+            Document.Replace(offset, length, string.Empty);
+        }
+
+        return true;
+    }
+
+    /// <summary>Есть ли в текущем выделении сноска — для неё копирование/вырезание идёт богатым путём, а не штатным AvaloniaEdit.</summary>
+    private bool SelectionContainsFootnote()
+    {
+        if (TextArea.Selection.IsEmpty)
+        {
+            return false;
+        }
+
+        var segment = TextArea.Selection.SurroundingSegment;
+        var selected = _content.CopyNodes(segment.Offset, segment.Offset + segment.Length);
+        return FootnoteClipboard.ContainsFootnote(selected);
+    }
+
+    /// <summary>
+    /// Пункт меню «Копировать»: выделение со сноской — тем же богатым представлением, что и Ctrl+C;
+    /// без сноски — штатное копирование AvaloniaEdit. Текущее выделение читается в момент щелчка: меню
+    /// могло быть построено с другим offset.
+    /// </summary>
+    private void CopyFromContextMenu()
+    {
+        if (SelectionContainsFootnote())
+        {
+            _ = CopyRichSelectionAsync(cut: false);
+            return;
+        }
+
+        Copy();
+    }
+
+    /// <summary>Пункт меню «Вырезать»: со сноской — богатое копирование и обычная правка текста, без сноски — штатное вырезание.</summary>
+    private void CutFromContextMenu()
+    {
+        if (SelectionContainsFootnote())
+        {
+            _ = CopyRichSelectionAsync(cut: true);
+            return;
+        }
+
+        Cut();
+    }
+
     /// <summary>Вставка — только простой текст одной строкой, чтобы в документ не попадала чужая разметка.</summary>
-    private async Task PastePlainTextAsync()
+    internal async Task<bool> PastePlainTextAsync()
     {
         // Без системного буфера (окно без него) — последнее, что редактор сам копировал блоками.
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -995,27 +1096,37 @@ public sealed class BlockEditor : TextEditor
         // а не строки текста; картинка из буфера сохраняется в проект. Порядок видов один — из классификатора.
         switch (ClipboardClassifier.Kind(payload))
         {
+            case ClipboardKind.DitaInline:
+                if (!FootnoteClipboard.TryDecode(payload.Html, out var inlineNodes, out var decodeError))
+                {
+                    StatusMessage?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", decodeError ?? string.Empty));
+                    return false;
+                }
+
+                var inlineRequest = new InlinePasteEventArgs(inlineNodes);
+                RichPasteRequested?.Invoke(this, inlineRequest);
+                if (!inlineRequest.Handled)
+                {
+                    StatusMessage?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                }
+
+                return inlineRequest.Handled;
             case ClipboardKind.Html:
                 var htmlRequest = new HtmlPasteEventArgs(payload.Html!);
                 PasteHtmlRequested?.Invoke(this, htmlRequest);
-                return;
+                return htmlRequest.Handled;
             case ClipboardKind.Image:
                 if (payload.Image is not { Length: > 0 } bytes)
                 {
-                    return; // HasImage без читаемых байтов: текст «OBJ» вставлять нельзя
+                    return false; // HasImage без читаемых байтов: текст «OBJ» вставлять нельзя
                 }
 
                 var imageRequest = new ImagePasteEventArgs(bytes, payload.ImageExtension);
                 PasteImageRequested?.Invoke(this, imageRequest);
-                if (imageRequest.Handled)
-                {
-                    return;
-                }
-
-                return; // необработанный формат не должен превращаться в текст
+                return imageRequest.Handled;
             case ClipboardKind.DitaBlocks:
                 BlocksPasteRequested?.Invoke(this, EventArgs.Empty);
-                return;
+                return true;
             case ClipboardKind.Table:
                 var tableRequest = new TablePasteEventArgs(payload.Text!);
                 TablePasteRequested?.Invoke(this, tableRequest);
@@ -1024,14 +1135,14 @@ public sealed class BlockEditor : TextEditor
                     goto case ClipboardKind.Text;
                 }
 
-                return;
+                return true;
             case ClipboardKind.Text:
                 var clean = payload.Text!.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ')
                     .Replace(InlineContent.ChipChar.ToString(), string.Empty);
                 TextArea.Selection.ReplaceSelectionWithText(clean);
-                return;
+                return true;
             default:
-                return;
+                return false;
         }
     }
 
@@ -1053,7 +1164,7 @@ public sealed class BlockEditor : TextEditor
             if (_misspellings is null)
             {
                 _misspellings = _content.Length == Document.TextLength
-                    ? SpellChecker.Default.Find(_content.Text, SkipSpelling)
+                    ? _spellChecker.Find(_content.Text, SkipSpelling)
                     : new List<Misspelling>();
             }
 
@@ -1267,7 +1378,7 @@ public sealed class BlockEditor : TextEditor
         if (offset is { } o && Misspellings.FirstOrDefault(m => o >= m.Start && o <= m.Start + m.Length) is { Length: > 0 } word)
         {
             var text = Document.GetText(word.Start, word.Length);
-            var suggestions = SpellChecker.Default.Suggest(text);
+            var suggestions = _spellChecker.Suggest(text);
             foreach (var suggestion in suggestions)
             {
                 var item = new MenuItem { Header = suggestion, FontWeight = FontWeight.SemiBold };
@@ -1285,8 +1396,27 @@ public sealed class BlockEditor : TextEditor
             }
 
             var ignore = new MenuItem { Header = Loc.T("Author_SkipAll") };
-            ignore.Click += (_, _) => SpellChecker.Default.Ignore(text);
+            ignore.Click += (_, _) => _spellChecker.Ignore(text);
             items.Add(ignore);
+
+            // «Добавить в словарь» — только для ошибочного слова; успех/повтор/ошибка записи — сообщением в строку состояния.
+            var addToDictionary = new MenuItem { Header = Loc.T("Author_AddToDictionary") };
+            addToDictionary.Click += (_, _) =>
+            {
+                switch (_spellChecker.TryAddUserWord(text))
+                {
+                    case AddWordResult.Added:
+                        StatusMessage?.Invoke(this, Loc.T("Author_WordAddedToDictionary", text));
+                        break;
+                    case AddWordResult.AlreadyExists:
+                        StatusMessage?.Invoke(this, Loc.T("Author_WordAlreadyInDictionary", text));
+                        break;
+                    case AddWordResult.Failed:
+                        StatusMessage?.Invoke(this, Loc.T("Author_WordDictionaryWriteFailed"));
+                        break;
+                }
+            };
+            items.Add(addToDictionary);
             items.Add(new Separator());
         }
 
@@ -1317,9 +1447,9 @@ public sealed class BlockEditor : TextEditor
 
         var hasSelection = !TextArea.Selection.IsEmpty;
         var cut = new MenuItem { Header = Loc.T("Menu_Cut"), InputGesture = new KeyGesture(Key.X, KeyModifiers.Control), IsEnabled = hasSelection };
-        cut.Click += (_, _) => Cut();
+        cut.Click += (_, _) => CutFromContextMenu();
         var copy = new MenuItem { Header = Loc.T("Menu_Copy"), InputGesture = new KeyGesture(Key.C, KeyModifiers.Control), IsEnabled = hasSelection };
-        copy.Click += (_, _) => Copy();
+        copy.Click += (_, _) => CopyFromContextMenu();
         var paste = new MenuItem { Header = Loc.T("Author_Paste"), InputGesture = new KeyGesture(Key.V, KeyModifiers.Control) };
         paste.Click += (_, _) => _ = PastePlainTextAsync();
         items.Add(cut);
@@ -1606,6 +1736,15 @@ public sealed class BlockEditor : TextEditor
 
         return chip;
     }
+}
+
+/// <summary>Внутреннее фразовое выделение со сноской, расшифрованное из HTML-варианта буфера; <see cref="Handled"/> —
+/// оболочка вставила его настоящей <c>fn</c> (простой текст вставлять не нужно).</summary>
+public sealed class InlinePasteEventArgs(IReadOnlyList<DitaNode> nodes) : EventArgs
+{
+    public IReadOnlyList<DitaNode> Nodes { get; } = nodes;
+
+    public bool Handled { get; set; }
 }
 
 /// <summary>Текст ячеек из буфера обмена; <see cref="Handled"/> — оболочка уже вставила его таблицей.</summary>

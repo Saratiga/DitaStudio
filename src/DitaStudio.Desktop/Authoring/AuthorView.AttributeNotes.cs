@@ -172,6 +172,39 @@ public sealed partial class AuthorView
         return parts.Count == 0 ? null : string.Join(" · ", parts.Select(part => part.Text));
     }
 
+    // Структурные строки таблицы: у шапки simpletable (sthead/prophead/chhead) отдельной строки нет — только ячейки.
+    private static readonly string[] TableRowElementNames = { "row", "strow", "property", "chrow" };
+
+    /// <summary>
+    /// Части пометки у ячейки таблицы: её собственные атрибуты, а у первой ячейки строки с собственным <c>product</c> —
+    /// ещё и продукт строки с указанием, что он относится к строке («product: … · строка»). У остальных ячеек той же
+    /// строки пометка строки не повторяется; у шапки simpletable её нет, потому что sthead/prophead/chhead — не строка.
+    /// </summary>
+    public static IReadOnlyList<NotePart> CellNoteParts(DitaNode cellNode)
+    {
+        var parts = AttributeNoteParts(cellNode).ToList();
+        if (cellNode.Parent is not { } row || !TableRowElementNames.Contains(row.Name) ||
+            row.GetAttribute("product") is not { Length: > 0 } product ||
+            !ReferenceEquals(row.ElementChildren().FirstOrDefault(), cellNode))
+        {
+            return parts;
+        }
+
+        var text = string.Join(", ", product.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length == 0)
+        {
+            return parts;
+        }
+
+        if (text.Length > NoteValueLimit)
+        {
+            text = text[..(NoteValueLimit - 1)] + "…";
+        }
+
+        parts.Add(new NotePart($"product: {text} · {Loc.T("Author_TableRow")}", null));
+        return parts;
+    }
+
     private static readonly string[] TrackAttributes = { "status", "tcauthor", "tcdate" };
 
     private const int InlineWordsLimit = 24;

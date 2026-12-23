@@ -1,4 +1,5 @@
 using DitaStudio.Core.Editing;
+using DitaStudio.Core.Model;
 
 namespace DitaStudio.Tests;
 
@@ -39,5 +40,13 @@ internal static partial class CoreChecks
             "своя ячейка таблицы распознаётся по совпадению с LastCopied");
         Check(ClipboardClassifier.Kind(new ClipboardPayload(Text: "A", OwnTable: "B")) == ClipboardKind.Text,
             "несовпавшая своя таблица не делает текст таблицей");
+
+        // --- Внутреннее выделение со сноской распознаётся раньше общего HTML.
+        var fn = DitaNode.Element("fn");
+        fn.Add(DitaNode.Element("p"));
+        fn.Children[0].Add(DitaNode.Text("Сноска"));
+        var encodedInline = FootnoteClipboard.Encode(new DitaNode[] { fn }, "Сноска");
+        Check(ClipboardClassifier.Kind(new ClipboardPayload(Html: encodedInline.Html, Text: encodedInline.PlainText)) == ClipboardKind.DitaInline,
+            "внутреннее выделение со сноской распознаётся как DitaInline раньше общего HTML");
     }
 }

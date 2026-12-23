@@ -115,10 +115,12 @@ public sealed class CoreTests
     [Fact] public void CssSelectorTests() => Run(CoreChecks.CssSelectorTests);
     [Fact] public void TopicPageBreakTests() => Run(CoreChecks.TopicPageBreakTests);
     [Fact] public void BrokenTopicTests() => Run(CoreChecks.BrokenTopicTests);
+    [Fact] public void TopicShortDescriptionTests() => Run(CoreChecks.TopicShortDescriptionTests);
     [Fact] public void CustomFontSizeTests() => Run(CoreChecks.CustomFontSizeTests);
     [Fact] public void TableBordersTests() => Run(CoreChecks.TableBordersTests);
     [Fact] public void TitleImageTests() => Run(CoreChecks.TitleImageTests);
     [Fact] public void ProductListTests() => Run(CoreChecks.ProductListTests);
+    [Fact] public void TableProductPublicationTests() => Run(CoreChecks.TableProductPublicationTests);
     [Fact] public void PagedPreviewTests() => Run(CoreChecks.PagedPreviewTests);
     [Fact] public void MarkerTests() => Run(CoreChecks.MarkerTests);
     [Fact] public void BlockRangeTests() => Run(CoreChecks.BlockRangeTests);
@@ -152,6 +154,7 @@ public sealed class CoreTests
     [Fact] public void NonBreakingSpaceTests() => Run(CoreChecks.NonBreakingSpaceTests);
     [Fact] public void HtmlPasteTests() => Run(CoreChecks.HtmlPasteTests);
     [Fact] public void HtmlPasteFlattenTests() => Run(CoreChecks.HtmlPasteFlattenTests);
+    [Fact] public void FootnoteTests() => Run(CoreChecks.FootnoteTests);
     [Fact] public void WordColorTests() => Run(CoreChecks.WordColorTests);
     [Fact] public void WordStyleRulesTests() => Run(CoreChecks.WordStyleRulesTests);
     [Fact] public void WordInlineFormattingTests() => Run(CoreChecks.WordInlineFormattingTests);

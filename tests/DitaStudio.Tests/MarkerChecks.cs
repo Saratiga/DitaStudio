@@ -82,5 +82,37 @@ internal static partial class CoreChecks
             var plain = RunOf("Начало");
             Check(plain.RunProperties?.Highlight is null && StyleOf(plain)?.Shading is null, "DOCX: текст без маркера без выделения");
         });
+
+        // Маркер в тексте таблицы (entry > p > ph.mark-yellow): HTML и DOCX сохраняют его действующими правилами,
+        // отдельного табличного правила нет.
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] = """
+                <topic id="t"><title>T</title><body>
+                <table><tgroup cols="2"><colspec colname="c1"/><colspec colname="c2"/><tbody>
+                <row><entry><p>Start <ph outputclass="mark-yellow">two</ph> end.</p></entry><entry><p>neighbour</p></entry></row>
+                </tbody></tgroup></table>
+                </body></topic>
+                """,
+            ["m.ditamap"] = "<map><title>M</title><topicref href=\"t.dita\"/></map>"
+        }, (root, project) =>
+        {
+            var map = Path.Combine(root, "m.ditamap");
+            var html = File.ReadAllText(new HtmlPublisher(project).Publish(map, new PublishOptions { OutputDirectory = Path.Combine(root, "out"), SingleFile = true }).EntryFile);
+            Check(html.Contains("mark-yellow") && html.Contains(".mark-yellow { background-color: #FFFF00; }"),
+                "HTML: маркер в ячейке таблицы (entry > p > ph) сохраняет класс и встроенное правило");
+            Check(html.Contains("<td><p>Start <span class=\"ph mark-yellow\">two</span> end.</p>"),
+                "HTML: фраза с маркером внутри абзаца ячейки отрисована как обычная фразовая обёртка");
+
+            var docx = Path.Combine(root, "d.docx");
+            new DocxPublisher(project).Publish(map, new PublishOptions { Language = "ru" }, docx);
+            CheckValidDocx(docx, "маркер в таблице");
+            using var doc = WordprocessingDocument.Open(docx, false);
+            var marked = doc.MainDocumentPart!.Document.Body!.Descendants<Run>().FirstOrDefault(r => r.InnerText.Contains("two"));
+            Check(marked?.RunProperties?.Highlight?.Val?.Value == HighlightColorValues.Yellow,
+                "DOCX: маркер в ячейке таблицы — w:highlight yellow на прогоне");
+            var neighbour = doc.MainDocumentPart!.Document.Body!.Descendants<Run>().FirstOrDefault(r => r.InnerText.Contains("neighbour"));
+            Check(neighbour?.RunProperties?.Highlight is null, "DOCX: соседняя ячейка без маркера");
+        });
     }
 }

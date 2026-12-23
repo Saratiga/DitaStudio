@@ -192,11 +192,12 @@ public sealed partial class AuthorView
         }
 
         // Shift+щелчок в другой ячейке той же таблицы: прямоугольник от текущей (или выделенной) ячейки до этой.
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && CalsCellOf(editor.Node) is { } clicked && clicked.Closest("table") is { } clickedTable)
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && TableCellOf(editor.Node) is { } clicked && TableCellGrid.Of(clicked) is { } clickedGrid)
         {
-            var from = _cellTable is not null ? SelectedCellEntries.FirstOrDefault() : CurrentNode is { } current ? CalsCellOf(current) : null;
-            if (from is not null && !ReferenceEquals(from, clicked) && ReferenceEquals(from.Closest("table"), clickedTable) &&
-                CellGrid.Of(clickedTable)?.RangeBetween(from, clicked) is { } cellRange && SelectCellRange(clickedTable, cellRange, focus: true))
+            var from = _cellTable is not null ? SelectedCellEntries.FirstOrDefault() : CurrentNode is { } current ? TableCellOf(current) : null;
+            if (from is not null && !ReferenceEquals(from, clicked) &&
+                TableCommands.TableOf(from) is { } fromTable && ReferenceEquals(fromTable, clickedGrid.Table) &&
+                clickedGrid.RangeBetween(from, clicked) is { } cellRange && SelectCellRange(clickedGrid.Table, cellRange, focus: true))
             {
                 e.Handled = true;
                 return;
@@ -515,28 +516,32 @@ public sealed partial class AuthorView
             return;
         }
 
-        // Выделены ячейки: Delete и Backspace очищают их, Esc снимает выделение.
+        // Выделены ячейки: Escape снимает выделение всегда. Delete/Backspace и Ctrl+C/X/V обрабатываются только для CALS;
+        // у simpletable эти клавиши не перехватываются (очистка/копирование simpletable — не в этой задаче).
         if (!e.Handled && _cellTable is not null)
         {
-            if (e.Key is Key.Delete or Key.Back)
-            {
-                e.Handled = true;
-                Surface.ClearSelectedCells();
-            }
-            else if (e.Key is Key.C or Key.X && e.KeyModifiers == KeyModifiers.Control)
-            {
-                e.Handled = true;
-                _ = CopyCellsAsync(cut: e.Key == Key.X);
-            }
-            else if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control)
-            {
-                e.Handled = true;
-                _ = PasteIntoSelectedCellsAsync();
-            }
-            else if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape)
             {
                 e.Handled = true;
                 Deselect();
+            }
+            else if (TableCellGrid.Of(_cellTable) is CellGrid)
+            {
+                if (e.Key is Key.Delete or Key.Back)
+                {
+                    e.Handled = true;
+                    Surface.ClearSelectedCells();
+                }
+                else if (e.Key is Key.C or Key.X && e.KeyModifiers == KeyModifiers.Control)
+                {
+                    e.Handled = true;
+                    _ = CopyCellsAsync(cut: e.Key == Key.X);
+                }
+                else if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control)
+                {
+                    e.Handled = true;
+                    _ = PasteIntoSelectedCellsAsync();
+                }
             }
 
             return;

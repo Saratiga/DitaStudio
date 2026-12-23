@@ -109,6 +109,9 @@ public sealed partial class AuthorView : UserControl
     /// <summary>Операции «Автора» для общих ViewModel'ей (IAuthorSurface).</summary>
     public AuthorSurfaceBase Surface { get; }
 
+    /// <summary>Проверка орфографии, передаваемая редакторам блоков (в тестах — с личным словарём во временном файле).</summary>
+    public SpellChecker Spelling { get; set; } = SpellChecker.Default;
+
     public Labels Labels { get; set; } = Labels.For(Loc.Instance.Language);
 
     /// <summary>Элемент, в котором сейчас находится курсор.</summary>
@@ -911,7 +914,7 @@ public sealed partial class AuthorView : UserControl
 
         public override bool ToggleCurrentInline(string element)
         {
-            if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor || editor.ToggleMode(element) is not { } unwrap)
+            if (CurrentNode is null || IsMultiCellSelection() || _view.ActiveEditorFor(CurrentNode) is not { } editor || editor.ToggleMode(element) is not { } unwrap)
             {
                 return false;
             }
@@ -982,7 +985,7 @@ public sealed partial class AuthorView : UserControl
 
         public override bool WrapCurrentInline(string element)
         {
-            if (CurrentNode is null || _view.ActiveEditorFor(CurrentNode) is not { } editor)
+            if (CurrentNode is null || IsMultiCellSelection() || _view.ActiveEditorFor(CurrentNode) is not { } editor)
             {
                 return false;
             }
@@ -994,7 +997,7 @@ public sealed partial class AuthorView : UserControl
 
         public override bool ApplyTextFormat(string prefix, string? token)
         {
-            if (CurrentNode is null)
+            if (CurrentNode is null || IsMultiCellSelection())
             {
                 return false;
             }

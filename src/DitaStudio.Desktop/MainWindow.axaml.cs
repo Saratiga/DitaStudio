@@ -448,6 +448,41 @@ public partial class MainWindow : Window
     private static MapTreeNode? MapNodeAt(object? source) =>
         (source as Visual)?.FindAncestorOfType<TreeViewItem>(includeSelf: true)?.DataContext as MapTreeNode;
 
+    /// <summary>
+    /// Подсказка строки карты обновляется в момент наведения: причина «битой» ссылки или
+    /// краткое описание топика (в том числе несохранённое). Строка без подсказки снимает прежнюю.
+    /// </summary>
+    private void RefreshMapHint(object? source)
+    {
+        if (source is not Visual visual)
+        {
+            return;
+        }
+
+        for (var ancestor = visual; ancestor is not null; ancestor = ancestor.GetVisualParent())
+        {
+            if (ancestor is not StackPanel { DataContext: MapTreeNode node } row)
+            {
+                continue;
+            }
+
+            var title = row.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(text => ReferenceEquals(text.DataContext, node) && text.Text == node.Title);
+            if (title is null)
+            {
+                continue;
+            }
+
+            var hint = ViewModel.Map.HintFor(node);
+            if (!Equals(ToolTip.GetTip(title), hint))
+            {
+                ToolTip.SetTip(title, hint);
+            }
+
+            return;
+        }
+    }
+
     private void OnMapPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         // Нажатие на флажок — не начало перетаскивания строки.
@@ -468,6 +503,8 @@ public partial class MainWindow : Window
 
     private async void OnMapPointerMoved(object? sender, PointerEventArgs e)
     {
+        RefreshMapHint(e.Source);
+
         if (_dragCandidate is null || !e.GetCurrentPoint(MapTreeView).Properties.IsLeftButtonPressed)
         {
             return;

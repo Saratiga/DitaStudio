@@ -88,12 +88,19 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
 
     public virtual bool InsertText(string text) => false;
 
+    /// <summary>Ячейки simpletable и её специализаций, которые считаются текстовыми даже без флага смешанного содержимого.</summary>
+    private static readonly string[] SimpleTableTextCells =
+    {
+        "stentry", "choption", "chdesc", "proptype", "propvalue", "propdesc"
+    };
+
     /// <summary>Первый элемент со смешанным содержимым внутри узла — куда ставить курсор после правки.</summary>
     protected static DitaNode FirstEditable(DitaNode node)
     {
         foreach (var candidate in node.DescendantsAndSelf())
         {
-            if (candidate.Kind == NodeKind.Element && DitaCatalog.Default.Get(candidate.Name) is { IsMixed: true })
+            if (candidate.Kind == NodeKind.Element &&
+                (DitaCatalog.Default.Get(candidate.Name) is { IsMixed: true } || SimpleTableTextCells.Contains(candidate.Name)))
             {
                 return candidate;
             }
@@ -1038,6 +1045,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return null;
         }
 
+        if (IsMultiCellSimpleSelection())
+        {
+            return null;
+        }
+
         BeforeStructuralEdit(Loc.T("Msg_ChangeOutputFormatting"));
         var enabled = EditCommands.ToggleOutputClassToken(CurrentNode, className);
         Changed(FirstEditable(CurrentNode), CurrentNode.Parent, CurrentNode);
@@ -1196,8 +1208,14 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
-        // Выделены ячейки (прямоугольник): выравнивание — у всех сразу.
-        if (prefix == TextFormatting.AlignPrefix && CellSelection is { } selected && CellGrid.Of(selected.Table) is { } selectedGrid)
+        // Несколько ячеек simpletable: блочное форматирование идёт через один CurrentNode и затронуло бы только первую.
+        if (IsMultiCellSimpleSelection())
+        {
+            return false;
+        }
+
+        // Выделены ячейки CALS (прямоугольник): выравнивание — у всех сразу.
+        if (prefix == TextFormatting.AlignPrefix && CellSelection is { } selected && TableCellGrid.Of(selected.Table) is CellGrid selectedGrid)
         {
             var cells = selectedGrid.CellsIn(selected.Range).Select(c => c.Entry).ToList();
             FlushPendingEdits();
@@ -1286,6 +1304,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
     public bool SetBlockFormats(IReadOnlyList<(string Prefix, string? Token)> groups)
     {
         if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        if (IsMultiCellSimpleSelection())
         {
             return false;
         }

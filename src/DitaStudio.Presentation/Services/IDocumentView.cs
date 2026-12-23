@@ -103,6 +103,12 @@ public interface IDocumentView
 
     /// <summary>Переключает на исходный код и переходит к строке.</summary>
     void GoToSourceLine(int line);
+
+    /// <summary>Выравнивает ширины выделенных колонок таблицы (см. <see cref="IAuthorSurface.EqualizeSelectedColumns"/>).</summary>
+    bool EqualizeSelectedColumns() => false;
+
+    /// <summary>Назначает продукт выделенным строкам и ячейкам таблицы (см. <see cref="IAuthorSurface.AssignProductToSelectedCells"/>).</summary>
+    bool AssignProductToSelectedCells(string product) => false;
 }
 
 /// <summary>Структурные операции режима «Автор» над текущим элементом.</summary>
@@ -241,6 +247,18 @@ public interface IAuthorSurface
     bool SelectCurrentRow() => false;
 
     bool SelectCurrentColumn() => false;
+
+    /// <summary>
+    /// Выравнивает ширины выделенных колонок (CALS и simpletable): каждая получает среднее от их прежней суммы,
+    /// невыделенные доли не меняются. false — выделено меньше двух колонок или ячейки не выделены.
+    /// </summary>
+    bool EqualizeSelectedColumns() => false;
+
+    /// <summary>
+    /// Назначает выбранный продукт выделенным строкам и ячейкам (CALS и simpletable): полная строка получает
+    /// product на структурном элементе строки, частичная — на выделенных ячейках. false — пустое имя, нет выделения или целей.
+    /// </summary>
+    bool AssignProductToSelectedCells(string product) => false;
 
     /// <summary>Очищает выделенные ячейки (содержимое уходит, ячейки остаются). false — ячейки не выделены.</summary>
     bool ClearSelectedCells() => false;

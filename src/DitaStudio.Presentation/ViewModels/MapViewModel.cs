@@ -6,6 +6,7 @@ using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Templates;
+using DitaStudio.Presentation.Authoring;
 using DitaStudio.Presentation.Services;
 
 namespace DitaStudio.Presentation.ViewModels;
@@ -119,4 +120,11 @@ public partial class MapViewModel : ObservableObject
 
     private ProjectFile? SelectedFile =>
         SelectedNode?.Item.TargetPath is { } target ? _workspace.Project?.FindFile(target) : null;
+
+    /// <summary>Подсказка строки дерева карты: причина «битой» ссылки или краткое описание целевого топика.
+    /// Читается в момент наведения, поэтому несохранённая правка видна сразу, а пустое описание даёт null.</summary>
+    public string? HintFor(MapTreeNode? node) =>
+        node is not null && _workspace.Project is { } project
+            ? new TopicHintProvider(project).HintFor(node.Item)
+            : null;
 }

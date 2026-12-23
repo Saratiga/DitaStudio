@@ -1,4 +1,6 @@
+using System.Globalization;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
 
 namespace DitaStudio.Core.Editing;
@@ -439,50 +441,41 @@ public static class EditCommands
         return null;
     }
 
-    /// <summary>Список имён колонок tgroup по порядку; создаёт colspec с именами c1..cN, если их не было.</summary>
+    /// <summary>
+    /// Список имён колонок tgroup по порядку; создаёт недостающие <c>colspec</c> (когда их нет совсем или
+    /// только часть) с уникальными именами, не конфликтующими с уже занятыми, и заполняет пустые <c>colname</c>.
+    /// Число колонок — как у сетки: максимум из <c>@cols</c>, числа <c>colspec</c> и фактических ячеек строки.
+    /// </summary>
     internal static List<string> EnsureColumnNames(DitaNode tgroup)
     {
+        var names = CalsBorders.ColumnNames(tgroup);
         var colspecs = tgroup.ElementChildren().Where(e => e.Name == "colspec").ToList();
-        if (colspecs.Count == 0)
+        for (var i = 0; i < colspecs.Count && i < names.Count; i++)
         {
-            var count = DetectColumnCount(tgroup);
-            for (var i = 0; i < count; i++)
+            if (string.IsNullOrEmpty(colspecs[i].GetAttribute("colname")))
+            {
+                colspecs[i].SetAttribute("colname", names[i]);
+            }
+        }
+
+        if (colspecs.Count < names.Count)
+        {
+            // Недостающие colspec дописываются после уже существующих (после title, перед thead/tbody).
+            var anchor = colspecs.Count > 0
+                ? colspecs[^1]
+                : tgroup.ElementChildren().LastOrDefault(e => e.Name == "title");
+            var at = anchor is null ? 0 : tgroup.IndexOf(anchor) + 1;
+            for (var i = colspecs.Count; i < names.Count; i++)
             {
                 var colspec = DitaNode.Element("colspec");
-                colspec.SetAttribute("colname", $"c{i + 1}");
-                colspec.SetAttribute("colnum", (i + 1).ToString());
-                tgroup.Insert(i, colspec);
-            }
-
-            colspecs = tgroup.ElementChildren().Where(e => e.Name == "colspec").ToList();
-        }
-        else
-        {
-            for (var i = 0; i < colspecs.Count; i++)
-            {
-                if (string.IsNullOrEmpty(colspecs[i].GetAttribute("colname")))
-                {
-                    colspecs[i].SetAttribute("colname", $"c{i + 1}");
-                }
+                colspec.SetAttribute("colname", names[i]);
+                colspec.SetAttribute("colnum", (i + 1).ToString(CultureInfo.InvariantCulture));
+                tgroup.Insert(at++, colspec);
+                colspecs.Add(colspec);
             }
         }
 
         return colspecs.Select(c => c.GetAttribute("colname")!).ToList();
-    }
-
-    private static int DetectColumnCount(DitaNode tgroup)
-    {
-        if (int.TryParse(tgroup.GetAttribute("cols"), out var cols) && cols > 0)
-        {
-            return cols;
-        }
-
-        var rows = tgroup.ElementChildren()
-            .Where(e => e.Name is "thead" or "tbody")
-            .SelectMany(e => e.ElementChildren().Where(r => r.Name == "row"))
-            .ToList();
-
-        return rows.Count == 0 ? 1 : rows.Max(r => r.ElementChildren().Count(c => c.Name == "entry"));
     }
 
     /// <summary>Для каждой ячейки строки — её начальная и конечная колонка (с учётом уже стоящих spans).</summary>

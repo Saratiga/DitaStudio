@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Media;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Presentation.Authoring;
 using DitaStudio.Core.Localization;
@@ -84,14 +85,14 @@ public sealed partial class AuthorView
     /// <summary>Выделенные ячейки: таблица и прямоугольник; null — ячейки не выделены.</summary>
     public (DitaNode Table, CellRange Range)? SelectedCells => _cellTable is { } table ? (table, _cellRange) : null;
 
-    /// <summary>Выделенные ячейки (узлы <c>entry</c>) по порядку; пусто — не выделены.</summary>
+    /// <summary>Выделенные ячейки (узлы <c>entry</c>/<c>stentry</c>…) по порядку; пусто — не выделены.</summary>
     public IReadOnlyList<DitaNode> SelectedCellEntries =>
-        _cellTable is { } table && CellGrid.Of(table) is { } grid ? grid.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
+        _cellTable is { } table && TableCellGrid.Of(table) is { } grid ? grid.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
 
     /// <summary>Выделяет прямоугольник ячеек (расширяется до целых объединённых ячеек). false — нет такой таблицы или ячеек.</summary>
     public bool SelectCellRange(DitaNode table, CellRange range, bool focus = false)
     {
-        if (CellGrid.Of(table) is not { } grid)
+        if (TableCellGrid.Of(table) is not { } grid)
         {
             return false;
         }
@@ -155,14 +156,14 @@ public sealed partial class AuthorView
         _cellRange = default;
     }
 
-    // Ячейка CALS-таблицы (entry), в которой лежит узел; null — узел не в ячейке обычной таблицы.
-    private static DitaNode? CalsCellOf(DitaNode node) =>
-        TableCommands.CellOf(node) is { Name: "entry" } cell && cell.Closest("table") is not null ? cell : null;
+    // Ячейка таблицы (entry, stentry, proptype, choption…), в которой лежит узел; null — узел не в ячейке таблицы.
+    private static DitaNode? TableCellOf(DitaNode node) =>
+        TableCommands.CellOf(node) is { } cell && TableCellGrid.Of(cell)?.CellOf(cell) is not null ? cell : null;
 
     // Ячейка таблицы, над которой указатель; вне таблицы (если уже тянем по ячейкам) — ближайшая.
     private DitaNode? CellAtPoint(DitaNode table, Point point, bool nearestIfOutside)
     {
-        if (CellGrid.Of(table) is not { } grid)
+        if (TableCellGrid.Of(table) is not { } grid)
         {
             return null;
         }
@@ -201,14 +202,15 @@ public sealed partial class AuthorView
     // Протяжка и Shift+щелчок: true — это выделение ячеек, событие обработано.
     private bool TryDragCells(PointerEventArgs e, BlockEditor start)
     {
-        if (CalsCellOf(start.Node) is not { } startCell || startCell.Closest("table") is not { } table)
+        if (TableCellOf(start.Node) is not { } startCell || TableCellGrid.Of(startCell) is not { } grid)
         {
             return false;
         }
 
+        var table = grid.Table;
         var point = e.GetPosition(this);
         if (CellAtPoint(table, point, nearestIfOutside: _cellDragging) is not { } target || ReferenceEquals(target, startCell) ||
-            CellGrid.Of(table)?.RangeBetween(startCell, target) is not { } range)
+            grid.RangeBetween(startCell, target) is not { } range)
         {
             if (_cellDragging)
             {
@@ -243,12 +245,20 @@ public sealed partial class AuthorView
     public ContextMenu BuildCellMenu()
     {
         var selection = SelectedCells;
-        var grid = selection is { } s ? CellGrid.Of(s.Table) : null;
+        var grid = selection is { } s ? TableCellGrid.Of(s.Table) : null;
+        var cals = grid as CellGrid;
         var range = grid is not null && selection is { } sel ? grid.Expand(sel.Range) : default;
         var rows = grid is null ? 0 : range.Rows;
         var columns = grid is null ? 0 : range.Columns;
-        var canMerge = grid is not null && TableRanges.CanMerge(grid.Tgroup, range);
-        var single = grid is not null && grid.CellsIn(range).Count == 1 && grid.CellsIn(range)[0] is { ColSpan: > 1 } or { RowSpan: > 1 };
+        var canMerge = cals is not null && TableRanges.CanMerge(cals.Tgroup, range);
+        var single = cals is not null && grid is not null && grid.CellsIn(range).Count == 1 && grid.CellsIn(range)[0] is { ColSpan: > 1 } or { RowSpan: > 1 };
+        // Строки/столбцы диапазоном — только CALS: в simpletable TableCommands работает с первой ячейкой,
+        // поэтому при выделении нескольких строк (столбцов) пункт не предлагаем.
+        var rowEdit = grid is not null && (cals is not null || range.Rows == 1);
+        var columnEdit = grid is not null && (cals is not null || range.Columns == 1);
+        // Выравнивание колонок работает в обеих сетках: нужны только минимум две выделенные колонки.
+        var canEqualize = selection is not null && grid is not null &&
+                          TableColumnLayoutOperations.CanEqualize(selection.Value.Table, range);
 
         void Edit(TableOperation operation, string done)
         {
@@ -265,48 +275,126 @@ public sealed partial class AuthorView
         var align = new MenuItem
         {
             Header = Loc.T("Author_Align"),
+            IsEnabled = cals is not null,
             ItemsSource = TextFormatting.Alignments.Select(a => (Control)Item(a.Label, () =>
             {
-                Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, a.Token);
-                MenuStatus(Loc.T("Author_CellAlignment") + a.Label.ToLowerInvariant() + ".");
+                if (cals is null)
+                {
+                    return;
+                }
+
+                if (Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, a.Token))
+                {
+                    MenuStatus(Loc.T("Author_CellAlignment") + a.Label.ToLowerInvariant() + ".");
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
             })).ToList()
         };
 
         var valign = new MenuItem
         {
             Header = Loc.T("Author_Valign"),
+            IsEnabled = cals is not null,
             ItemsSource = TextFormatting.Valigns.Select(v => (Control)Item(v.Label, () =>
             {
-                Surface.SetCellValign(v.Token);
-                MenuStatus(Loc.T("Author_CellVerticalAlignment") + v.Label.ToLowerInvariant() + ".");
+                if (cals is null)
+                {
+                    return;
+                }
+
+                if (Surface.SetCellValign(v.Token))
+                {
+                    MenuStatus(Loc.T("Author_CellVerticalAlignment") + v.Label.ToLowerInvariant() + ".");
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
             })).ToList()
         };
 
+        // Список продуктов читается из проекта в момент открытия меню; без него подменю недоступно с подсказкой о списке продуктов.
+        var products = Project?.Products ?? Array.Empty<ProductInfo>();
+        var productMenu = new MenuItem
+        {
+            Header = Loc.T("Author_Product"),
+            IsEnabled = products.Count > 0,
+            ItemsSource = products.Select(product => (Control)Item(product.Name, () =>
+            {
+                var count = selection is { } current ? TableProductAssignment.Targets(current.Table, current.Range).Count : 0;
+                if (Surface.AssignProductToSelectedCells(product.Name))
+                {
+                    MenuStatus(Loc.T("Author_ProductAssigned01", product.Name, count));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            })).ToList()
+        };
+        if (products.Count == 0)
+        {
+            ToolTip.SetTip(productMenu, Loc.T("Attr_ProductListEmpty"));
+            ToolTip.SetShowOnDisabled(productMenu, true);
+        }
+
         var items = new List<Control>
         {
-            Item(Loc.T("Menu_TableName"), () => CaptionNameRequested?.Invoke(this, EventArgs.Empty)),
+            Item(Loc.T("Menu_TableName"), () =>
+            {
+                if (cals is not null)
+                {
+                    CaptionNameRequested?.Invoke(this, EventArgs.Empty);
+                }
+            }, cals is not null),
             new Separator(),
-            Item(Loc.T("Menu_InsertRowAbove"), () => Edit(TableOperation.InsertRowAbove, rows > 1 ? Loc.T("Author_RowsInsertedAbove0", rows) : Loc.T("Author_RowInsertedAbove"))),
-            Item(Loc.T("Menu_InsertRowBelow"), () => Edit(TableOperation.InsertRowBelow, rows > 1 ? Loc.T("Author_RowsInsertedBelow0", rows) : Loc.T("Author_RowInsertedBelow"))),
-            Item(Loc.T("Menu_InsertColumnLeft"), () => Edit(TableOperation.InsertColumnLeft, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheLeft0", columns) : Loc.T("Author_ColumnInsertedToTheLeft"))),
-            Item(Loc.T("Menu_InsertColumnRight"), () => Edit(TableOperation.InsertColumnRight, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheRight0", columns) : Loc.T("Author_ColumnInsertedToTheRight"))),
+            Item(Loc.T("Menu_InsertRowAbove"), () => Edit(TableOperation.InsertRowAbove, rows > 1 ? Loc.T("Author_RowsInsertedAbove0", rows) : Loc.T("Author_RowInsertedAbove")), rowEdit),
+            Item(Loc.T("Menu_InsertRowBelow"), () => Edit(TableOperation.InsertRowBelow, rows > 1 ? Loc.T("Author_RowsInsertedBelow0", rows) : Loc.T("Author_RowInsertedBelow")), rowEdit),
+            Item(Loc.T("Menu_InsertColumnLeft"), () => Edit(TableOperation.InsertColumnLeft, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheLeft0", columns) : Loc.T("Author_ColumnInsertedToTheLeft")), columnEdit),
+            Item(Loc.T("Menu_InsertColumnRight"), () => Edit(TableOperation.InsertColumnRight, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheRight0", columns) : Loc.T("Author_ColumnInsertedToTheRight")), columnEdit),
             new Separator(),
-            Item(rows > 1 ? Loc.T("Author_DeleteRows0", rows) : Loc.T("Menu_DeleteRow"), () => Edit(TableOperation.DeleteRow, Loc.T("Author_RowsDeleted"))),
-            Item(columns > 1 ? Loc.T("Author_DeleteColumns0", columns) : Loc.T("Menu_DeleteColumn"), () => Edit(TableOperation.DeleteColumn, Loc.T("Author_ColumnsDeleted"))),
+            Item(rows > 1 ? Loc.T("Author_DeleteRows0", rows) : Loc.T("Menu_DeleteRow"), () => Edit(TableOperation.DeleteRow, Loc.T("Author_RowsDeleted")), rowEdit),
+            Item(columns > 1 ? Loc.T("Author_DeleteColumns0", columns) : Loc.T("Menu_DeleteColumn"), () => Edit(TableOperation.DeleteColumn, Loc.T("Author_ColumnsDeleted")), columnEdit),
             new Separator(),
             Item(Loc.T("Author_MergeCells"), () =>
             {
                 MenuStatus(Surface.MergeCurrentCellRight() ? Loc.T("Author_CellsMerged") : Loc.T("Author_TheseCellsCannotBeMergedA"));
             }, canMerge),
             Item(Loc.T("Menu_SplitCell"), () => Edit(TableOperation.SplitCell, Loc.T("Author_CellSplit")), single),
+            Item(Loc.T("Author_EqualColumnWidths"), () =>
+            {
+                if (Surface.EqualizeSelectedColumns())
+                {
+                    MenuStatus(Loc.T("Author_EqualColumnWidthsDone"));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            }, canEqualize),
             Item(Loc.T("Author_ClearContents"), () =>
             {
-                Surface.ClearSelectedCells();
-                MenuStatus(Loc.T("Author_CellContentsCleared"));
-            }),
+                if (cals is null)
+                {
+                    return;
+                }
+
+                if (Surface.ClearSelectedCells())
+                {
+                    MenuStatus(Loc.T("Author_CellContentsCleared"));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            }, cals is not null),
             align,
             valign,
-            new MenuItem { Header = Loc.T("Menu_Borders"), ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
+            new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
+            productMenu,
             new Separator(),
             Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()),
             Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()),

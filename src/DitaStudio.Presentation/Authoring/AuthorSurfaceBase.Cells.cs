@@ -251,6 +251,58 @@ public abstract partial class AuthorSurfaceBase
         return complete;
     }
 
+    /// <summary>
+    /// Выравнивает ширины выделенных колонок (CALS и simpletable): каждая получает среднее от их прежней суммы,
+    /// невыделенные доли не меняются. Одна правка отмены, выделение остаётся на месте. false — выделено меньше
+    /// двух колонок или ячейки не выделены; снимок и модель тогда не трогаются.
+    /// </summary>
+    public bool EqualizeSelectedColumns()
+    {
+        if (Document is null || CellSelection is not { } selected ||
+            !TableColumnLayoutOperations.CanEqualize(selected.Table, selected.Range))
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_EqualTableColumns"));
+        TableColumnLayoutOperations.Equalize(selected.Table, selected.Range);
+        Changed(FirstEditable(selected.Table), selected.Table.Parent, selected.Table);
+        ReselectCells(selected.Table, selected.Range);
+        return true;
+    }
+
+    /// <summary>
+    /// Назначает выбранный продукт выделенным строкам и ячейкам (CALS и simpletable): полная строка получает
+    /// product на структурном элементе строки, частичная — на выделенных ячейках; вложенный product снимается.
+    /// Одна правка отмены, выделение остаётся на месте. false — пустое имя, нет выделения или целей;
+    /// снимок и модель тогда не трогаются.
+    /// </summary>
+    public bool AssignProductToSelectedCells(string product)
+    {
+        if (Document is null || CellSelection is not { } selected || string.IsNullOrWhiteSpace(product))
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        if (TableProductAssignment.Targets(selected.Table, selected.Range).Count == 0)
+        {
+            return false;
+        }
+
+        BeforeStructuralEdit(Loc.T("Msg_AssignProductToTableSelection"));
+        var count = TableProductAssignment.Assign(selected.Table, selected.Range, product.Trim());
+        if (count == 0)
+        {
+            return false;
+        }
+
+        Changed(FirstEditable(selected.Table), selected.Table.Parent, selected.Table);
+        ReselectCells(selected.Table, selected.Range);
+        return true;
+    }
+
     /// <summary>Выделяет строку таблицы, в которой курсор.</summary>
     public bool SelectCurrentRow() => SelectWhole(row: true);
 
@@ -259,13 +311,31 @@ public abstract partial class AuthorSurfaceBase
 
     private bool SelectWhole(bool row)
     {
-        if (CurrentNode is not { } node || TableCommands.CellOf(node) is not { Name: "entry" } cell || cell.Closest("table") is not { } table ||
-            CellGrid.Of(cell) is not { } grid || grid.CellOf(cell) is not { } gridCell)
+        if (CurrentNode is not { } node || TableCommands.CellOf(node) is not { } cell ||
+            TableCellGrid.Of(cell) is not { } grid || grid.CellOf(cell) is not { } gridCell)
         {
             return false;
         }
 
-        ReselectCells(table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
+        ReselectCells(grid.Table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
         return true;
     }
+
+    /// <summary>Выделено больше одной ячейки (CALS или simpletable): фразовое оформление идёт через один
+    /// активный редактор/CurrentNode и затронуло бы только первую выбранную ячейку, а выделение,
+    /// пересекающее ячейки, не должно становиться форматированием одной ячейки.</summary>
+    protected bool IsMultiCellSelection()
+    {
+        if (CellSelection is not { } selected || TableCellGrid.Of(selected.Table) is not { } grid)
+        {
+            return false;
+        }
+
+        return grid.CellsIn(grid.Expand(selected.Range)).Count > 1;
+    }
+
+    /// <summary>Выделено больше одной ячейки simpletable (не CALS): блочное форматирование идёт через один
+    /// CurrentNode и затронуло бы только первую выбранную ячейку.</summary>
+    protected bool IsMultiCellSimpleSelection() =>
+        CellSelection is { } selected && TableCellGrid.Of(selected.Table) is SimpleCellGrid && IsMultiCellSelection();
 }

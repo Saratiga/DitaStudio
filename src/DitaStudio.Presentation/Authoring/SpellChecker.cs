@@ -16,6 +16,7 @@ public readonly record struct Misspelling(int Start, int Length);
 public sealed class SpellChecker
 {
     private readonly string _directory;
+    private readonly UserWordDictionary _userWords;
     private readonly object _gate = new();
     private readonly HashSet<string> _ignored = new(StringComparer.OrdinalIgnoreCase);
     private Task? _loading;
@@ -23,8 +24,14 @@ public sealed class SpellChecker
     private WordList? _latin;
 
     public SpellChecker(string directory)
+        : this(directory, UserWordDictionary.Default)
+    {
+    }
+
+    public SpellChecker(string directory, UserWordDictionary? userWords = null)
     {
         _directory = directory;
+        _userWords = userWords ?? UserWordDictionary.Default;
     }
 
     /// <summary>Общий экземпляр со словарями из папки Dictionaries рядом с программой.</summary>
@@ -89,10 +96,31 @@ public sealed class SpellChecker
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Слово есть в личном словаре пользователя (без учёта регистра).</summary>
+    public bool IsUserWord(string word) => _userWords.Contains(word);
+
+    /// <summary>Сохраняет слово в личном словаре; подчёркивания обновляются после
+    /// успешной записи. При ошибке записи слово не становится «правильным».</summary>
+    public AddWordResult TryAddUserWord(string word)
+    {
+        var result = _userWords.Add(word);
+        if (result != AddWordResult.Failed)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return result;
+    }
+
     /// <summary>Слово написано верно (или проверить его нечем).</summary>
     public bool Check(string word)
     {
         if (!IsEnabled || !IsReady || word.Length < 2 || !IsCheckable(word))
+        {
+            return true;
+        }
+
+        if (_userWords.Contains(word))
         {
             return true;
         }

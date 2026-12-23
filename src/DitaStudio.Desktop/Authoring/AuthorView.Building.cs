@@ -441,12 +441,24 @@ public sealed partial class AuthorView
     private BlockEditor CreateEditor(InlineContent content)
     {
         var node = content.Node;
-        var editor = new BlockEditor(content);
+        var editor = new BlockEditor(content, Spelling);
+        // Редакторы, созданные для ячейки таблицы (включая пересобранные частично абзацы и
+        // списки внутри неё), живут в одну строку: без автопереноса, а продолжение длинной
+        // строки доступно курсору горизонтальной прокруткой редактора. Текст сноски правится
+        // в панели «Сноски» внизу топика, а не в ячейке, поэтому он по-прежнему переносится.
+        if (node.Name != "fn" && TableCommands.CellOf(node) is not null)
+        {
+            editor.WordWrap = false;
+            editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        }
+
         if (node.Name == "fn")
         {
             // Подсказка — фон BlockEditor, а не текст fn (нижняя область и будущее окно).
             editor.PlaceholderText = Loc.T("Msg_FootnoteText");
         }
+
+        editor.StatusMessage += (_, message) => StatusRequested?.Invoke(this, message);
 
         editor.ContentChanged += (_, _) =>
         {
@@ -516,6 +528,7 @@ public sealed partial class AuthorView
         editor.MouseSelectionFinished += (_, _) => OnMouseSelectionFinished(editor);
         editor.BlocksPasteRequested += (_, _) => _ = PasteBlocksAsync(editor.Node);
         editor.PasteHtmlRequested += (_, e) => e.Handled = PasteHtml(e.Html);
+        editor.RichPasteRequested += (_, e) => e.Handled = PasteInline(editor, e.Nodes);
         editor.PasteImageRequested += (_, e) => e.Handled = PasteImage(e.Png, e.Extension);
         editor.ImageAsFigureRequested += (_, _) => Surface.WrapImageAsFigure();
         editor.TablePasteRequested += (_, e) => e.Handled = PasteTabularText(editor.Node, e.Text);

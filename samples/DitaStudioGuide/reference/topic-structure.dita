@@ -22,7 +22,9 @@
           <stentry>Краткое описание</stentry>
           <stentry><codeph>shortdesc</codeph>, <codeph>abstract</codeph></stentry>
           <stentry>Суть топика в одном-двух предложениях. Показывается в подсказках ссылок и в
-            поиске.</stentry>
+            поиске; при наведении на строку топика в дереве вкладки «Карта» и оглавлении
+            «Автора» показывается только <codeph>shortdesc</codeph>, но не
+            <codeph>abstract</codeph>.</stentry>
         </strow>
         <strow>
           <stentry>Пролог</stentry>

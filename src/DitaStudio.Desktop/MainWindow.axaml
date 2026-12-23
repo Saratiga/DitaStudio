@@ -576,7 +576,7 @@
                                                       ToolTip.Tip="{loc:Tr Tip_PublishCheckbox}" />
                                         </LayoutTransformControl>
                                         <TextBlock Text="{Binding Icon}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Title}" Classes.broken="{Binding IsBroken}" Classes.excluded="{Binding IsExcluded}" VerticalAlignment="Center" ToolTip.Tip="{Binding ToolTip}" />
+                                        <TextBlock Text="{Binding Title}" Classes.broken="{Binding IsBroken}" Classes.excluded="{Binding IsExcluded}" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding ElementName}" FontFamily="{DynamicResource MonoFont}" FontSize="10"
                                                    Foreground="{DynamicResource TagBrush}" VerticalAlignment="Center" />
                                     </StackPanel>

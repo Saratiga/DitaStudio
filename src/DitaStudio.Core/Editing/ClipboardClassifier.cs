@@ -16,7 +16,7 @@ public sealed record ClipboardPayload(
     string? OwnTable = null);
 
 /// <summary>Вид содержимого буфера в порядке приоритета классификатора.</summary>
-public enum ClipboardKind { Empty, Html, Image, DitaBlocks, Table, Text }
+public enum ClipboardKind { Empty, DitaInline, Html, Image, DitaBlocks, Table, Text }
 
 /// <summary>
 /// Один разбор буфера для редактора блока и вставки в точную точку: HTML (даже если в нём нет ни одного блока DITA),
@@ -26,6 +26,11 @@ public static class ClipboardClassifier
 {
     public static ClipboardKind Kind(ClipboardPayload payload)
     {
+        if (FootnoteClipboard.TryDecode(payload.Html, out _, out _))
+        {
+            return ClipboardKind.DitaInline;
+        }
+
         if (!string.IsNullOrWhiteSpace(payload.Html) && HtmlToDita.LooksLikeHtml(payload.Html))
         {
             return ClipboardKind.Html;
