@@ -79,24 +79,27 @@ public sealed partial class AuthorView
 
     private readonly List<CellTint> _tints = new();
     private DitaNode? _cellTable;
+    private ITableCellGrid? _selectedCellGrid;
     private CellRange _cellRange;
     private bool _cellDragging;
 
     /// <summary>Выделенные ячейки: таблица и прямоугольник; null — ячейки не выделены.</summary>
     public (DitaNode Table, CellRange Range)? SelectedCells => _cellTable is { } table ? (table, _cellRange) : null;
 
+    /// <summary>Сетка, по которой построено текущее выделение; сохраняет конкретный tgroup, а не первую группу table.</summary>
+    public ITableCellGrid? SelectedCellGrid => _selectedCellGrid;
+
     /// <summary>Выделенные ячейки (узлы <c>entry</c>/<c>stentry</c>…) по порядку; пусто — не выделены.</summary>
     public IReadOnlyList<DitaNode> SelectedCellEntries =>
-        _cellTable is { } table && TableCellGrid.Of(table) is { } grid ? grid.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
+        _selectedCellGrid is { } current ? current.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
 
     /// <summary>Выделяет прямоугольник ячеек (расширяется до целых объединённых ячеек). false — нет такой таблицы или ячеек.</summary>
-    public bool SelectCellRange(DitaNode table, CellRange range, bool focus = false)
-    {
-        if (TableCellGrid.Of(table) is not { } grid)
-        {
-            return false;
-        }
+    public bool SelectCellRange(DitaNode node, CellRange range, bool focus = false) =>
+        TableCellGrid.Of(node) is { } grid && SelectCellRange(grid, range, focus);
 
+    /// <summary>Выделяет прямоугольник по уже найденной сетке: у CALS с несколькими tgroup это именно нужная группа.</summary>
+    public bool SelectCellRange(ITableCellGrid grid, CellRange range, bool focus = false)
+    {
         range = grid.Expand(range);
         var cells = grid.CellsIn(range);
         var borders = cells.Select(c => (Cell: c, Border: FindBlockBorder(c.Entry))).Where(x => x.Border is not null).ToList();
@@ -130,7 +133,8 @@ public sealed partial class AuthorView
             _tints.Add(new CellTint { Cell = border, Content = content, Host = host });
         }
 
-        _cellTable = table;
+        _cellTable = grid.Table; // настоящая table/simpletable, НЕ tgroup
+        _selectedCellGrid = grid; // вторая tgroup остаётся адресуемой
         _cellRange = range;
         CurrentNode = cells[0].Entry;
         if (focus)
@@ -153,6 +157,7 @@ public sealed partial class AuthorView
 
         _tints.Clear();
         _cellTable = null;
+        _selectedCellGrid = null;
         _cellRange = default;
     }
 
@@ -160,14 +165,9 @@ public sealed partial class AuthorView
     private static DitaNode? TableCellOf(DitaNode node) =>
         TableCommands.CellOf(node) is { } cell && TableCellGrid.Of(cell)?.CellOf(cell) is not null ? cell : null;
 
-    // Ячейка таблицы, над которой указатель; вне таблицы (если уже тянем по ячейкам) — ближайшая.
-    private DitaNode? CellAtPoint(DitaNode table, Point point, bool nearestIfOutside)
+    // Ячейка сетки, над которой указатель; вне таблицы (если уже тянем по ячейкам) — ближайшая.
+    private DitaNode? CellAtPoint(ITableCellGrid grid, Point point, bool nearestIfOutside)
     {
-        if (TableCellGrid.Of(table) is not { } grid)
-        {
-            return null;
-        }
-
         DitaNode? nearest = null;
         var nearestDistance = double.MaxValue;
         foreach (var cell in grid.Cells)
@@ -207,9 +207,8 @@ public sealed partial class AuthorView
             return false;
         }
 
-        var table = grid.Table;
         var point = e.GetPosition(this);
-        if (CellAtPoint(table, point, nearestIfOutside: _cellDragging) is not { } target || ReferenceEquals(target, startCell) ||
+        if (CellAtPoint(grid, point, nearestIfOutside: _cellDragging) is not { } target || ReferenceEquals(target, startCell) ||
             grid.RangeBetween(startCell, target) is not { } range)
         {
             if (_cellDragging)
@@ -222,7 +221,7 @@ public sealed partial class AuthorView
         }
 
         _cellDragging = true;
-        SelectCellRange(table, range);
+        SelectCellRange(grid, range);
         return true;
     }
 

@@ -109,6 +109,9 @@ public interface IDocumentView
 
     /// <summary>Назначает продукт выделенным строкам и ячейкам таблицы (см. <see cref="IAuthorSurface.AssignProductToSelectedCells"/>).</summary>
     bool AssignProductToSelectedCells(string product) => false;
+
+    /// <summary>Делает выбранную полную строку тела шапкой таблицы (см. <see cref="IAuthorSurface.MakeSelectedTableHeader"/>).</summary>
+    bool MakeSelectedTableHeader() => false;
 }
 
 /// <summary>Структурные операции режима «Автор» над текущим элементом.</summary>
@@ -259,6 +262,9 @@ public interface IAuthorSurface
     /// product на структурном элементе строки, частичная — на выделенных ячейках. false — пустое имя, нет выделения или целей.
     /// </summary>
     bool AssignProductToSelectedCells(string product) => false;
+
+    /// <summary>Делает выбранную полную строку тела шапкой таблицы (CALS или simpletable). false — выделение не подходит.</summary>
+    bool MakeSelectedTableHeader() => false;
 
     /// <summary>Очищает выделенные ячейки (содержимое уходит, ячейки остаются). false — ячейки не выделены.</summary>
     bool ClearSelectedCells() => false;

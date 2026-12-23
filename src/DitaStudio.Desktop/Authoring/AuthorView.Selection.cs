@@ -195,9 +195,8 @@ public sealed partial class AuthorView
         if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && TableCellOf(editor.Node) is { } clicked && TableCellGrid.Of(clicked) is { } clickedGrid)
         {
             var from = _cellTable is not null ? SelectedCellEntries.FirstOrDefault() : CurrentNode is { } current ? TableCellOf(current) : null;
-            if (from is not null && !ReferenceEquals(from, clicked) &&
-                TableCommands.TableOf(from) is { } fromTable && ReferenceEquals(fromTable, clickedGrid.Table) &&
-                clickedGrid.RangeBetween(from, clicked) is { } cellRange && SelectCellRange(clickedGrid.Table, cellRange, focus: true))
+            if (from is not null && !ReferenceEquals(from, clicked) && clickedGrid.CellOf(from) is not null &&
+                clickedGrid.RangeBetween(from, clicked) is { } cellRange && SelectCellRange(clickedGrid, cellRange, focus: true))
             {
                 e.Handled = true;
                 return;

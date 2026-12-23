@@ -12,12 +12,18 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Выделенные ячейки: таблица и прямоугольник (строки и столбцы с 0). Null — ячейки не выделены.</summary>
     public virtual (DitaNode Table, CellRange Range)? CellSelection => null;
 
+    /// <summary>Конкретная сетка текущего выделения; нужна для выбора tgroup CALS.</summary>
+    public virtual ITableCellGrid? SelectedCellGrid => null;
+
     public bool HasCellSelection => CellSelection is not null;
 
     /// <summary>Выделяет ячейки прямоугольника (null — снимает выделение). Оболочка подсвечивает их; без неё — ничего не делает.</summary>
     protected virtual void ReselectCells(DitaNode table, CellRange? range)
     {
     }
+
+    /// <summary>Восстановление выбора по конкретной сетке; не подменяет SelectedCells.Table на tgroup.</summary>
+    protected virtual void ReselectCells(ITableCellGrid grid, CellRange? range) => ReselectCells(grid.Table, range);
 
     /// <summary>Ячейки, на которые действует команда: выделенный прямоугольник или (если выделения нет) ячейка под курсором как диапазон из одной ячейки.</summary>
     private (DitaNode Table, DitaNode Tgroup, CellGrid Grid, CellRange Range)? CellTarget()
@@ -309,6 +315,36 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Выделяет столбец таблицы, в котором курсор.</summary>
     public bool SelectCurrentColumn() => SelectWhole(row: false);
 
+    /// <summary>Переносит выбранную полную строку тела в шапку таблицы (CALS или simpletable) одним шагом Undo.</summary>
+    public bool MakeSelectedTableHeader()
+    {
+        if (Document is null || CellSelection is not { } selected || SelectedCellGrid is not { } grid)
+        {
+            return false;
+        }
+
+        var plan = TableHeaderOperations.Plan(grid, selected.Range);
+        if (plan is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_MakeTableHeader"));
+        TableHeaderOperations.Apply(plan);
+        var scope = grid is CellGrid cals ? cals.Tgroup : grid.Table;
+        var after = TableCellGrid.Of(scope);
+        var focus = after?.At(0, 0)?.Entry ?? after?.Cells.FirstOrDefault()?.Entry ?? selected.Table;
+        CurrentNode = focus;
+        Changed(FirstEditable(focus), selected.Table.Parent, selected.Table);
+        if (after is not null)
+        {
+            ReselectCells(after, after.WholeRow(0)); // конкретная новая сетка, Table у неё остаётся внешней table
+        }
+
+        return true;
+    }
+
     private bool SelectWhole(bool row)
     {
         if (CurrentNode is not { } node || TableCommands.CellOf(node) is not { } cell ||
@@ -317,7 +353,7 @@ public abstract partial class AuthorSurfaceBase
             return false;
         }
 
-        ReselectCells(grid.Table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
+        ReselectCells(grid, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
         return true;
     }
 
