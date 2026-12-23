@@ -123,6 +123,26 @@ public partial class InsertViewModel
         }
     }
 
+    /// <summary>Отступ первой строки 1,5 пт сразу всем абзацам и заголовкам документа — одна операция отмены.</summary>
+    [RelayCommand]
+    private void ApplyFirstLineToAll()
+    {
+        var author = _docs.Current?.Author;
+        if (author is null)
+        {
+            return;
+        }
+
+        if (!author.ApplyFirstLineIndentToAll())
+        {
+            return;
+        }
+
+        _docs.RefreshAllTabTitles();
+        _hooks.RefreshAttributePanel?.Invoke();
+        _shell.StatusText = Loc.T("Msg_FirstLineIndentApplied");
+    }
+
     /// <summary>Размеры шрифта для списка на панели: «Обычный» и размеры в пт.</summary>
     public IReadOnlyList<string> FontSizes => new[] { NormalSize }.Concat(TextFormatting.Sizes.Select(s => s.ToString())).Append(CustomSize).ToList();
 

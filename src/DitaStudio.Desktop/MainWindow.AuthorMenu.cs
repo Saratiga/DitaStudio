@@ -197,6 +197,12 @@ public partial class MainWindow
                     Command = ViewModel.Insert.ParagraphSettingsCommand,
                     IsEnabled = node is not null
                 },
+                new MenuItem
+                {
+                    Header = Loc.T("Menu_FirstLineIndentAll"),
+                    Command = ViewModel.Insert.ApplyFirstLineToAllCommand,
+                    IsEnabled = ViewModel.Current is not null
+                },
                 new MenuItem { Header = Loc.T("Win_FontSize"), ItemsSource = sizes },
                 new MenuItem { Header = Loc.T("Win_TextColor"), ItemsSource = colors },
                 new MenuItem { Header = Loc.T("Win_Marker"), ItemsSource = marks },

@@ -582,4 +582,19 @@ public sealed class FirstLineIndentTests
         Assert.Equal(2.0, editor.FirstLineIndentDip, 3);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void ApplyToAll_WhenAlreadyExactlyOnePointFive_DoesNothing()
+    {
+        var (window, author, document, undo) = Show(
+            "<concept id=\"c\"><title outputclass=\"first-line-1_5\">Тема</title><conbody>" +
+            "<p outputclass=\"first-line-1_5\">Абзац.</p></conbody></concept>");
+        document.IsDirty = false;
+        var before = XmlSerializer.ToXml(document.Root);
+        Assert.False(author.Surface.ApplyFirstLineIndentToAll());
+        Assert.Equal(before, XmlSerializer.ToXml(document.Root));
+        Assert.False(document.IsDirty);
+        Assert.Empty(undo);
+        window.Close();
+    }
 }

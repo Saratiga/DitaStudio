@@ -5688,4 +5688,13 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Msg_AssignProductToTableSelection" xml:space="preserve">
     <value>Apply product to table selection</value>
   </data>
+  <data name="Menu_FirstLineIndentAll" xml:space="preserve">
+    <value>1.5 pt first-line indent for all paragraphs and titles</value>
+  </data>
+  <data name="Msg_FirstLineIndentAll" xml:space="preserve">
+    <value>First-line indent for all paragraphs and titles</value>
+  </data>
+  <data name="Msg_FirstLineIndentApplied" xml:space="preserve">
+    <value>A 1.5 pt first-line indent is applied to all paragraphs and titles.</value>
+  </data>
 </root>

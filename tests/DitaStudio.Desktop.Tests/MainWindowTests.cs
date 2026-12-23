@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Schema;
 using DitaStudio.Desktop.Authoring;
 using DitaStudio.Desktop.Views;
@@ -3425,6 +3426,71 @@ public sealed class MainWindowTests : IDisposable
         await running;
         Dispatcher.UIThread.RunJobs();
         Assert.Empty(window.OwnedWindows);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task FirstLineMenu_AppliesAll_UndoesAsOneStep_AndUndoRemovesInheritance()
+    {
+        var (window, vm) = await OpenAsync();
+        var path = Path.Combine(_project, "concepts", "first-line.dita");
+        File.WriteAllText(path,
+            "<concept id=\"fl\"><title outputclass=\"keep first-line-12\">Заголовок</title>" +
+            "<shortdesc outputclass=\"first-line-12\">Кратко.</shortdesc><conbody>" +
+            "<p id=\"plain\">Первый абзац.</p><p outputclass=\"first-line-3\">Второй абзац.</p>" +
+            "<note><p>В примечании.</p></note><ul><li><p>В списке.</p></li></ul>" +
+            "<table><title>Таблица</title><tgroup cols=\"1\"><colspec colname=\"c1\"/><tbody><row>" +
+            "<entry><p>В ячейке.</p></entry></row></tbody></tgroup></table>" +
+            "<fig><title>Рисунок</title><image href=\"pic.png\"/></fig>" +
+            "</conbody></concept>");
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var document = pane.Document;
+        var plain = document.Root.Descendants().Single(n => n.GetAttribute("id") == "plain");
+        pane.AuthorEditor.EditorFor(plain)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        var before = DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root);
+        var beforeUndo = pane.Undo.NextUndoDescription;
+
+        var format = pane.AuthorEditor.EditorFor(plain)!.BuildContextMenu(0).Items.OfType<MenuItem>()
+            .Single(i => (string?)i.Header == "Оформление");
+        var item = format.ItemsSource!.OfType<MenuItem>()
+            .Single(i => (string?)i.Header == "Первая строка 1,5 пт для всех абзацев и заголовков");
+        item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.All(document.Root.DescendantsAndSelf().Where(n => n.Name is "p" or "title"),
+            n => Assert.Equal(1.5, ParagraphFormatting.FirstLineOf(n)!.Value));
+        Assert.Equal("first-line-12", document.Root.Descendants().First(n => n.Name == "shortdesc").GetAttribute("outputclass"));
+        Assert.Equal("Отступ первой строки для всех абзацев и заголовков", pane.Undo.NextUndoDescription);
+        Assert.True(document.IsDirty);
+
+        pane.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        Assert.Equal(beforeUndo, pane.Undo.NextUndoDescription);
+
+        pane.PerformRedo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.All(document.Root.DescendantsAndSelf().Where(n => n.Name is "p" or "title"),
+            n => Assert.Equal(1.5, ParagraphFormatting.FirstLineOf(n)!.Value));
+        Assert.True(document.IsDirty);
+        pane.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+
+        var restored = document.Root.Descendants().Single(n => n.GetAttribute("id") == "plain");
+        pane.AuthorEditor.EditorFor(restored)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        var known = document.Root.Descendants().Where(n => n.Name == "p").ToHashSet();
+        Assert.True(pane.Author.InsertElement("p"));
+        Dispatcher.UIThread.RunJobs();
+        var added = document.Root.Descendants().Single(n => n.Name == "p" && !known.Contains(n));
+        Assert.Null(ParagraphFormatting.FirstLineOf(added));
+        pane.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.DoesNotContain(document.Root.Descendants(), n => ReferenceEquals(n, added));
+        Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
         window.Close();
     }
 

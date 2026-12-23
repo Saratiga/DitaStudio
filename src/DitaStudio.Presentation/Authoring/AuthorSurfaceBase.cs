@@ -1384,6 +1384,28 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         return true;
     }
 
+    public bool ApplyFirstLineIndentToAll()
+    {
+        if (Document is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        var targets = ParagraphFormatting.FirstLineTargets(Document, ParagraphFormatting.FirstLine15Pt);
+        if (targets.Count == 0)
+        {
+            return false;
+        }
+
+        BeforeStructuralEdit(Loc.T("Msg_FirstLineIndentAll"));
+        ParagraphFormatting.ApplyFirstLineToAll(Document, ParagraphFormatting.FirstLine15Pt);
+        var focus = CurrentNode is { } node &&
+                    Document.Root.DescendantsAndSelf().Any(n => ReferenceEquals(n, node)) ? node : null;
+        Changed(focus, null, Document.Root);
+        return true;
+    }
+
     public bool? ToggleCurrentRev()
     {
         if (Document is null || CurrentNode is null)

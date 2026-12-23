@@ -5688,4 +5688,13 @@
   <data name="Msg_AssignProductToTableSelection" xml:space="preserve">
     <value>Пометка продуктом в таблице</value>
   </data>
+  <data name="Menu_FirstLineIndentAll" xml:space="preserve">
+    <value>Первая строка 1,5 пт для всех абзацев и заголовков</value>
+  </data>
+  <data name="Msg_FirstLineIndentAll" xml:space="preserve">
+    <value>Отступ первой строки для всех абзацев и заголовков</value>
+  </data>
+  <data name="Msg_FirstLineIndentApplied" xml:space="preserve">
+    <value>Первая строка 1,5 пт задана для всех абзацев и заголовков.</value>
+  </data>
 </root>
