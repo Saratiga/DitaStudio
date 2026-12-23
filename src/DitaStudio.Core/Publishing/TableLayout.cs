@@ -47,6 +47,35 @@ public static class TableLayout
     public static double[]? CalsFractions(DitaNode tgroup) =>
         Fractions(tgroup.ElementChildren().Where(e => e.Name == "colspec").Select(c => c.GetAttribute("colwidth")).ToList());
 
+    /// <summary>
+    /// Ширины столбцов CALS на <paramref name="columns"/> колонок: недостающие <c>colspec</c> считаются
+    /// как <c>1*</c> (значение по умолчанию <see cref="Fractions"/>), лишние отбрасываются. null — <c>colspec</c>
+    /// нет или ширины не заданы. Длина результата — ровно <paramref name="columns"/> (при columns &gt; 0).
+    /// </summary>
+    public static double[]? CalsFractions(DitaNode tgroup, int columns)
+    {
+        var widths = tgroup.ElementChildren().Where(e => e.Name == "colspec").Select(c => c.GetAttribute("colwidth")).ToList();
+        if (widths.Count == 0)
+        {
+            return null;
+        }
+
+        if (columns > 0)
+        {
+            if (widths.Count > columns)
+            {
+                widths = widths.Take(columns).ToList();
+            }
+
+            while (widths.Count < columns)
+            {
+                widths.Add("1*");
+            }
+        }
+
+        return Fractions(widths);
+    }
+
     /// <summary>Ширины столбцов simpletable из relcolwidth, null — не заданы.</summary>
     public static double[]? SimpleFractions(DitaNode table, int columns)
     {
@@ -78,7 +107,8 @@ public static class TableLayout
     /// <summary>
     /// Доли в процентах (сумма ≈ 100) для записи в XML. Без нижнего порога: маленькие доли остаются
     /// маленькими, равные веса записываются одинаково. По умолчанию 4 знака после запятой; для совсем
-    /// крошечных долей точность повышается, чтобы ненулевой вес не округлился в ноль.
+    /// крошечных долей точность повышается (до 15 знаков), а если и этого мало, положительный вес
+    /// записывается минимальной ненулевой долей 10^-15, а не нулём.
     /// </summary>
     private static List<string> Shares(IReadOnlyList<double> weights)
     {
@@ -92,8 +122,17 @@ public static class TableLayout
         }
 
         var format = "0." + new string('#', decimals);
-        return percents.Select(p => Math.Round(p, decimals, MidpointRounding.AwayFromZero)
-            .ToString(format, CultureInfo.InvariantCulture)).ToList();
+        return percents.Select(p =>
+        {
+            var rounded = Math.Round(p, decimals, MidpointRounding.AwayFromZero);
+            if (p > 0 && rounded <= 0)
+            {
+                // Положительный вес не должен стать «0*» (иначе он читался бы как 1*): пишем минимальную ненулевую долю.
+                rounded = 1d / Math.Pow(10, decimals);
+            }
+
+            return rounded.ToString(format, CultureInfo.InvariantCulture);
+        }).ToList();
     }
 
     /// <summary>Минимальная высота строки из класса row-height-Nmm, мм; null — не задана.</summary>

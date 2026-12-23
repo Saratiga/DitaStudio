@@ -353,8 +353,11 @@ internal static partial class CoreChecks
         Check(partialSpecs.Count == 4 && partialNames.All(n => !string.IsNullOrEmpty(n)) && partialNames.Distinct().Count() == 4 &&
               partialNames[0] == "c3" && partialNames[1] == "c4",
             $"CALS с неполным списком colspec: дописаны colspec с уникальными именами без конфликта с c3/c4 ({string.Join(",", partialNames)})");
-        Check(partialSpecs.All(n => Math.Abs(StarWeight(n.GetAttribute("colwidth")) - 25) < 0.01),
-            $"CALS с неполным списком colspec: все четыре colspec получили доли равной базы: {string.Join(" ", partialSpecs.Select(n => n.GetAttribute("colwidth")))}");
+        var partialPercents = partialSpecs.Select(n => StarWeight(n.GetAttribute("colwidth"))).ToArray();
+        Check(partialPercents.Length == 4 && Math.Abs(partialPercents.Sum() - 100) < 0.01 &&
+              Math.Abs(partialPercents[0] - 100d / 6) < 0.01 && Math.Abs(partialPercents[1] - 50) < 0.01 &&
+              Math.Abs(partialPercents[2] - partialPercents[3]) < 0.01 && Math.Abs(partialPercents[2] - 100d / 6) < 0.01,
+            $"CALS с неполным списком colspec: недостающие веса как 1*, невыделенные 1/6 и 1/2 сохранены, выделенные 2..3 равны: {string.Join(" ", partialSpecs.Select(n => n.GetAttribute("colwidth")))}");
         Check(partialTable.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText)
                   .SequenceEqual(new[] { "a", "b", "c", "d", "e", "f", "g", "h" }),
             "CALS с неполным списком colspec: текст всех восьми ячеек сохранён");
@@ -444,6 +447,17 @@ internal static partial class CoreChecks
               tinyDirectPercents[0] < 1 && Math.Abs(tinyDirectPercents[0] - tinyDirectPercents[1]) < 1e-9 &&
               Math.Abs(tinyDirectPercents[0] - 0.1992) < 0.001,
             $"writers: SetCalsWidths сохраняет крошечные доли без порога 1 % и сумму ≈100 % ({string.Join(" ", tinyDirectPercents.Select(w => w.ToString("0.####", CultureInfo.InvariantCulture)))})");
+
+        // Экстремально крошечная положительная доля не превращается в 0* (иначе вес читался бы как 1*).
+        var extremeTiny = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable>" +
+            "<strow><stentry>a</stentry><stentry>b</stentry></strow></simpletable></conbody></concept>").Root
+            .Descendants().Single(n => n.Name == "simpletable");
+        TableLayout.SetSimpleWidths(extremeTiny, new[] { 1d, 1e18 });
+        var extremeTokens = SimpleWidthPercents(extremeTiny);
+        Check(extremeTokens.Length == 2 && extremeTokens[0] > 0 && extremeTokens[1] > 99.9 &&
+              Math.Abs(extremeTokens.Sum() - 100) < 0.01,
+            $"положительная крошечная доля не становится нулём: {extremeTiny.GetAttribute("relcolwidth")}");
 
         // Рваный relcolwidth: лишние токены → равная база всех колонок; недостающие токены → как 1*.
         var longRaggedDoc = DitaDocument.Parse(

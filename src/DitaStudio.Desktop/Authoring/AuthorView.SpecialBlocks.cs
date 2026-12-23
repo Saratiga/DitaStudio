@@ -127,7 +127,9 @@ public sealed partial class AuthorView
             return;
         }
 
-        var fractions = TableLayout.CalsFractions(grid.Tgroup) ?? Enumerable.Repeat(1.0 / grid.Columns, grid.Columns).ToArray();
+        // Недостающие colspec считаются как 1*: массив всегда на grid.Columns колонок, поэтому индекс ячейки безопасен.
+        var fractions = TableLayout.CalsFractions(grid.Tgroup, grid.Columns) ??
+                        Enumerable.Repeat(1.0 / grid.Columns, grid.Columns).ToArray();
         fractions[gridCell.Col] *= width / cellWidth;
         var total = fractions.Sum();
         for (var i = 0; i < fractions.Length; i++)

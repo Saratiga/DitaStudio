@@ -31,7 +31,8 @@ public static class TableColumnLayoutOperations
 
         double[]? fractions = grid switch
         {
-            CellGrid cals => TableLayout.CalsFractions(cals.Tgroup),
+            // Недостающие colspec считаются как 1*: невыделенные колонки сохраняют свои доли и при неполном списке.
+            CellGrid cals => TableLayout.CalsFractions(cals.Tgroup, grid.Columns),
             _ => TableLayout.SimpleFractions(grid.Table, grid.Columns)
         };
         if (fractions is null || fractions.Length != grid.Columns)

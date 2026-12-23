@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
@@ -739,6 +740,13 @@ public sealed class TableSelectionTests
             "</tgroup></table></conbody></concept>");
         var table = document.Root.Descendants().Single(n => n.Name == "table");
 
+        // Отрисованная сетка «Автора» тоже строится на все четыре колонки, а не только на два colspec.
+        var renderedHandles = author.GetVisualDescendants().OfType<Border>().Where(b => b.Tag is "column-handle").ToList();
+        Assert.Equal(3, renderedHandles.Count);
+        var renderedGrid = Assert.IsType<Grid>(renderedHandles[0].Parent);
+        Assert.Equal(4, renderedGrid.ColumnDefinitions.Count);
+        Assert.Equal(new[] { 0, 1, 2 }, renderedHandles.Select(Grid.GetColumn).OrderBy(column => column).ToArray());
+
         // Колонки 2..3 существуют только как ячейки: сетка обязана их видеть, иначе выделить и выровнять их нельзя.
         Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 2, 3)));
         Assert.Equal(new CellRange(1, 1, 2, 3), author.SelectedCells!.Value.Range);
@@ -755,7 +763,13 @@ public sealed class TableSelectionTests
         Assert.All(names, n => Assert.False(string.IsNullOrEmpty(n)));
         Assert.Equal(4, names.Distinct().Count());
         Assert.Equal(new[] { "c3", "c4" }, names.Take(2).ToArray());
-        Assert.All(specs, s => Assert.InRange(StarWeight(s.GetAttribute("colwidth")), 24.99, 25.01));
+        // Существующие доли 1* и 3* сохранены, отсутствовавшим колонкам — вес 1*; выделенные 2..3 равны.
+        var percents = specs.Select(s => StarWeight(s.GetAttribute("colwidth"))).ToArray();
+        Assert.InRange(percents.Sum(), 99.99, 100.01);
+        Assert.InRange(percents[0], 16.65, 16.68);
+        Assert.InRange(percents[1], 49.99, 50.01);
+        Assert.InRange(percents[2], 16.65, 16.68);
+        Assert.InRange(percents[3], 16.65, 16.68);
         Assert.Equal(new[] { "a", "b", "c", "d", "e", "f", "g", "h" },
             table.Descendants().Where(n => n.Name == "entry").Select(n => n.InnerText).ToArray());
         Assert.Equal(new CellRange(1, 1, 2, 3), author.SelectedCells!.Value.Range);

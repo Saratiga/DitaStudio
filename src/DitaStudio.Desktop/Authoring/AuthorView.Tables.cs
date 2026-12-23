@@ -53,11 +53,11 @@ public sealed partial class AuthorView
     /// Колонка ячейки берётся из colspec (если он есть), иначе — из позиции по порядку.</summary>
     private Control BuildCalsGrid(DitaNode tgroup, List<DitaNode> rows, int headerCount)
     {
-        var colNames = ReadColumnNames(tgroup, rows);
+        var colNames = CalsBorders.ColumnNames(tgroup);
         var columns = colNames.Count;
 
         var grid = new Grid();
-        var fractions = TableLayout.CalsFractions(tgroup) is { } f && f.Length == columns ? f : null;
+        var fractions = TableLayout.CalsFractions(tgroup, columns);
         for (var c = 0; c < columns; c++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition(fractions?[c] * 100 ?? 1, GridUnitType.Star));
@@ -224,23 +224,6 @@ public sealed partial class AuthorView
             .Where(c => c.Kind != NodeKind.Text || !string.IsNullOrWhiteSpace(c.Value))
             .ToList();
         return children.Count == 1 && children[0] is { Kind: NodeKind.Element, Name: "image" };
-    }
-
-    /// <summary>Имена колонок из colspec; если их нет — "c1".."cN" по числу колонок в строках.
-    /// Ничего не меняет в документе — только читает.</summary>
-    private static List<string> ReadColumnNames(DitaNode tgroup, List<DitaNode> rows)
-    {
-        var colspecs = tgroup.ElementChildren().Where(e => e.Name == "colspec").ToList();
-        if (colspecs.Count > 0)
-        {
-            return colspecs.Select((spec, i) => spec.GetAttribute("colname") is { Length: > 0 } name ? name : $"c{i + 1}").ToList();
-        }
-
-        var count = int.TryParse(tgroup.GetAttribute("cols"), out var cols) && cols > 0
-            ? cols
-            : rows.Count == 0 ? 1 : rows.Max(r => r.ElementChildren().Count(c => c.Name == "entry"));
-
-        return Enumerable.Range(1, Math.Max(count, 1)).Select(i => $"c{i}").ToList();
     }
 
     private Control BuildSimpleTable(DitaNode node)

@@ -285,7 +285,7 @@ public static class CalsBorders
     /// поэтому частичный список <c>colspec</c> не прячет остальные колонки от сетки. Сами <c>colspec</c>
     /// не создаются — это делает <see cref="EditCommands.EnsureColumnNames"/>.
     /// </summary>
-    internal static List<string> ColumnNames(DitaNode tgroup) => ColumnNames(tgroup, Rows(tgroup));
+    public static List<string> ColumnNames(DitaNode tgroup) => ColumnNames(tgroup, Rows(tgroup));
 
     private static List<string> ColumnNames(DitaNode tgroup, List<DitaNode> rows)
     {
