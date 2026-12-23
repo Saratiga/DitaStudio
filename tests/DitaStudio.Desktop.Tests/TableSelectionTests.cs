@@ -789,6 +789,8 @@ public sealed class TableSelectionTests
         "<row><entry>d</entry><entry>e</entry><entry>f</entry></row>" +
         "</tbody></tgroup></table></conbody></concept>";
 
+    private const string Png = "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJ0lEQVR4nGM8oaHBMBCAaUBsHbV41OJRi0ctHrV41OJRi0ctHhAAABx5AUDfR9jWAAAAAElFTkSuQmCC";
+
     private static (DitaProject Project, string Root) ProductProject(params string[] products)
     {
         var root = Path.Combine(Path.GetTempPath(), "DitaStudioTableProduct", Guid.NewGuid().ToString("N"));
@@ -1039,6 +1041,106 @@ public sealed class TableSelectionTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProductNote_OnStructuralCell_ShownOnFirstCell_KeepsCellNoteAndContent(bool simpleTable)
+    {
+        var xml = simpleTable
+            ? "<concept id=\"c\"><title>Т</title><conbody><simpletable relcolwidth=\"1* 1*\">" +
+              "<strow product=\"Альфа\"><stentry product=\"Своя\"><p>Первый абзац.</p></stentry><stentry><p>сосед</p></stentry></strow>" +
+              "<strow product=\"Бета\"><stentry><p>обычный</p></stentry><stentry><p>сосед</p></stentry></strow>" +
+              "</simpletable></conbody></concept>"
+            : "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+              "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+              "<row product=\"Альфа\"><entry product=\"Своя\"><p>Первый абзац.</p></entry><entry><p>сосед</p></entry></row>" +
+              "<row product=\"Бета\"><entry><p>обычный</p></entry><entry><p>сосед</p></entry></row>" +
+              "</tbody></tgroup></table></conbody></concept>";
+        var (window, author, document) = Show(xml);
+        try
+        {
+            var rowSuffix = Loc.T("Author_TableRow");
+            // entry/stentry > p — структурная ветка BuildContainer: пометка строки и своя пометка ячейки видны.
+            var notes = AuthorNotes.In(author);
+            Assert.Equal(2, notes.Count);
+            Assert.Contains(notes, note => note == $"product: Своя · product: Альфа · {rowSuffix}");
+            Assert.Contains(notes, note => note == $"product: Бета · {rowSuffix}");
+            var firstParagraph = document.Root.Descendants().First(n => n.Name == "p");
+            Assert.NotNull(author.EditorFor(firstParagraph));
+
+            var table = document.Root.Descendants().First(n => n.Name == (simpleTable ? "simpletable" : "table"));
+            var grid = TableCellGrid.Of(table)!;
+            Assert.True(author.SelectCellRange(table, grid.WholeRow(0)));
+            Assert.True(author.Surface.AssignProductToSelectedCells("Гамма"));
+            Dispatcher.UIThread.RunJobs();
+
+            var row = document.Root.Descendants().First(n => n.Name == (simpleTable ? "strow" : "row"));
+            Assert.Equal("Гамма", row.GetAttribute("product"));
+            notes = AuthorNotes.In(author);
+            Assert.Equal(2, notes.Count);
+            Assert.Contains(notes, note => note == $"product: Гамма · {rowSuffix}");
+            Assert.Contains(notes, note => note == $"product: Бета · {rowSuffix}");
+            Assert.NotNull(author.EditorFor(document.Root.Descendants().First(n => n.Name == "p")));
+            Assert.Equal(new CellRange(0, 0, 0, 1), author.SelectedCells!.Value.Range);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProductNote_OnLoneImageFirstCell_ShownOnFirstCell_AndImageStillRendered(bool simpleTable)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "DitaStudioCellProductNote", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(dir, "pic.png"), Convert.FromBase64String(Png));
+            var xml = simpleTable
+                ? "<concept id=\"c\"><title>Т</title><conbody><simpletable relcolwidth=\"1* 1*\">" +
+                  "<strow product=\"Альфа\"><stentry><image href=\"pic.png\" width=\"800px\"/></stentry><stentry>сосед</stentry></strow>" +
+                  "<strow product=\"Бета\"><stentry>обычный</stentry><stentry>сосед</stentry></strow>" +
+                  "</simpletable></conbody></concept>"
+                : "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+                  "<colspec colname=\"c1\" colwidth=\"1*\"/><colspec colname=\"c2\" colwidth=\"1*\"/><tbody>" +
+                  "<row product=\"Альфа\"><entry><image href=\"pic.png\" width=\"800px\"/></entry><entry>сосед</entry></row>" +
+                  "<row product=\"Бета\"><entry>обычный</entry><entry>сосед</entry></row>" +
+                  "</tbody></tgroup></table></conbody></concept>";
+            var path = Path.Combine(dir, "topic.dita");
+            File.WriteAllText(path, xml);
+            var document = DitaDocument.Load(path);
+            var author = new AuthorView();
+            author.Load(document);
+            var window = new Window { Width = 640, Height = 600, Content = author };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                // Ячейка из одной картинки — отдельная ветка BuildCell: пометка строки всё равно видна.
+                var notes = AuthorNotes.In(author);
+                Assert.Equal(2, notes.Count);
+                Assert.Contains(notes, note => note == $"product: Альфа · {Loc.T("Author_TableRow")}");
+                Assert.Contains(notes, note => note == $"product: Бета · {Loc.T("Author_TableRow")}");
+                var picture = Assert.Single(author.GetVisualDescendants().OfType<ResizableImage>());
+                var imageCell = picture.GetVisualAncestors().OfType<Border>().First(border =>
+                    border.Parent is Grid grid && grid.Children.OfType<Border>().Any(child => child.Tag is "column-handle"));
+                Assert.All(imageCell.GetVisualDescendants().OfType<BlockEditor>(), editor => Assert.False(editor.WordWrap,
+                    "редактору ячейки с картинкой перенос не нужен"));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
     [AvaloniaFact]
     public void CellMenu_Product_ReadsCurrentProducts_AndDisabledWithHintWhenNone()
     {
@@ -1067,12 +1169,14 @@ public sealed class TableSelectionTests
             Assert.False(empty.IsEnabled);
             Assert.Empty(empty.ItemsSource!.OfType<MenuItem>());
             Assert.Equal(Loc.T("Attr_ProductListEmpty"), ToolTip.GetTip(empty));
+            Assert.True(ToolTip.GetShowOnDisabled(empty));
 
             author.Project = null;
             var noProject = ProductSubmenu(author.BuildCellMenu());
             Assert.False(noProject.IsEnabled);
             Assert.Empty(noProject.ItemsSource!.OfType<MenuItem>());
             Assert.Equal(Loc.T("Attr_ProductListEmpty"), ToolTip.GetTip(noProject));
+            Assert.True(ToolTip.GetShowOnDisabled(noProject));
         }
         finally
         {

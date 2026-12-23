@@ -338,6 +338,7 @@ public sealed partial class AuthorView
         if (products.Count == 0)
         {
             ToolTip.SetTip(productMenu, Loc.T("Attr_ProductListEmpty"));
+            ToolTip.SetShowOnDisabled(productMenu, true);
         }
 
         var items = new List<Control>

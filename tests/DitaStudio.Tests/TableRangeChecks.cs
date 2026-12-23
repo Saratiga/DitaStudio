@@ -582,6 +582,28 @@ internal static partial class CoreChecks
         Check(mgrid.Expand(new CellRange(0, 0, 0, 0)) == new CellRange(0, 0, 0, 2) && ErrorCount(mergedDoc) == 0,
             "пометка продуктом: объединённая ячейка по-прежнему занимает три колонки, документ допустим");
 
+        // Вертикальный morerows: строка-цель не смешивается со своими ячейками; объединённая ячейка не получает product повторно.
+        var rowspanDoc = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"3\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><colspec colname=\"c3\"/><tbody>" +
+            "<row><entry morerows=\"1\">a</entry><entry>b</entry><entry>c</entry></row>" +
+            "<row><entry>d</entry><entry>e</entry></row></tbody></tgroup></table></conbody></concept>");
+        var rtable = rowspanDoc.Root.Descendants().Single(n => n.Name == "table");
+        var rgrid = TableCellGrid.Of(rtable)!;
+        var rtargets = TableProductAssignment.Targets(rtable, rgrid.WholeRow(0));
+        Check(rtargets.Count == 3 && rtargets[0] == rgrid.At(0, 0)!.RowNode &&
+              rtargets.Skip(1).All(n => n.Name == "entry"),
+            $"пометка продуктом: morerows — строка-цель и оставшиеся ячейки следующей строки ({string.Join(",", rtargets.Select(n => n.Name + ":" + n.InnerText))})");
+        Check(TableProductAssignment.Assign(rtable, rgrid.WholeRow(0), "Альфа") == 3,
+            "пометка продуктом: morerows — назначены строка и две ячейки");
+        var rrows = rtable.Descendants().Where(n => n.Name == "row").ToList();
+        var rspan = rrows[0].ElementChildren().First();
+        Check(rrows[0].GetAttribute("product") == "Альфа" && rspan.GetAttribute("product") is null &&
+              rrows[1].GetAttribute("product") is null &&
+              rrows[1].ElementChildren().All(n => n.GetAttribute("product") == "Альфа") &&
+              rspan.GetAttribute("morerows") == "1" && ErrorCount(rowspanDoc) == 0,
+            "пометка продуктом: morerows — product строки не продублирован на объединённой ячейке, документ допустим");
+
         // Все условные атрибуты, outputclass, id, href и содержимое сохраняются.
         var attrsDoc = DitaDocument.Parse(
             "<concept id=\"c\"><title>T</title><conbody><table id=\"tbl1\" outputclass=\"framed\" product=\"Таблица\"><tgroup cols=\"2\">" +
