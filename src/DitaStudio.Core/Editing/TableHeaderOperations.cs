@@ -56,7 +56,7 @@ public static class TableHeaderOperations
         }
 
         var cells = grid.CellsIn(range);
-        if (cells.Count == 0 || cells.Any(c => c.Row != range.Row0 || c.RowSpan != 1))
+        if (cells.Count == 0 || cells.Any(c => c.Row != range.Row0 || c.RowSpan != 1 || HasPositiveMoreRows(c.Entry)))
         {
             return null; // morerows: и начало, и продолжение расширяют диапазон за одну строку
         }
@@ -95,6 +95,11 @@ public static class TableHeaderOperations
 
         return null; // Task 2 добавит SimpleCellGrid
     }
+
+    // RowSpan сетки ограничен числом оставшихся строк, поэтому положительный morerows последней строки
+    // выглядит как RowSpan == 1; переносить такую строку в шапку всё равно нельзя.
+    private static bool HasPositiveMoreRows(DitaNode cell) =>
+        int.TryParse(cell.GetAttribute("morerows"), out var more) && more > 0;
 
     private static void ApplyCals(TableHeaderPlan plan)
     {

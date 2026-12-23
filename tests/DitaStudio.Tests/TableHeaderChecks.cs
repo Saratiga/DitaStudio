@@ -200,5 +200,22 @@ internal static partial class CoreChecks
         var vGrid = CellGrid.Of(vertical.Root.Descendants().Single(n => n.Name == "tgroup"))!;
         Rejected(vertical, vGrid, new CellRange(0, 0, 0, 1), "начало morerows через границу строки отклоняется");
         Rejected(vertical, vGrid, new CellRange(1, 1, 0, 1), "продолжение morerows отклоняется");
+
+        // Последняя физическая строка: положительный morerows ограничен сеткой до RowSpan==1,
+        // но перенос в шапку всё равно недопустим — объединение накрыло бы прежние строки шапки в теле.
+        var clamped = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/>" +
+            "<thead><row id=\"old-head\"><entry>H1</entry><entry>H2</entry></row></thead>" +
+            "<tbody><row id=\"keep\"><entry>A1</entry><entry>A2</entry></row>" +
+            "<row id=\"last-span\"><entry morerows=\"1\">B1</entry><entry>B2</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var cGrid = CellGrid.Of(clamped.Root.Descendants().Single(n => n.Name == "tgroup"))!;
+        var cRow = clamped.Root.Descendants().Single(n => n.GetAttribute("id") == "last-span");
+        var cCell = cRow.FirstElement("entry")!;
+        Check(cGrid.CellOf(cCell) is { RowSpan: 1, Row: 2 },
+            "ограниченный сеткой morerows: последняя строка имеет RowSpan==1");
+        Rejected(clamped, cGrid, cGrid.WholeRow(cGrid.CellOf(cCell)!.Row),
+            "последняя строка с morerows=\"1\" отклоняется, даже если RowSpan ограничен одной строкой");
     }
 }
