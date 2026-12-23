@@ -218,4 +218,133 @@ internal static partial class CoreChecks
         Rejected(clamped, cGrid, cGrid.WholeRow(cGrid.CellOf(cCell)!.Row),
             "последняя строка с morerows=\"1\" отклоняется, даже если RowSpan ограничен одной строкой");
     }
+
+    internal static void TableHeaderSimpleTests()
+    {
+        Section("Шапка таблицы: simpletable");
+        const string noHead =
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable id=\"s\"><strow id=\"r1\" product=\"Альфа\" " +
+            "outputclass=\"old-row\" class=\"- topic/strow \"><stentry id=\"a\">A</stentry><stentry id=\"b\">B</stentry></strow>" +
+            "<strow id=\"r2\"><stentry>C</stentry><stentry>D</stentry></strow>" +
+            "<strow id=\"r3\"><stentry>E</stentry><stentry>F</stentry></strow>" +
+            "</simpletable></conbody></concept>";
+        const string withHead =
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable id=\"s\">" +
+            "<sthead id=\"old-head\" product=\"Старый\" outputclass=\"head-style\">" +
+            "<stentry id=\"h1\">H1</stentry><stentry id=\"h2\">H2</stentry></sthead>" +
+            "<strow id=\"r1\"><stentry>A</stentry><stentry>B</stentry></strow>" +
+            "<strow id=\"r2\" product=\"Новый\" platform=\"windows\" outputclass=\"chosen\">" +
+            "<stentry id=\"b1\">B1</stentry><stentry id=\"b2\">B2</stentry></strow>" +
+            "<strow id=\"r3\"><stentry>C</stentry><stentry>D</stentry></strow>" +
+            "</simpletable></conbody></concept>";
+
+        var fresh = DitaDocument.Parse(noHead);
+        var freshTable = fresh.Root.Descendants().Single(n => n.Name == "simpletable");
+        var freshGrid = TableCellGrid.Of(freshTable)!;
+        var oldEntries = freshTable.Descendants().Where(n => n.Name == "stentry").Take(2).ToList();
+        Check(ApplyTableHeader(freshGrid, freshGrid.WholeRow(0)) && ErrorCount(fresh) == 0,
+            "simpletable без шапки: выбранная строка стала шапкой, документ валиден");
+        var created = freshTable.ElementChildren().First(n => n.Name == "sthead");
+        Check(created.GetAttribute("id") == "r1" && created.GetAttribute("product") == "Альфа" &&
+              created.GetAttribute("outputclass") == "old-row" &&
+              created.GetAttribute("class") == DitaStudio.Core.Schema.DitaCatalog.Default.Get("sthead")!.ClassAttr.Trim() &&
+              created.ElementChildren().Select(n => n.GetAttribute("id")).SequenceEqual(new[] { "a", "b" }) &&
+              ReferenceEquals(created.ElementChildren().First(), oldEntries[0]) &&
+              freshTable.ElementChildren().Where(n => n.Name == "strow").Count() == 2 &&
+              freshTable.ElementChildren().First(n => n.Name == "strow").GetAttribute("id") == "r2",
+            "simpletable без шапки: создан sthead с допустимыми атрибутами выбранной строки, её stentry перенесены по порядку, пустого тела нет");
+
+        // Без шапки выбираем среднюю и последнюю строки: новая шапка обязана встать перед ПЕРВЫМ strow,
+        // а не на место выбранной строки (иначе получится strow, sthead, strow — невалидный порядок).
+        foreach (var id in new[] { "r2", "r3" })
+        {
+            var middleOrLast = DitaDocument.Parse(noHead);
+            var tableOrder = middleOrLast.Root.Descendants().Single(n => n.Name == "simpletable");
+            var orderGrid = TableCellGrid.Of(tableOrder)!;
+            var chosenRow = tableOrder.ElementChildren().Single(n => n.GetAttribute("id") == id);
+            var firstCell = chosenRow.ElementChildren().First();
+            var rowIndex = orderGrid.CellOf(firstCell)!.Row;
+            Check(ApplyTableHeader(orderGrid, orderGrid.WholeRow(rowIndex)) && ErrorCount(middleOrLast) == 0,
+                $"simpletable без шапки, выбрана строка {id}: операция успешна и документ валиден");
+            Check(tableOrder.ElementChildren().First().Name == "sthead" &&
+                  tableOrder.ElementChildren().Select(n => n.Name).SequenceEqual(new[] { "sthead", "strow", "strow" }) &&
+                  tableOrder.ElementChildren().Where(n => n.Name == "strow").Select(n => n.GetAttribute("id"))
+                      .SequenceEqual(new[] { "r1", "r2", "r3" }.Where(x => x != id)),
+                $"simpletable без шапки, выбрана строка {id}: sthead стоит перед первым strow, остальные строки сохранили порядок");
+        }
+
+        var headed = DitaDocument.Parse(withHead);
+        var table = headed.Root.Descendants().Single(n => n.Name == "simpletable");
+        var grid = TableCellGrid.Of(table)!;
+        var oldHead = table.ElementChildren().Single(n => n.Name == "sthead");
+        var h1 = oldHead.ElementChildren().First();
+        var h2 = oldHead.ElementChildren().Last();
+        var chosen = table.ElementChildren().Single(n => n.GetAttribute("id") == "r2");
+        var b1 = chosen.ElementChildren().First();
+        Check(ApplyTableHeader(grid, grid.WholeRow(grid.CellOf(b1)!.Row)) && ErrorCount(headed) == 0,
+            "simpletable с шапкой: перенос выполнен, документ валиден");
+        var bodyRows = table.ElementChildren().Where(n => n.Name == "strow").ToList();
+        Check(ReferenceEquals(table.ElementChildren().First(n => n.Name == "sthead"), oldHead) &&
+              oldHead.GetAttribute("id") == "old-head" && oldHead.GetAttribute("product") == "Старый" &&
+              oldHead.GetAttribute("outputclass") == "head-style" && oldHead.GetAttribute("platform") == "windows" &&
+              oldHead.ElementChildren().Select(n => n.GetAttribute("id")).SequenceEqual(new[] { "b1", "b2" }),
+            "simpletable: тот же sthead, его id/outputclass/product сохранены; отсутствующий допустимый platform перенесён с выбранной strow");
+        Check(bodyRows.Select(n => n.GetAttribute("id")).SequenceEqual(new[] { (string?)null, "r1", "r3" }) &&
+              ReferenceEquals(bodyRows[0].ElementChildren().First(), h1) && ReferenceEquals(bodyRows[0].ElementChildren().Last(), h2) &&
+              bodyRows[0].Attributes.Count == 0,
+            "simpletable: прежние stentry шапки стали первым новым strow без атрибутов старого контейнера");
+        Check(table.IndexOf(table.ElementChildren().First(n => n.Name == "sthead")) < table.IndexOf(bodyRows[0]),
+            "simpletable: sthead остаётся перед телом");
+
+        var nestedSimple = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable><strow><stentry>" +
+            "<table id=\"inner-cals\"><tgroup cols=\"1\"><colspec colname=\"i\"/><thead><row><entry>INHEAD</entry></row></thead>" +
+            "<tbody><row><entry>INBODY</entry></row></tbody></tgroup></table>" +
+            "</stentry></strow><strow><stentry>OUTER</stentry></strow></simpletable></conbody></concept>");
+        var innerCals = nestedSimple.Root.Descendants().Single(n => n.Name == "table");
+        var innerBefore = new DitaDocument(innerCals.CloneDeep()).ToXmlString();
+        var nestedSimpleTable = nestedSimple.Root.Descendants().Single(n => n.Name == "simpletable");
+        var nestedSimpleGrid = TableCellGrid.Of(nestedSimpleTable)!;
+        Check(ApplyTableHeader(nestedSimpleGrid, nestedSimpleGrid.WholeRow(0)) &&
+              new DitaDocument(innerCals.CloneDeep()).ToXmlString() == innerBefore &&
+              ReferenceEquals(innerCals.Parent?.Parent?.Parent, nestedSimpleTable) && ErrorCount(nestedSimple) == 0,
+            "перенос строки simpletable не меняет вложенную CALS-таблицу: она остаётся внутри перенесённого stentry");
+
+        var soleWithOld = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable>" +
+            "<sthead><stentry>H</stentry></sthead><strow><stentry>ONLY</stentry></strow></simpletable></conbody></concept>");
+        var soleGrid = TableCellGrid.Of(soleWithOld.Root.Descendants().Single(n => n.Name == "simpletable"))!;
+        Check(ApplyTableHeader(soleGrid, soleGrid.WholeRow(1)) && soleWithOld.Root.Descendants().Count(n => n.Name == "strow") == 1,
+            "simpletable: выбранная единственная строка тела допустима, если прежние stentry шапки образуют новое тело");
+
+        void Rejected(DitaDocument doc, ITableCellGrid g, CellRange range, string label)
+        {
+            var before = doc.ToXmlString();
+            Check(TableHeaderOperations.Plan(g, range) is null && doc.ToXmlString() == before, label);
+        }
+
+        var sole = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><simpletable><strow><stentry>ONLY</stentry></strow></simpletable></conbody></concept>");
+        var soleTable = sole.Root.Descendants().Single(n => n.Name == "simpletable");
+        var soleNoHead = TableCellGrid.Of(soleTable)!;
+        Rejected(sole, soleNoHead, soleNoHead.WholeRow(0), "simpletable: единственная строка тела без шапки отклоняется");
+
+        var props = DitaDocument.Parse(
+            "<reference id=\"c\"><title>Т</title><refbody><properties>" +
+            "<prophead><proptypehd>Тип</proptypehd><propvaluehd>Значение</propvaluehd><propdeschd>Описание</propdeschd></prophead>" +
+            "<property><proptype>alpha</proptype><propvalue>1</propvalue><propdesc>первый</propdesc></property>" +
+            "</properties></refbody></reference>");
+        var propTable = props.Root.Descendants().Single(n => n.Name == "properties");
+        var propGrid = TableCellGrid.Of(propTable)!;
+        Rejected(props, propGrid, propGrid.WholeRow(1), "properties: команда отсутствует");
+
+        var choices = DitaDocument.Parse(
+            "<task id=\"c\"><title>T</title><taskbody><steps><step><cmd>Выберите</cmd><choicetable>" +
+            "<chhead><choptionhd>Вариант</choptionhd><chdeschd>Описание</chdeschd></chhead>" +
+            "<chrow><choption>1</choption><chdesc>Первый</chdesc></chrow>" +
+            "</choicetable></step></steps></taskbody></task>");
+        var choiceTable = choices.Root.Descendants().Single(n => n.Name == "choicetable");
+        var choiceGrid = TableCellGrid.Of(choiceTable)!;
+        Rejected(choices, choiceGrid, choiceGrid.WholeRow(1), "choicetable: команда отсутствует");
+    }
 }

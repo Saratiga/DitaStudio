@@ -1,4 +1,5 @@
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Schema;
 using DitaStudio.Core.Validation;
 
 namespace DitaStudio.Core.Editing;
@@ -93,7 +94,48 @@ public static class TableHeaderOperations
             return new TableHeaderPlan(row, body, header, false, Array.Empty<KeyValuePair<string, string>>());
         }
 
-        return null; // Task 2 добавит SimpleCellGrid
+        if (grid is SimpleCellGrid simple)
+        {
+            var table = simple.Table;
+            if (table.Name != "simpletable" || row.Name != "strow" || !ReferenceEquals(row.Parent, table) ||
+                row.ElementChildren().Count(e => e.Name == "stentry") != cells.Count)
+            {
+                return null;
+            }
+
+            var header = table.ElementChildren().FirstOrDefault(e => e.Name == "sthead");
+            var bodyRows = table.ElementChildren().Count(e => e.Name == "strow");
+            if (header is null && bodyRows <= 1)
+            {
+                return null;
+            }
+
+            return new TableHeaderPlan(row, table, header, true, HeaderAttributes(row, header));
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<KeyValuePair<string, string>> HeaderAttributes(DitaNode row, DitaNode? header)
+    {
+        var target = DitaCatalog.Default.Get("sthead");
+        if (target is null)
+        {
+            return Array.Empty<KeyValuePair<string, string>>();
+        }
+
+        var result = row.Attributes
+            .Where(a => a.Name != "class" && target.Attributes.ContainsKey(a.Name) &&
+                        (header is null || !header.HasAttribute(a.Name)))
+            .Select(a => new KeyValuePair<string, string>(a.Name, a.Value))
+            .ToList();
+        if (row.HasAttribute("class") && target.Attributes.ContainsKey("class") &&
+            (header is null || !header.HasAttribute("class")))
+        {
+            result.Add(new KeyValuePair<string, string>("class", target.ClassAttr.Trim()));
+        }
+
+        return result;
     }
 
     // RowSpan сетки ограничен числом оставшихся строк, поэтому положительный morerows последней строки
@@ -124,7 +166,46 @@ public static class TableHeaderOperations
         head.Add(plan.Row);
     }
 
-    private static void ApplySimple(TableHeaderPlan plan) => throw new NotSupportedException();
+    private static void ApplySimple(TableHeaderPlan plan)
+    {
+        var table = plan.Body;
+        var head = plan.Header;
+        if (head is null)
+        {
+            head = DitaNode.Element("sthead");
+            foreach (var attribute in plan.HeaderAttributes)
+            {
+                head.SetAttribute(attribute.Key, attribute.Value);
+            }
+
+            // Не на место выбранной строки: sthead в модели simpletable всегда идёт перед всеми strow.
+            table.Insert(table.IndexOf(table.ElementChildren().First(e => e.Name == "strow")), head);
+        }
+        else
+        {
+            foreach (var attribute in plan.HeaderAttributes)
+            {
+                head.SetAttribute(attribute.Key, attribute.Value); // только отсутствующие у контейнера
+            }
+
+            var oldEntries = head.ElementChildren().Where(e => e.Name == "stentry").ToList();
+            var newBodyRow = DitaNode.Element("strow");
+            table.Insert(table.IndexOf(table.ElementChildren().First(e => e.Name == "strow")), newBodyRow);
+            foreach (var entry in oldEntries)
+            {
+                head.Remove(entry);
+                newBodyRow.Add(entry);
+            }
+        }
+
+        foreach (var entry in plan.Row.ElementChildren().Where(e => e.Name == "stentry").ToList())
+        {
+            plan.Row.Remove(entry);
+            head.Add(entry);
+        }
+
+        plan.Row.RemoveSelf();
+    }
 
     private static DitaNode RootOf(DitaNode node)
     {
