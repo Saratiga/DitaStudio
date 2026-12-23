@@ -251,6 +251,10 @@ public sealed partial class AuthorView
         var columns = grid is null ? 0 : range.Columns;
         var canMerge = cals is not null && TableRanges.CanMerge(cals.Tgroup, range);
         var single = cals is not null && grid is not null && grid.CellsIn(range).Count == 1 && grid.CellsIn(range)[0] is { ColSpan: > 1 } or { RowSpan: > 1 };
+        // Строки/столбцы диапазоном — только CALS: в simpletable TableCommands работает с первой ячейкой,
+        // поэтому при выделении нескольких строк (столбцов) пункт не предлагаем.
+        var rowEdit = grid is not null && (cals is not null || range.Rows == 1);
+        var columnEdit = grid is not null && (cals is not null || range.Columns == 1);
 
         void Edit(TableOperation operation, string done)
         {
@@ -267,10 +271,22 @@ public sealed partial class AuthorView
         var align = new MenuItem
         {
             Header = Loc.T("Author_Align"),
+            IsEnabled = cals is not null,
             ItemsSource = TextFormatting.Alignments.Select(a => (Control)Item(a.Label, () =>
             {
-                Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, a.Token);
-                MenuStatus(Loc.T("Author_CellAlignment") + a.Label.ToLowerInvariant() + ".");
+                if (cals is null)
+                {
+                    return;
+                }
+
+                if (Surface.SetCurrentBlockFormat(TextFormatting.AlignPrefix, a.Token))
+                {
+                    MenuStatus(Loc.T("Author_CellAlignment") + a.Label.ToLowerInvariant() + ".");
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
             })).ToList()
         };
 
@@ -280,22 +296,39 @@ public sealed partial class AuthorView
             IsEnabled = cals is not null,
             ItemsSource = TextFormatting.Valigns.Select(v => (Control)Item(v.Label, () =>
             {
-                Surface.SetCellValign(v.Token);
-                MenuStatus(Loc.T("Author_CellVerticalAlignment") + v.Label.ToLowerInvariant() + ".");
+                if (cals is null)
+                {
+                    return;
+                }
+
+                if (Surface.SetCellValign(v.Token))
+                {
+                    MenuStatus(Loc.T("Author_CellVerticalAlignment") + v.Label.ToLowerInvariant() + ".");
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
             })).ToList()
         };
 
         var items = new List<Control>
         {
-            Item(Loc.T("Menu_TableName"), () => CaptionNameRequested?.Invoke(this, EventArgs.Empty)),
+            Item(Loc.T("Menu_TableName"), () =>
+            {
+                if (cals is not null)
+                {
+                    CaptionNameRequested?.Invoke(this, EventArgs.Empty);
+                }
+            }, cals is not null),
             new Separator(),
-            Item(Loc.T("Menu_InsertRowAbove"), () => Edit(TableOperation.InsertRowAbove, rows > 1 ? Loc.T("Author_RowsInsertedAbove0", rows) : Loc.T("Author_RowInsertedAbove"))),
-            Item(Loc.T("Menu_InsertRowBelow"), () => Edit(TableOperation.InsertRowBelow, rows > 1 ? Loc.T("Author_RowsInsertedBelow0", rows) : Loc.T("Author_RowInsertedBelow"))),
-            Item(Loc.T("Menu_InsertColumnLeft"), () => Edit(TableOperation.InsertColumnLeft, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheLeft0", columns) : Loc.T("Author_ColumnInsertedToTheLeft"))),
-            Item(Loc.T("Menu_InsertColumnRight"), () => Edit(TableOperation.InsertColumnRight, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheRight0", columns) : Loc.T("Author_ColumnInsertedToTheRight"))),
+            Item(Loc.T("Menu_InsertRowAbove"), () => Edit(TableOperation.InsertRowAbove, rows > 1 ? Loc.T("Author_RowsInsertedAbove0", rows) : Loc.T("Author_RowInsertedAbove")), rowEdit),
+            Item(Loc.T("Menu_InsertRowBelow"), () => Edit(TableOperation.InsertRowBelow, rows > 1 ? Loc.T("Author_RowsInsertedBelow0", rows) : Loc.T("Author_RowInsertedBelow")), rowEdit),
+            Item(Loc.T("Menu_InsertColumnLeft"), () => Edit(TableOperation.InsertColumnLeft, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheLeft0", columns) : Loc.T("Author_ColumnInsertedToTheLeft")), columnEdit),
+            Item(Loc.T("Menu_InsertColumnRight"), () => Edit(TableOperation.InsertColumnRight, columns > 1 ? Loc.T("Author_ColumnsInsertedToTheRight0", columns) : Loc.T("Author_ColumnInsertedToTheRight")), columnEdit),
             new Separator(),
-            Item(rows > 1 ? Loc.T("Author_DeleteRows0", rows) : Loc.T("Menu_DeleteRow"), () => Edit(TableOperation.DeleteRow, Loc.T("Author_RowsDeleted"))),
-            Item(columns > 1 ? Loc.T("Author_DeleteColumns0", columns) : Loc.T("Menu_DeleteColumn"), () => Edit(TableOperation.DeleteColumn, Loc.T("Author_ColumnsDeleted"))),
+            Item(rows > 1 ? Loc.T("Author_DeleteRows0", rows) : Loc.T("Menu_DeleteRow"), () => Edit(TableOperation.DeleteRow, Loc.T("Author_RowsDeleted")), rowEdit),
+            Item(columns > 1 ? Loc.T("Author_DeleteColumns0", columns) : Loc.T("Menu_DeleteColumn"), () => Edit(TableOperation.DeleteColumn, Loc.T("Author_ColumnsDeleted")), columnEdit),
             new Separator(),
             Item(Loc.T("Author_MergeCells"), () =>
             {
@@ -304,9 +337,20 @@ public sealed partial class AuthorView
             Item(Loc.T("Menu_SplitCell"), () => Edit(TableOperation.SplitCell, Loc.T("Author_CellSplit")), single),
             Item(Loc.T("Author_ClearContents"), () =>
             {
-                Surface.ClearSelectedCells();
-                MenuStatus(Loc.T("Author_CellContentsCleared"));
-            }),
+                if (cals is null)
+                {
+                    return;
+                }
+
+                if (Surface.ClearSelectedCells())
+                {
+                    MenuStatus(Loc.T("Author_CellContentsCleared"));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            }, cals is not null),
             align,
             valign,
             new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },

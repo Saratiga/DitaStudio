@@ -5,8 +5,31 @@ namespace DitaStudio.Core.Editing;
 /// <summary>Фабрика сетки таблицы в режиме «Автор»: CALS-сетка либо сетка simpletable — по любой ноде таблицы.</summary>
 public static class TableCellGrid
 {
-    /// <summary>Сетка таблицы, в которой лежит узел; null — узел не в таблице.</summary>
-    public static ITableCellGrid? Of(DitaNode node) => (ITableCellGrid?)SimpleCellGrid.Of(node) ?? CellGrid.Of(node);
+    /// <summary>Сетка таблицы, в которой лежит узел; null — узел не в таблице. Побеждает ближайшая таблица-владелец:
+    /// CALS внутри simpletable и simpletable внутри CALS разрешаются каждый в свою сетку.</summary>
+    public static ITableCellGrid? Of(DitaNode node)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (current.Name == "tgroup")
+            {
+                return CellGrid.Of(current);
+            }
+
+            if (current.Name is "simpletable" or "properties" or "choicetable")
+            {
+                return SimpleCellGrid.Of(current);
+            }
+
+            if (current.ElementChildren().FirstOrDefault(e => e.Name == "tgroup") is { } tgroup)
+            {
+                // CALS-таблица (в т.ч. специализация) — узел с дочерним tgroup; берём именно его tgroup, а не предка.
+                return CellGrid.Of(tgroup);
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>

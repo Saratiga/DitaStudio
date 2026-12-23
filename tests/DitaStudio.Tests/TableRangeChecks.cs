@@ -123,6 +123,54 @@ internal static partial class CoreChecks
         var pgrid = TableCellGrid.Of(ptable)!;
         Check(pgrid.Rows == 2 && pgrid.Columns == 3 && pgrid.At(1, 2)?.Entry.InnerText == "первый",
             "properties: шапка и строка, ячейка (1;2) — «первый»");
+
+        // Вложенная CALS-таблица внутри ячейки simpletable: фабрика отдаёт ближайшую таблицу, а не внешнюю простую.
+        var nested = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><simpletable>" +
+            "<strow><stentry>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row><entry>x1</entry><entry>x2</entry></row>" +
+            "<row><entry>x3</entry><entry>x4</entry></row>" +
+            "</tbody></tgroup></table>" +
+            "</stentry><stentry>outer</stentry></strow>" +
+            "</simpletable></conbody></concept>");
+        var nSimple = nested.Root.Descendants().Single(n => n.Name == "simpletable");
+        var nTable = nested.Root.Descendants().Single(n => n.Name == "table");
+        var nEntry = nested.Root.Descendants().Single(n => n.Name == "entry" && n.InnerText == "x4");
+        var innerGrid = TableCellGrid.Of(nEntry);
+        Check(innerGrid is CellGrid && ReferenceEquals(innerGrid.Table, nTable),
+            "вложенная CALS внутри simpletable: фабрика даёт CALS-сетку ближайшей таблицы");
+        Check(innerGrid is { Rows: 2, Columns: 2 } && ReferenceEquals(innerGrid.At(1, 1)?.Entry, nEntry) &&
+              innerGrid.CellOf(nEntry) is { Row: 1, Col: 1 },
+            "сетка вложенной CALS-таблицы 2×2, ячейка x4 — (1;1)");
+        var outerCell = nTable.Parent;
+        while (outerCell is not null && outerCell.Name != "stentry")
+        {
+            outerCell = outerCell.Parent;
+        }
+        var outerGrid = TableCellGrid.Of(outerCell!);
+        Check(TableCellGrid.Of(nTable) is { } fromTable && ReferenceEquals(fromTable.Table, nTable) &&
+              TableCellGrid.Of(nEntry.Parent!) is { } fromRow && ReferenceEquals(fromRow.Table, nTable),
+            "вложенная CALS-сетка находится от самой таблицы и от строки");
+        Check(outerGrid is SimpleCellGrid && ReferenceEquals(outerGrid.Table, nSimple) && outerGrid.Rows == 1 && outerGrid.Columns == 2,
+            "внешняя simpletable по-прежнему даёт свою простую сетку 1×2");
+        Check(innerGrid is not null && outerGrid is not null && !ReferenceEquals(innerGrid.Table, outerGrid.Table),
+            "у вложенной CALS и внешней simpletable разные таблицы-владельцы");
+
+        // Обратная вложенность: simpletable внутри ячейки CALS — ближайшая простая таблица, а не внешняя CALS.
+        var reverse = DitaDocument.Parse(
+            "<concept id=\"c\"><title>T</title><conbody><table><tgroup cols=\"1\"><colspec colname=\"c1\"/><tbody><row><entry>" +
+            "<simpletable><strow><stentry>s1</stentry><stentry>s2</stentry></strow></simpletable>" +
+            "</entry></row></tbody></tgroup></table></conbody></concept>");
+        var outerTable = reverse.Root.Descendants().Single(n => n.Name == "table");
+        var innerSimple = reverse.Root.Descendants().Single(n => n.Name == "simpletable");
+        var innerSimpleEntry = innerSimple.Descendants().Single(n => n.Name == "stentry" && n.InnerText == "s2");
+        var nearestSimple = TableCellGrid.Of(innerSimpleEntry);
+        Check(nearestSimple is SimpleCellGrid && ReferenceEquals(nearestSimple.Table, innerSimple) && nearestSimple.Columns == 2,
+            "simpletable внутри CALS: фабрика отдаёт ближайшую простую таблицу");
+        var outerCals = TableCellGrid.Of(outerTable);
+        Check(outerCals is CellGrid && ReferenceEquals(outerCals.Table, outerTable) && outerCals.Rows == 1 && outerCals.Columns == 1,
+            "внешняя CALS-таблица по-прежнему даёт свою CALS-сетку");
     }
 
     internal static void ValignTests()

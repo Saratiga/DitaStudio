@@ -516,28 +516,32 @@ public sealed partial class AuthorView
             return;
         }
 
-        // Выделены ячейки: Delete и Backspace очищают их, Esc снимает выделение.
+        // Выделены ячейки: Escape снимает выделение всегда. Delete/Backspace и Ctrl+C/X/V обрабатываются только для CALS;
+        // у simpletable эти клавиши не перехватываются (очистка/копирование simpletable — не в этой задаче).
         if (!e.Handled && _cellTable is not null)
         {
-            if (e.Key is Key.Delete or Key.Back)
-            {
-                e.Handled = true;
-                Surface.ClearSelectedCells();
-            }
-            else if (e.Key is Key.C or Key.X && e.KeyModifiers == KeyModifiers.Control)
-            {
-                e.Handled = true;
-                _ = CopyCellsAsync(cut: e.Key == Key.X);
-            }
-            else if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control)
-            {
-                e.Handled = true;
-                _ = PasteIntoSelectedCellsAsync();
-            }
-            else if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape)
             {
                 e.Handled = true;
                 Deselect();
+            }
+            else if (CellGrid.Of(_cellTable) is not null)
+            {
+                if (e.Key is Key.Delete or Key.Back)
+                {
+                    e.Handled = true;
+                    Surface.ClearSelectedCells();
+                }
+                else if (e.Key is Key.C or Key.X && e.KeyModifiers == KeyModifiers.Control)
+                {
+                    e.Handled = true;
+                    _ = CopyCellsAsync(cut: e.Key == Key.X);
+                }
+                else if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control)
+                {
+                    e.Handled = true;
+                    _ = PasteIntoSelectedCellsAsync();
+                }
             }
 
             return;
