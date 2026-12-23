@@ -3390,6 +3390,9 @@
   <data name="Menu_WrapIn" xml:space="preserve">
     <value>Обернуть в…</value>
   </data>
+  <data name="Menu_RetagBlocks" xml:space="preserve">
+    <value>Переназначить в…</value>
+  </data>
   <data name="Msg_0IsNotPublishedNotIn" xml:space="preserve">
     <value>«{0}» не публикуется (ни в HTML, ни в PDF, ни в DOCX); ссылки и ключи из него работают.</value>
   </data>
@@ -4436,6 +4439,9 @@
   </data>
   <data name="Msg_WrapIn0" xml:space="preserve">
     <value>Обернуть в &lt;{0}&gt;</value>
+  </data>
+  <data name="Msg_RetagBlocks0" xml:space="preserve">
+    <value>Переназначить в &lt;{0}&gt;</value>
   </data>
   <data name="Msg_XLIFFFiles" xml:space="preserve">
     <value>Файлы XLIFF</value>
