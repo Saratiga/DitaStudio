@@ -1,6 +1,10 @@
+using System.Text.RegularExpressions;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Validation;
+using DitaStudio.Docx;
 
 namespace DitaStudio.Tests;
 
@@ -223,5 +227,71 @@ internal static partial class CoreChecks
         Check(!ParagraphFormatting.ApplyDocumentDefaultToRetagged(retagUniformlyEmpty, keptNode) &&
               ParagraphFormatting.FirstLineOf(keptNode) == 3,
             "retag: отсутствие токена у всех остальных не снимает уже имеющийся first-line-*");
+    }
+
+    internal static void FirstLinePublishingTests()
+    {
+        Section("Первая строка 1,5 пт: HTML/PDF-стиль и DOCX");
+        Check(ParagraphFormatting.ClassCss(ParagraphFormatting.FirstLine15Token) == "text-indent: 1.5pt" &&
+              TextFormatting.CustomClassCss(ParagraphFormatting.FirstLine15Token) == "text-indent: 1.5pt",
+            "общий путь HTML/PDF отдаёт text-indent: 1.5pt для first-line-1_5");
+
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] = """
+                <concept id="t">
+                  <title outputclass="first-line-1_5">Заголовок с отступом</title>
+                  <conbody><p outputclass="first-line-1_5">Абзац с отступом.</p></conbody>
+                </concept>
+                """,
+            ["m.ditamap"] = "<map><title>M</title><topicref href=\"t.dita\"/></map>"
+        }, (root, project) =>
+        {
+            var htmlPath = new HtmlPublisher(project).Publish(Path.Combine(root, "m.ditamap"),
+                new PublishOptions { OutputDirectory = Path.Combine(root, "out"), SingleFile = true }).EntryFile;
+            var html = File.ReadAllText(htmlPath);
+
+            // Проверяем объявление именно у элементов с классом, а не где-то в CSS:
+            // имя и порядок атрибутов тега могут меняться, смысл — нет.
+            // Заголовок DITA выводится как h1…h6, а не как <title>.
+            var openTags = Regex.Matches(html, "<(p|h[1-6])\\b[^>]*>", RegexOptions.IgnoreCase).Cast<Match>().Select(m => m.Value).ToList();
+            bool HasIndent(string tag) => Regex.IsMatch(tag, "class\\s*=\\s*\"[^\"]*\\bfirst-line-1_5\\b", RegexOptions.IgnoreCase) &&
+                Regex.IsMatch(tag, "style\\s*=\\s*\"[^\"]*text-indent:\\s*1\\.5pt", RegexOptions.IgnoreCase);
+            var indentedP = openTags.Where(t => Regex.IsMatch(t, "^<p\\b", RegexOptions.IgnoreCase) && HasIndent(t)).ToList();
+            var indentedTitle = openTags.Where(t => Regex.IsMatch(t, "^<h[1-6]\\b", RegexOptions.IgnoreCase) && HasIndent(t)).ToList();
+            Check(indentedP.Count >= 1 && indentedTitle.Count >= 1,
+                "HTML: у p и заголовка (h1…h6) с классом first-line-1_5 есть text-indent: 1.5pt в style");
+            Check(html.Contains("first-line-1_5"), "HTML: класс first-line-1_5 остаётся в разметке");
+
+            var docx = Path.Combine(root, "first-line.docx");
+            new DocxPublisher(project).Publish(Path.Combine(root, "m.ditamap"), new PublishOptions { Language = "ru" }, docx);
+            CheckValidDocx(docx, "first-line-1_5");
+            using var package = WordprocessingDocument.Open(docx, false);
+            var styles = package.MainDocumentPart!.StyleDefinitionsPart!.Styles!
+                .Elements<Style>().Where(s => s.StyleId?.Value is not null)
+                .ToDictionary(s => s.StyleId!.Value!, s => s);
+            var body = package.MainDocumentPart.Document.Body!;
+            string? FirstLine(Paragraph paragraph)
+            {
+                var direct = paragraph.ParagraphProperties?.Indentation?.FirstLine?.Value;
+                if (direct is not null)
+                {
+                    return direct;
+                }
+
+                var id = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
+                return id is not null && styles.TryGetValue(id, out var style)
+                    ? style.StyleParagraphProperties?.Indentation?.FirstLine?.Value
+                    : null;
+            }
+
+            // Оглавление тоже содержит текст заголовка (стили TOC*), поэтому его строки не берём.
+            bool NotToc(Paragraph p) => p.ParagraphProperties?.ParagraphStyleId?.Val?.Value is not { } id ||
+                !id.StartsWith("TOC", StringComparison.Ordinal);
+            var bodyParagraph = body.Descendants<Paragraph>().First(p => NotToc(p) && p.InnerText.Contains("Абзац с отступом"));
+            var titleParagraph = body.Descendants<Paragraph>().First(p => NotToc(p) && p.InnerText.Contains("Заголовок с отступом"));
+            Check(FirstLine(bodyParagraph) == "30" && FirstLine(titleParagraph) == "30",
+                "DOCX: w:firstLine=30 twips у абзаца и заголовка (напрямую или в pStyle)");
+        });
     }
 }

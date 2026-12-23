@@ -166,6 +166,7 @@ public sealed class CoreTests
     [Fact] public void ParagraphFormattingTests() => Run(CoreChecks.ParagraphFormattingTests);
     [Fact] public void FirstLineFormattingTests() => Run(CoreChecks.FirstLineFormattingTests);
     [Fact] public void FirstLineInheritanceTests() => Run(CoreChecks.FirstLineInheritanceTests);
+    [Fact] public void FirstLinePublishingTests() => Run(CoreChecks.FirstLinePublishingTests);
     [Fact] public void TextPresentationTests() => Run(CoreChecks.TextPresentationTests);
 
     private void Run(Action section)
