@@ -1038,6 +1038,8 @@ public sealed partial class AuthorView : UserControl
 
         public override (DitaNode Table, DitaStudio.Core.Editing.CellRange Range)? CellSelection => _view.SelectedCells;
 
+        public override ITableCellGrid? SelectedCellGrid => _view.SelectedCellGrid;
+
         protected override void ReselectCells(DitaNode table, DitaStudio.Core.Editing.CellRange? range)
         {
             if (range is null)
@@ -1047,6 +1049,18 @@ public sealed partial class AuthorView : UserControl
             else
             {
                 _view.SelectCellRange(table, range.Value, focus: true);
+            }
+        }
+
+        protected override void ReselectCells(ITableCellGrid grid, DitaStudio.Core.Editing.CellRange? range)
+        {
+            if (range is null)
+            {
+                _view.ClearCellSelection();
+            }
+            else
+            {
+                _view.SelectCellRange(grid, range.Value, focus: true);
             }
         }
 

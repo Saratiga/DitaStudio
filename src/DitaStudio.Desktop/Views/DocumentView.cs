@@ -183,6 +183,9 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
     /// <summary>Назначает продукт выделенным строкам и ячейкам таблицы в «Авторе» (CALS и simpletable).</summary>
     public bool AssignProductToSelectedCells(string product) => _author.Surface.AssignProductToSelectedCells(product);
 
+    /// <summary>Делает выбранную полную строку тела шапкой таблицы в «Авторе» (CALS и simpletable).</summary>
+    public bool MakeSelectedTableHeader() => _author.Surface.MakeSelectedTableHeader();
+
     /// <summary>Визуальный редактор (для тестов).</summary>
     public AuthorView AuthorEditor => _author;
 

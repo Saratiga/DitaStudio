@@ -12,7 +12,11 @@ public static class TableColumnLayoutOperations
 {
     /// <summary>Можно ли выровнять колонки: диапазон (раскрытый до целых объединённых ячеек) покрывает хотя бы две разные колонки.</summary>
     public static bool CanEqualize(DitaNode table, CellRange expandedRange) =>
-        TableCellGrid.Of(table) is { } grid && grid.Columns >= 2 &&
+        TableCellGrid.Of(table) is { } grid && CanEqualize(grid, expandedRange);
+
+    /// <summary>То же по уже найденной конкретной сетке (у CALS с несколькими tgroup — именно её, а не первой группы table).</summary>
+    public static bool CanEqualize(ITableCellGrid grid, CellRange expandedRange) =>
+        grid.Columns >= 2 &&
         TryColumns(grid, expandedRange, out var range) && range.Col1 > range.Col0;
 
     /// <summary>
@@ -23,7 +27,13 @@ public static class TableColumnLayoutOperations
     /// </summary>
     public static bool Equalize(DitaNode table, CellRange range)
     {
-        if (TableCellGrid.Of(table) is not { } grid || grid.Columns < 2 ||
+        return TableCellGrid.Of(table) is { } grid && Equalize(grid, range);
+    }
+
+    /// <summary>Выравнивает колонки конкретной сетки: у CALS с несколькими tgroup меняются только colspec этой группы.</summary>
+    public static bool Equalize(ITableCellGrid grid, CellRange range)
+    {
+        if (grid.Columns < 2 ||
             !TryColumns(grid, range, out var columns) || columns.Col1 <= columns.Col0)
         {
             return false;

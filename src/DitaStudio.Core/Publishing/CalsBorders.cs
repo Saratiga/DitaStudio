@@ -456,10 +456,13 @@ public static class CalsBorders
     /// <summary>Есть ли сейчас линия на всех участках выбранных сторон диапазона (для «переключателя»: все есть — команда снимает, иначе ставит).</summary>
     public static bool AreVisible(DitaNode table, CellRange range, BorderEdges edges)
     {
-        if (CellGrid.Of(table) is not { } grid)
-        {
-            return false;
-        }
+        return CellGrid.Of(table) is { } grid && AreVisible(grid, range, edges);
+    }
+
+    /// <summary>То же по конкретной сетке CALS: у таблицы с несколькими tgroup — именно её, а не первой группы.</summary>
+    public static bool AreVisible(CellGrid grid, CellRange range, BorderEdges edges)
+    {
+        var table = grid.Table;
 
         var borders = Compute(table);
         var frame = FrameFlags(table);
@@ -489,11 +492,13 @@ public static class CalsBorders
     /// </summary>
     public static bool SetEdges(DitaNode table, CellRange range, BorderEdges edges, bool visible)
     {
-        if (CellGrid.Of(table) is not { } grid)
-        {
-            return false;
-        }
+        return CellGrid.Of(table) is { } grid && SetEdges(grid, range, edges, visible);
+    }
 
+    /// <summary>То же по конкретной сетке CALS: внутренние линии меняются только у её tgroup; рамка — атрибут общей table.</summary>
+    public static bool SetEdges(CellGrid grid, CellRange range, BorderEdges edges, bool visible)
+    {
+        var table = grid.Table;
         var frame = FrameFlags(table);
         var complete = true;
         var value = visible ? "1" : "0";

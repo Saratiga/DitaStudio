@@ -54,7 +54,8 @@ public sealed partial class AuthorView
             return;
         }
 
-        if (BlockClipboard.Parse(text) is { } blocks && Surface.CellSelection is { } selection && CellGrid.Of(selection.Table) is { } grid &&
+        if (BlockClipboard.Parse(text) is { } blocks && Surface.CellSelection is { } selection &&
+            Surface.SelectedCellGrid is CellGrid grid && ReferenceEquals(grid.Table, selection.Table) &&
             grid.At(selection.Range.Row0, selection.Range.Col0) is { } first && BlockClipboard.FindInsertion(first.Entry, blocks) is { } place)
         {
             BlockClipboard.MakeIdsUnique(Document!, blocks);
@@ -79,24 +80,27 @@ public sealed partial class AuthorView
 
     private readonly List<CellTint> _tints = new();
     private DitaNode? _cellTable;
+    private ITableCellGrid? _selectedCellGrid;
     private CellRange _cellRange;
     private bool _cellDragging;
 
     /// <summary>Выделенные ячейки: таблица и прямоугольник; null — ячейки не выделены.</summary>
     public (DitaNode Table, CellRange Range)? SelectedCells => _cellTable is { } table ? (table, _cellRange) : null;
 
+    /// <summary>Сетка, по которой построено текущее выделение; сохраняет конкретный tgroup, а не первую группу table.</summary>
+    public ITableCellGrid? SelectedCellGrid => _selectedCellGrid;
+
     /// <summary>Выделенные ячейки (узлы <c>entry</c>/<c>stentry</c>…) по порядку; пусто — не выделены.</summary>
     public IReadOnlyList<DitaNode> SelectedCellEntries =>
-        _cellTable is { } table && TableCellGrid.Of(table) is { } grid ? grid.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
+        _selectedCellGrid is { } current ? current.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
 
     /// <summary>Выделяет прямоугольник ячеек (расширяется до целых объединённых ячеек). false — нет такой таблицы или ячеек.</summary>
-    public bool SelectCellRange(DitaNode table, CellRange range, bool focus = false)
-    {
-        if (TableCellGrid.Of(table) is not { } grid)
-        {
-            return false;
-        }
+    public bool SelectCellRange(DitaNode node, CellRange range, bool focus = false) =>
+        TableCellGrid.Of(node) is { } grid && SelectCellRange(grid, range, focus);
 
+    /// <summary>Выделяет прямоугольник по уже найденной сетке: у CALS с несколькими tgroup это именно нужная группа.</summary>
+    public bool SelectCellRange(ITableCellGrid grid, CellRange range, bool focus = false)
+    {
         range = grid.Expand(range);
         var cells = grid.CellsIn(range);
         var borders = cells.Select(c => (Cell: c, Border: FindBlockBorder(c.Entry))).Where(x => x.Border is not null).ToList();
@@ -130,7 +134,8 @@ public sealed partial class AuthorView
             _tints.Add(new CellTint { Cell = border, Content = content, Host = host });
         }
 
-        _cellTable = table;
+        _cellTable = grid.Table; // настоящая table/simpletable, НЕ tgroup
+        _selectedCellGrid = grid; // вторая tgroup остаётся адресуемой
         _cellRange = range;
         CurrentNode = cells[0].Entry;
         if (focus)
@@ -153,6 +158,7 @@ public sealed partial class AuthorView
 
         _tints.Clear();
         _cellTable = null;
+        _selectedCellGrid = null;
         _cellRange = default;
     }
 
@@ -160,14 +166,9 @@ public sealed partial class AuthorView
     private static DitaNode? TableCellOf(DitaNode node) =>
         TableCommands.CellOf(node) is { } cell && TableCellGrid.Of(cell)?.CellOf(cell) is not null ? cell : null;
 
-    // Ячейка таблицы, над которой указатель; вне таблицы (если уже тянем по ячейкам) — ближайшая.
-    private DitaNode? CellAtPoint(DitaNode table, Point point, bool nearestIfOutside)
+    // Ячейка сетки, над которой указатель; вне таблицы (если уже тянем по ячейкам) — ближайшая.
+    private DitaNode? CellAtPoint(ITableCellGrid grid, Point point, bool nearestIfOutside)
     {
-        if (TableCellGrid.Of(table) is not { } grid)
-        {
-            return null;
-        }
-
         DitaNode? nearest = null;
         var nearestDistance = double.MaxValue;
         foreach (var cell in grid.Cells)
@@ -207,9 +208,8 @@ public sealed partial class AuthorView
             return false;
         }
 
-        var table = grid.Table;
         var point = e.GetPosition(this);
-        if (CellAtPoint(table, point, nearestIfOutside: _cellDragging) is not { } target || ReferenceEquals(target, startCell) ||
+        if (CellAtPoint(grid, point, nearestIfOutside: _cellDragging) is not { } target || ReferenceEquals(target, startCell) ||
             grid.RangeBetween(startCell, target) is not { } range)
         {
             if (_cellDragging)
@@ -222,7 +222,7 @@ public sealed partial class AuthorView
         }
 
         _cellDragging = true;
-        SelectCellRange(table, range);
+        SelectCellRange(grid, range);
         return true;
     }
 
@@ -245,7 +245,9 @@ public sealed partial class AuthorView
     public ContextMenu BuildCellMenu()
     {
         var selection = SelectedCells;
-        var grid = selection is { } s ? TableCellGrid.Of(s.Table) : null;
+        var grid = selection is not null && SelectedCellGrid is { } selectedGrid && ReferenceEquals(selectedGrid.Table, selection.Value.Table)
+            ? selectedGrid
+            : null;
         var cals = grid as CellGrid;
         var range = grid is not null && selection is { } sel ? grid.Expand(sel.Range) : default;
         var rows = grid is null ? 0 : range.Rows;
@@ -257,8 +259,8 @@ public sealed partial class AuthorView
         var rowEdit = grid is not null && (cals is not null || range.Rows == 1);
         var columnEdit = grid is not null && (cals is not null || range.Columns == 1);
         // Выравнивание колонок работает в обеих сетках: нужны только минимум две выделенные колонки.
-        var canEqualize = selection is not null && grid is not null &&
-                          TableColumnLayoutOperations.CanEqualize(selection.Value.Table, range);
+        var canEqualize = grid is not null && TableColumnLayoutOperations.CanEqualize(grid, range);
+        var canMakeHeader = grid is not null && TableHeaderOperations.Plan(grid, range) is not null;
 
         void Edit(TableOperation operation, string done)
         {
@@ -324,7 +326,7 @@ public sealed partial class AuthorView
             IsEnabled = products.Count > 0,
             ItemsSource = products.Select(product => (Control)Item(product.Name, () =>
             {
-                var count = selection is { } current ? TableProductAssignment.Targets(current.Table, current.Range).Count : 0;
+                var count = selection is not null && grid is not null ? TableProductAssignment.Targets(grid, range).Count : 0;
                 if (Surface.AssignProductToSelectedCells(product.Name))
                 {
                     MenuStatus(Loc.T("Author_ProductAssigned01", product.Name, count));
@@ -394,12 +396,27 @@ public sealed partial class AuthorView
             align,
             valign,
             new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
-            productMenu,
-            new Separator(),
-            Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()),
-            Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()),
-            Item(Loc.T("Author_ClearSelection"), Deselect)
+            productMenu
         };
+        if (canMakeHeader)
+        {
+            items.Add(Item(Loc.T("Author_MakeTableHeader"), () =>
+            {
+                if (Surface.MakeSelectedTableHeader())
+                {
+                    MenuStatus(Loc.T("Author_TableHeaderMade"));
+                }
+                else
+                {
+                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
+                }
+            }));
+        }
+
+        items.Add(new Separator());
+        items.Add(Item(Loc.T("Menu_SelectRow"), () => Surface.SelectCurrentRow()));
+        items.Add(Item(Loc.T("Menu_SelectColumn"), () => Surface.SelectCurrentColumn()));
+        items.Add(Item(Loc.T("Author_ClearSelection"), Deselect));
         return new ContextMenu { ItemsSource = items };
     }
 

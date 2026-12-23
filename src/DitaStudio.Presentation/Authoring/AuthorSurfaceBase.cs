@@ -1280,14 +1280,14 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         }
 
         // Выделены ячейки CALS (прямоугольник): выравнивание — у всех сразу.
-        if (prefix == TextFormatting.AlignPrefix && CellSelection is { } selected && TableCellGrid.Of(selected.Table) is CellGrid selectedGrid)
+        if (prefix == TextFormatting.AlignPrefix && SelectedGridTarget() is { } selection && selection.Grid is CellGrid selectedGrid)
         {
-            var cells = selectedGrid.CellsIn(selected.Range).Select(c => c.Entry).ToList();
+            var cells = selectedGrid.CellsIn(selection.Range).Select(c => c.Entry).ToList();
             FlushPendingEdits();
             BeforeStructuralEdit(Loc.T("Msg_CellAlignment"));
             TableRanges.SetAlign(cells, TextFormatting.Alignments.FirstOrDefault(a => a.Token == token).Css);
-            Changed(FirstEditable(cells[0]), selected.Table.Parent, selected.Table);
-            ReselectCells(selected.Table, selected.Range);
+            Changed(FirstEditable(cells[0]), selectedGrid.Table.Parent, selectedGrid.Table);
+            ReselectCells(selectedGrid, selection.Range);
             return true;
         }
 
@@ -1342,14 +1342,14 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return false;
         }
 
-        if (CellSelection is { } selected && CellGrid.Of(selected.Table) is { } selectedGrid)
+        if (SelectedGridTarget() is { } selection && selection.Grid is CellGrid selectedGrid)
         {
-            var cells = selectedGrid.CellsIn(selected.Range).Select(c => c.Entry).ToList();
+            var cells = selectedGrid.CellsIn(selection.Range).Select(c => c.Entry).ToList();
             FlushPendingEdits();
             BeforeStructuralEdit(Loc.T("Msg_CellVerticalAlignment"));
             TableRanges.SetValign(cells, valign);
-            Changed(FirstEditable(cells[0]), selected.Table.Parent, selected.Table);
-            ReselectCells(selected.Table, selected.Range);
+            Changed(FirstEditable(cells[0]), selectedGrid.Table.Parent, selectedGrid.Table);
+            ReselectCells(selectedGrid, selection.Range);
             return true;
         }
 

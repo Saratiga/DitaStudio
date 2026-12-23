@@ -12,6 +12,9 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Выделенные ячейки: таблица и прямоугольник (строки и столбцы с 0). Null — ячейки не выделены.</summary>
     public virtual (DitaNode Table, CellRange Range)? CellSelection => null;
 
+    /// <summary>Конкретная сетка текущего выделения; нужна для выбора tgroup CALS.</summary>
+    public virtual ITableCellGrid? SelectedCellGrid => null;
+
     public bool HasCellSelection => CellSelection is not null;
 
     /// <summary>Выделяет ячейки прямоугольника (null — снимает выделение). Оболочка подсвечивает их; без неё — ничего не делает.</summary>
@@ -19,12 +22,30 @@ public abstract partial class AuthorSurfaceBase
     {
     }
 
+    /// <summary>Восстановление выбора по конкретной сетке; не подменяет SelectedCells.Table на tgroup.</summary>
+    protected virtual void ReselectCells(ITableCellGrid grid, CellRange? range) => ReselectCells(grid.Table, range);
+
+    /// <summary>Сетка и раскрытый диапазон текущего выделения. Сетка — конкретная (SelectedCellGrid), а не первая tgroup
+    /// внешней table; null — выделения нет или сетка не соответствует SelectedCells.Table.</summary>
+    private (ITableCellGrid Grid, CellRange Range)? SelectedGridTarget()
+    {
+        if (CellSelection is not { } selection || SelectedCellGrid is not { } grid ||
+            !ReferenceEquals(grid.Table, selection.Table))
+        {
+            return null;
+        }
+
+        return (grid, grid.Expand(selection.Range));
+    }
+
     /// <summary>Ячейки, на которые действует команда: выделенный прямоугольник или (если выделения нет) ячейка под курсором как диапазон из одной ячейки.</summary>
     private (DitaNode Table, DitaNode Tgroup, CellGrid Grid, CellRange Range)? CellTarget()
     {
-        if (CellSelection is { } selection && CellGrid.Of(selection.Table) is { } selectedGrid)
+        if (CellSelection is not null)
         {
-            return (selection.Table, selectedGrid.Tgroup, selectedGrid, selectedGrid.Expand(selection.Range));
+            return SelectedGridTarget() is { } selection && selection.Grid is CellGrid selectedGrid
+                ? (selectedGrid.Table, selectedGrid.Tgroup, selectedGrid, selection.Range)
+                : null;
         }
 
         if (CurrentNode is { } node && TableCommands.CellOf(node) is { Name: "entry" } cell && cell.Closest("table") is { } table &&
@@ -39,12 +60,12 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Строки и столбцы по выделенным ячейкам (столько, сколько выделено). Null — выделения нет (работает обычная команда по ячейке под курсором).</summary>
     private bool? EditSelectedCells(TableOperation operation)
     {
-        if (Document is null || CellSelection is not { } selection || CellGrid.Of(selection.Table) is not { } grid)
+        if (Document is null || SelectedGridTarget() is not { } target || target.Grid is not CellGrid grid)
         {
             return null;
         }
 
-        var range = grid.Expand(selection.Range);
+        var range = target.Range;
         if (operation == TableOperation.SplitCell)
         {
             return null; // разделяется одна ячейка — обычной командой по ячейке под курсором
@@ -69,25 +90,24 @@ public abstract partial class AuthorSurfaceBase
             return false;
         }
 
-        var holder = selection.Table.Parent;
-        var focus = TableGrid(selection.Table)?.Cells.FirstOrDefault()?.Entry ?? selection.Table;
+        var table = grid.Table;
+        var holder = table.Parent;
+        var focus = CellGrid.Of(grid.Tgroup)?.Cells.FirstOrDefault()?.Entry ?? table;
         CurrentNode = focus;
-        Changed(FirstEditable(focus), holder, selection.Table);
-        ReselectCells(selection.Table, null); // строки и столбцы сдвинулись — выделение снимается, курсор в таблице
+        Changed(FirstEditable(focus), holder, table);
+        ReselectCells(grid, null); // строки и столбцы сдвинулись — выделение снимается, курсор в таблице
         return true;
     }
-
-    private static CellGrid? TableGrid(DitaNode table) => CellGrid.Of(table);
 
     /// <summary>Объединяет выделенные ячейки в одну. Null — выделено меньше двух ячеек (работает обычное «объединить с соседней»); false — нельзя.</summary>
     public bool? MergeSelectedCells()
     {
-        if (Document is null || CellSelection is not { } selection || CellGrid.Of(selection.Table) is not { } grid)
+        if (Document is null || SelectedGridTarget() is not { } target || target.Grid is not CellGrid grid)
         {
             return null;
         }
 
-        var range = grid.Expand(selection.Range);
+        var range = target.Range;
         if (grid.CellsIn(range).Count < 2)
         {
             return null;
@@ -100,9 +120,11 @@ public abstract partial class AuthorSurfaceBase
             return false;
         }
 
+        var table = grid.Table;
         CurrentNode = merged;
-        Changed(FirstEditable(merged), selection.Table.Parent, selection.Table);
-        ReselectCells(selection.Table, CellGrid.Of(selection.Table)?.CellOf(merged) is { } cell ? new CellRange(cell.Row, cell.LastRow, cell.Col, cell.LastCol) : null);
+        Changed(FirstEditable(merged), table.Parent, table);
+        var after = CellGrid.Of(grid.Tgroup);
+        ReselectCells(after ?? grid, after?.CellOf(merged) is { } cell ? new CellRange(cell.Row, cell.LastRow, cell.Col, cell.LastCol) : null);
         return true;
     }
 
@@ -112,13 +134,13 @@ public abstract partial class AuthorSurfaceBase
     /// </summary>
     public string? CopySelectedCells(bool cut)
     {
-        if (Document is null || CellSelection is not { } selection || CellGrid.Of(selection.Table) is not { } grid)
+        if (Document is null || SelectedGridTarget() is not { } target || target.Grid is not CellGrid grid)
         {
             return null;
         }
 
         FlushPendingEdits();
-        var copied = TableClipboard.Copy(grid, grid.Expand(selection.Range));
+        var copied = TableClipboard.Copy(grid, target.Range);
         TableClipboard.LastCopied = copied;
         if (cut)
         {
@@ -141,29 +163,33 @@ public abstract partial class AuthorSurfaceBase
             return null;
         }
 
-        DitaNode table;
+        CellGrid grid;
         int row, column;
-        if (CellSelection is { } selection && CellGrid.Of(selection.Table) is { } selected)
+        if (SelectedGridTarget() is { } selection && selection.Grid is CellGrid selected)
         {
-            var range = selected.Expand(selection.Range);
-            (table, row, column) = (selection.Table, range.Row0, range.Col0);
+            grid = selected;
+            (row, column) = (selection.Range.Row0, selection.Range.Col0);
         }
-        else if ((from ?? CurrentNode) is { } node && TableCommands.CellOf(node) is { Name: "entry" } cell && cell.Closest("table") is { } holder &&
-                 CellGrid.Of(cell) is { } grid && grid.CellOf(cell) is { } at)
+        else if ((from ?? CurrentNode) is { } node && TableCommands.CellOf(node) is { Name: "entry" } cell &&
+                 CellGrid.Of(cell) is { } cursorGrid && cursorGrid.CellOf(cell) is { } at)
         {
-            (table, row, column) = (holder, at.Row, at.Col);
+            grid = cursorGrid;
+            (row, column) = (at.Row, at.Col);
         }
         else
         {
             return null;
         }
 
+        var table = grid.Table;
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Msg_PasteCells"));
-        var result = TableClipboard.Paste(table, row, column, rows);
-        var columns = Math.Min(rows.Max(r => r.Count), (CellGrid.Of(table)?.Columns ?? 1) - column);
-        if (result.Written > 0 && CellGrid.Of(table) is { } pastedGrid)
+        var result = TableClipboard.Paste(grid, row, column, rows);
+        var after = CellGrid.Of(grid.Tgroup);
+        var columns = Math.Min(rows.Max(r => r.Count), (after?.Columns ?? grid.Columns) - column);
+        if (result.Written > 0)
         {
+            var pastedGrid = after ?? grid;
             var entries = pastedGrid.CellsIn(new CellRange(row, row + rows.Count - 1, column, column + columns - 1))
                 .Select(cell => cell.Entry)
                 .Distinct<DitaNode>(ReferenceEqualityComparer.Instance)
@@ -171,10 +197,10 @@ public abstract partial class AuthorSurfaceBase
             ParagraphFormatting.WithDocumentDefaults(Document!, entries);
         }
 
-        var firstCell = CellGrid.Of(table)?.At(row, column)?.Entry ?? table;
+        var firstCell = after?.At(row, column)?.Entry ?? table;
         CurrentNode = firstCell;
         Changed(FirstEditable(firstCell), table.Parent, table);
-        ReselectCells(table, new CellRange(row, row + rows.Count - 1, column, column + Math.Max(columns, 1) - 1));
+        ReselectCells(after ?? grid, after is null ? null : new CellRange(row, row + rows.Count - 1, column, column + Math.Max(columns, 1) - 1));
         return result;
     }
 
@@ -221,17 +247,18 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Очищает выделенные ячейки (Delete): содержимое уходит, ячейки остаются. false — ячейки не выделены.</summary>
     public bool ClearSelectedCells()
     {
-        if (Document is null || CellSelection is not { } selection || CellGrid.Of(selection.Table) is not { } grid)
+        if (Document is null || SelectedGridTarget() is not { } target || target.Grid is not CellGrid grid)
         {
             return false;
         }
 
-        var cells = grid.CellsIn(grid.Expand(selection.Range)).Select(c => c.Entry).ToList();
+        var cells = grid.CellsIn(target.Range).Select(c => c.Entry).ToList();
+        var table = grid.Table;
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Msg_ClearCells"));
         TableRanges.Clear(cells);
-        Changed(FirstEditable(cells[0]), selection.Table.Parent, selection.Table);
-        ReselectCells(selection.Table, selection.Range);
+        Changed(FirstEditable(cells[0]), table.Parent, table);
+        ReselectCells(grid, target.Range);
         return true;
     }
 
@@ -247,16 +274,16 @@ public abstract partial class AuthorSurfaceBase
             return null;
         }
 
-        var (table, _, _, range) = target;
-        var show = edges == BorderEdges.None || !CalsBorders.AreVisible(table, range, edges);
+        var (table, _, grid, range) = target;
+        var show = edges == BorderEdges.None || !CalsBorders.AreVisible(grid, range, edges);
         FlushPendingEdits();
         BeforeStructuralEdit(edges == BorderEdges.All || edges == BorderEdges.None ? Loc.T("Msg_CellBorders") : Loc.T("Msg_BordersOfSelectedCells"));
         var complete = edges == BorderEdges.None
-            ? CalsBorders.SetEdges(table, range, BorderEdges.All, visible: false)
-            : CalsBorders.SetEdges(table, range, edges, show);
+            ? CalsBorders.SetEdges(grid, range, BorderEdges.All, visible: false)
+            : CalsBorders.SetEdges(grid, range, edges, show);
         CurrentNode = CurrentNode ?? FirstEditable(table);
         Changed(FirstEditable(table), table.Parent, table);
-        ReselectCells(table, CellSelection is not null ? range : null);
+        ReselectCells(grid, CellSelection is not null ? range : null);
         return complete;
     }
 
@@ -267,17 +294,18 @@ public abstract partial class AuthorSurfaceBase
     /// </summary>
     public bool EqualizeSelectedColumns()
     {
-        if (Document is null || CellSelection is not { } selected ||
-            !TableColumnLayoutOperations.CanEqualize(selected.Table, selected.Range))
+        if (Document is null || SelectedGridTarget() is not { } target ||
+            !TableColumnLayoutOperations.CanEqualize(target.Grid, target.Range))
         {
             return false;
         }
 
+        var table = target.Grid.Table;
         FlushPendingEdits();
         BeforeStructuralEdit(Loc.T("Msg_EqualTableColumns"));
-        TableColumnLayoutOperations.Equalize(selected.Table, selected.Range);
-        Changed(FirstEditable(selected.Table), selected.Table.Parent, selected.Table);
-        ReselectCells(selected.Table, selected.Range);
+        TableColumnLayoutOperations.Equalize(target.Grid, target.Range);
+        Changed(FirstEditable(table), table.Parent, table);
+        ReselectCells(target.Grid, target.Range);
         return true;
     }
 
@@ -289,26 +317,27 @@ public abstract partial class AuthorSurfaceBase
     /// </summary>
     public bool AssignProductToSelectedCells(string product)
     {
-        if (Document is null || CellSelection is not { } selected || string.IsNullOrWhiteSpace(product))
+        if (Document is null || SelectedGridTarget() is not { } target || string.IsNullOrWhiteSpace(product))
         {
             return false;
         }
 
+        var table = target.Grid.Table;
         FlushPendingEdits();
-        if (TableProductAssignment.Targets(selected.Table, selected.Range).Count == 0)
+        if (TableProductAssignment.Targets(target.Grid, target.Range).Count == 0)
         {
             return false;
         }
 
         BeforeStructuralEdit(Loc.T("Msg_AssignProductToTableSelection"));
-        var count = TableProductAssignment.Assign(selected.Table, selected.Range, product.Trim());
+        var count = TableProductAssignment.Assign(target.Grid, target.Range, product.Trim());
         if (count == 0)
         {
             return false;
         }
 
-        Changed(FirstEditable(selected.Table), selected.Table.Parent, selected.Table);
-        ReselectCells(selected.Table, selected.Range);
+        Changed(FirstEditable(table), table.Parent, table);
+        ReselectCells(target.Grid, target.Range);
         return true;
     }
 
@@ -318,6 +347,37 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Выделяет столбец таблицы, в котором курсор.</summary>
     public bool SelectCurrentColumn() => SelectWhole(row: false);
 
+    /// <summary>Переносит выбранную полную строку тела в шапку таблицы (CALS или simpletable) одним шагом Undo.</summary>
+    public bool MakeSelectedTableHeader()
+    {
+        if (Document is null || CellSelection is not { } selected || SelectedCellGrid is not { } grid ||
+            !ReferenceEquals(grid.Table, selected.Table))
+        {
+            return false;
+        }
+
+        var plan = TableHeaderOperations.Plan(grid, selected.Range);
+        if (plan is null)
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_MakeTableHeader"));
+        TableHeaderOperations.Apply(plan);
+        var scope = grid is CellGrid cals ? cals.Tgroup : grid.Table;
+        var after = TableCellGrid.Of(scope);
+        var focus = after?.At(0, 0)?.Entry ?? after?.Cells.FirstOrDefault()?.Entry ?? selected.Table;
+        CurrentNode = focus;
+        Changed(FirstEditable(focus), selected.Table.Parent, selected.Table);
+        if (after is not null)
+        {
+            ReselectCells(after, after.WholeRow(0)); // конкретная новая сетка, Table у неё остаётся внешней table
+        }
+
+        return true;
+    }
+
     private bool SelectWhole(bool row)
     {
         if (CurrentNode is not { } node || TableCommands.CellOf(node) is not { } cell ||
@@ -326,7 +386,7 @@ public abstract partial class AuthorSurfaceBase
             return false;
         }
 
-        ReselectCells(grid.Table, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
+        ReselectCells(grid, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
         return true;
     }
 
@@ -335,16 +395,11 @@ public abstract partial class AuthorSurfaceBase
     /// пересекающее ячейки, не должно становиться форматированием одной ячейки.</summary>
     protected bool IsMultiCellSelection()
     {
-        if (CellSelection is not { } selected || TableCellGrid.Of(selected.Table) is not { } grid)
-        {
-            return false;
-        }
-
-        return grid.CellsIn(grid.Expand(selected.Range)).Count > 1;
+        return SelectedGridTarget() is { } target && target.Grid.CellsIn(target.Range).Count > 1;
     }
 
     /// <summary>Выделено больше одной ячейки simpletable (не CALS): блочное форматирование идёт через один
     /// CurrentNode и затронуло бы только первую выбранную ячейку.</summary>
     protected bool IsMultiCellSimpleSelection() =>
-        CellSelection is { } selected && TableCellGrid.Of(selected.Table) is SimpleCellGrid && IsMultiCellSelection();
+        SelectedGridTarget() is { } target && target.Grid is SimpleCellGrid && IsMultiCellSelection();
 }

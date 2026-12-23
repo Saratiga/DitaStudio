@@ -25,7 +25,14 @@ public static class TableProductAssignment
             return result;
         }
 
+        return Targets(grid, range);
+    }
+
+    /// <summary>Цели назначения продукта по конкретной сетке (у CALS с несколькими tgroup — именно её, а не первой группы table).</summary>
+    public static IReadOnlyList<DitaNode> Targets(ITableCellGrid grid, CellRange range)
+    {
         range = grid.Expand(range);
+        var result = new List<DitaNode>();
         var wholeWidth = grid.Columns > 0 && range.Col0 <= 0 && range.Col1 >= grid.Columns - 1;
         var rowTargets = new List<DitaNode>();
         var seen = new HashSet<DitaNode>(ReferenceEqualityComparer.Instance);
@@ -81,7 +88,18 @@ public static class TableProductAssignment
             throw new ArgumentException("The product name cannot be empty.", nameof(product));
         }
 
-        var targets = Targets(table, range);
+        return TableCellGrid.Of(table) is { } grid ? Assign(grid, range, product) : 0;
+    }
+
+    /// <summary>Назначает продукт целям конкретной сетки; у CALS с несколькими tgroup меняется только выбранная группа.</summary>
+    public static int Assign(ITableCellGrid grid, CellRange range, string product)
+    {
+        if (string.IsNullOrWhiteSpace(product))
+        {
+            throw new ArgumentException("The product name cannot be empty.", nameof(product));
+        }
+
+        var targets = Targets(grid, range);
         foreach (var target in targets)
         {
             target.SetAttribute("product", product);

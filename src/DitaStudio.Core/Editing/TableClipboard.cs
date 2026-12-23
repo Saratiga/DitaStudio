@@ -148,25 +148,33 @@ public static class TableClipboard
     /// </summary>
     public static CellPasteResult Paste(DitaNode table, int row, int column, IReadOnlyList<IReadOnlyList<PastedCell>> cells)
     {
-        if (CellGrid.Of(table) is not { } grid || cells.Count == 0)
+        return CellGrid.Of(table) is { } grid ? Paste(grid, row, column, cells) : default;
+    }
+
+    /// <summary>
+    /// То же в конкретную сетку CALS (у таблицы с несколькими tgroup — именно в её tgroup): недостающие строки
+    /// добавляются в конец этой группы, а не первой.
+    /// </summary>
+    public static CellPasteResult Paste(CellGrid grid, int row, int column, IReadOnlyList<IReadOnlyList<PastedCell>> cells)
+    {
+        if (cells.Count == 0)
         {
             return default;
         }
 
+        grid = CellGrid.Of(grid.Tgroup) ?? grid;
         var added = 0;
         for (var missing = row + cells.Count - grid.Rows; missing > 0; missing--)
         {
             // Строка вставляется под последней: каждый раз по свежей сетке, чтобы объединённые ячейки не сбили счёт.
-            grid = CellGrid.Of(table)!;
             if (TableRanges.InsertRows(grid.Tgroup, new CellRange(grid.Rows - 1, grid.Rows - 1, 0, grid.Columns - 1), above: false) == 0)
             {
                 break;
             }
 
             added++;
+            grid = CellGrid.Of(grid.Tgroup)!;
         }
-
-        grid = CellGrid.Of(table)!;
 
         var written = 0;
         var skipped = 0;
