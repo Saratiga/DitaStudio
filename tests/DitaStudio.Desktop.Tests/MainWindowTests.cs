@@ -785,7 +785,7 @@ public sealed class MainWindowTests : IDisposable
         Assert.Equal("Множитель", rule.SelectedItem?.ToString());
         var value = dialog.GetLogicalDescendants().OfType<TextBox>()
             .Single(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Значение, пт");
-        Assert.Equal("1,5", value.Text);
+        Assert.Equal(1.5.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture), value.Text);
         value.Text = "1,25";
         dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
             .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -1962,8 +1962,8 @@ public sealed class MainWindowTests : IDisposable
         var cellPadding = dialog.GetLogicalDescendants().OfType<TextBox>()
             .Distinct().Single(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Отступ от всех краёв ячейки, пт");
         Assert.True(check.IsChecked);
-        Assert.Equal("1,5", firstLine.Text);
-        Assert.Equal("0,2", cellPadding.Text);
+        Assert.Equal(1.5.ToString("0.#####", System.Globalization.CultureInfo.CurrentCulture), firstLine.Text);
+        Assert.Equal(0.2.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture), cellPadding.Text);
         Assert.True(firstLine.IsEnabled);
 
         check.IsChecked = false;
