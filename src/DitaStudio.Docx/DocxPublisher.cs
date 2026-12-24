@@ -154,6 +154,10 @@ public sealed partial class DocxPublisher
                 Styles = styles,
                 NumberFiguresAndTables = layout.NumberFiguresAndTables,
                 CaptionSeparator = layout.CaptionSeparator,
+                DefaultFirstLineIndentPt = layout.FirstLineIndent && layout.FirstLineIndentPt > 0
+                    ? layout.FirstLineIndentPt
+                    : null,
+                TableCellPaddingPt = layout.TableCellPaddingPt,
                 HeadingNumId = layout.NumberHeadings ? HeadingNumId : null,
                 NumberingDepth = layout.NumberingDepth,
                 CrossReferences = new CrossReferenceLabels()

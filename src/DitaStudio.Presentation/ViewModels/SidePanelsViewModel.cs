@@ -89,6 +89,7 @@ public partial class SidePanelsViewModel : ObservableObject
     private DitaNode? _selectionDraft;
     private DitaNode? _draftBlock;
     private object? _lastTarget;
+    private IReadOnlyList<DitaNode> _lastProductTargets = Array.Empty<DitaNode>();
 
     /// <summary>Элемент, атрибуты которого показывает панель: фраза у выделения или курсора, черновик ph для выделенных слов или блок.</summary>
     private DitaNode? AttributeTarget(IDocumentView pane)
@@ -100,7 +101,9 @@ public partial class SidePanelsViewModel : ObservableObject
             return null;
         }
 
-        if (author.InlineAttributeTarget() is { } inline)
+        var inline = author.InlineAttributeTarget();
+        var blockHasProduct = block.GetAttribute("product") is { Length: > 0 };
+        if (inline is not null && (inline.Attributes.Count > 0 || !blockHasProduct))
         {
             _selectionDraft = null;
             return inline;
@@ -108,6 +111,14 @@ public partial class SidePanelsViewModel : ObservableObject
 
         if (author.HasPartialTextSelection)
         {
+            if (blockHasProduct)
+            {
+                // Слова выделены внутри блока с product, но своего тега с product у них нет:
+                // показываем продукт блока, а не пустой черновик.
+                _selectionDraft = null;
+                return block;
+            }
+
             if (_selectionDraft is null || !ReferenceEquals(_draftBlock, block))
             {
                 _selectionDraft = DitaNode.Element("ph");
@@ -129,32 +140,80 @@ public partial class SidePanelsViewModel : ObservableObject
             return;
         }
 
-        if (!ReferenceEquals(AttributeTarget(pane), _lastTarget))
+        var targets = pane.Author.SelectedCellProductTargets;
+        if (!SameTargets(targets, _lastProductTargets))
+        {
+            RefreshAttributes();
+            return;
+        }
+
+        if (targets.Count == 0 && !ReferenceEquals(AttributeTarget(pane), _lastTarget))
         {
             RefreshAttributes();
         }
     }
 
+    private static bool SameTargets(IReadOnlyList<DitaNode> left, IReadOnlyList<DitaNode> right) =>
+        left.Count == right.Count && left.SequenceEqual(right, ReferenceEqualityComparer.Instance);
+
     internal bool IsSelectionDraft(DitaNode node) => _selectionDraft is not null && ReferenceEquals(node, _selectionDraft);
 
     /// <summary>Записывает атрибуты черновика выделенным словам: выделение оборачивается в ph (или их ph получает атрибуты).</summary>
-    internal void ApplyDraftToSelection(IDocumentView pane, string name)
+    internal DitaNode? ApplyDraftToSelection(IDocumentView pane, string name)
     {
         if (_selectionDraft is not { } draft)
         {
-            return;
+            return null;
+        }
+
+        var attributes = draft.Attributes
+            .Where(attribute => !string.IsNullOrWhiteSpace(attribute.Value))
+            .Select(attribute => new KeyValuePair<string, string?>(attribute.Name, attribute.Value))
+            .ToList();
+        if (attributes.Count == 0)
+        {
+            return null;
         }
 
         pane.PushUndo(Loc.T("Msg_Change0", name));
-        var wrapper = pane.Author.SetSelectionAttributes(draft.Attributes.Select(a => new KeyValuePair<string, string?>(a.Name, a.Value)).ToList());
+        var wrapper = pane.Author.SetSelectionAttributes(attributes);
+        if (wrapper is null)
+        {
+            return null;
+        }
+
         _selectionDraft = null;
+        _lastTarget = wrapper;
         pane.Document.IsDirty = true;
         _docs.RefreshAllTabTitles();
-        RefreshAttributes();
-        if (wrapper is not null)
+        // Не пересоздаём список строк: иначе раскрытый список продуктов закроется после первого флажка.
+        // Текущие строки начинают указывать на реальный ph, а контекст и недостающие атрибуты обновляем на месте.
+        foreach (var row in Attributes.ToList())
         {
-            _shell.StatusText = Loc.T("Msg_SelectionAttribute", name, wrapper.GetAttribute(name) ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(row.Value))
+            {
+                Attributes.Remove(row); // пустой атрибут не попал в модель — не оставляем строку-призрак
+                continue;
+            }
+
+            row.Retarget(wrapper);
         }
+
+        AttributeContext = Loc.T("Attr_InlineContext", wrapper.Name, Excerpt(wrapper.InnerText),
+            pane.Author.CurrentNode?.Name ?? string.Empty);
+        MissingAttributes.Clear();
+        if (DitaCatalog.Default.Get(wrapper.Name) is { } definition)
+        {
+            foreach (var attributeName in definition.Attributes.Keys
+                         .Where(candidate => !wrapper.HasAttribute(candidate) && candidate != "class")
+                         .OrderBy(candidate => candidate, StringComparer.Ordinal))
+            {
+                MissingAttributes.Add(attributeName);
+            }
+        }
+
+        _shell.StatusText = Loc.T("Msg_SelectionAttribute", name, wrapper.GetAttribute(name) ?? string.Empty);
+        return wrapper;
     }
 
     internal void RemoveFromDraft(string name)
@@ -168,6 +227,15 @@ public partial class SidePanelsViewModel : ObservableObject
         Attributes.Clear();
         MissingAttributes.Clear();
         var pane = _docs.Current;
+        var targets = pane?.Author.SelectedCellProductTargets ?? Array.Empty<DitaNode>();
+        _lastProductTargets = targets;
+        if (pane is not null && targets.Count > 0)
+        {
+            _lastTarget = null;
+            RefreshTableSelectionAttributes(pane, targets);
+            return;
+        }
+
         var node = pane is null ? null : AttributeTarget(pane);
         _lastTarget = node;
         if (pane is null || node is null)
@@ -200,6 +268,19 @@ public partial class SidePanelsViewModel : ObservableObject
         {
             MissingAttributes.Add(name);
         }
+    }
+
+    /// <summary>
+    /// Выделены строки/ячейки таблицы: вместо атрибутов первой ячейки показываем общий product
+    /// для всех целей выделения — проект и уже заданные значения, флажки отражают общее наличие.
+    /// </summary>
+    private void RefreshTableSelectionAttributes(IDocumentView pane, IReadOnlyList<DitaNode> targets)
+    {
+        AttributeContext = Loc.T("Attr_TableSelectionContext", targets.Count);
+        var first = targets[0];
+        var definition = DitaCatalog.Default.Get(first.Name)?.Attributes.GetValueOrDefault("product");
+        Attributes.Add(new AttributeRowViewModel(this, pane, first, "product",
+            AttributeRowViewModel.CommonProductValue(targets), definition, targets));
     }
 
     private static string Excerpt(string text)
@@ -241,6 +322,14 @@ public partial class SidePanelsViewModel : ObservableObject
             return;
         }
 
+        if (value == "product" && string.IsNullOrWhiteSpace(attributeDef.DefaultValue) && attributeDef.Values.Count == 0)
+        {
+            // У product нет значения по умолчанию: не пишем product="" в XML, пока пользователь не отметит продукт.
+            Attributes.Add(new AttributeRowViewModel(this, pane, node, value, string.Empty, attributeDef));
+            MissingAttributes.Remove(value);
+            return;
+        }
+
         pane.PushUndo(Loc.T("Msg_Attribute0", value));
         node.SetAttribute(value, attributeDef.DefaultValue ?? (attributeDef.Values.Count > 0 ? attributeDef.Values[0] : string.Empty));
         AfterAttributeEdit(pane, node);
@@ -262,6 +351,14 @@ public partial class SidePanelsViewModel : ObservableObject
         }
 
         _docs.RefreshAllTabTitles();
+    }
+
+    /// <summary>Общий product выделенных строк/ячеек изменён одной структурной операцией «Автора».</summary>
+    internal void AfterTableProductEdit(IDocumentView pane, string product, bool selected, int count)
+    {
+        pane.Document.IsDirty = true;
+        _docs.RefreshAllTabTitles();
+        _shell.StatusText = Loc.T(selected ? "Author_ProductAssigned01" : "Author_ProductRemoved01", product, count);
     }
 
     internal void SetStatus(string text) => _shell.StatusText = text;
@@ -362,13 +459,16 @@ public sealed partial class AttributeRowViewModel : ObservableObject
 {
     private readonly SidePanelsViewModel _owner;
     private readonly IDocumentView _pane;
-    private readonly DitaNode _node;
+    private DitaNode _node;
+    private readonly IReadOnlyList<DitaNode>? _tableTargets;
 
-    public AttributeRowViewModel(SidePanelsViewModel owner, IDocumentView pane, DitaNode node, string name, string value, AttributeDef? def)
+    public AttributeRowViewModel(SidePanelsViewModel owner, IDocumentView pane, DitaNode node, string name,
+        string value, AttributeDef? def, IReadOnlyList<DitaNode>? tableTargets = null)
     {
         _owner = owner;
         _pane = pane;
         _node = node;
+        _tableTargets = tableTargets;
         Name = name;
         this.value = value;
         Values = name is "keyref" or "conkeyref"
@@ -378,13 +478,18 @@ public sealed partial class AttributeRowViewModel : ObservableObject
 
         // @product — значения выбираются из выпадающего списка продуктов проекта (можно несколько), а не набираются руками.
         // Значения из документа, которых нет в списке, тоже показываются — их можно снять.
-        if (name == "product" && owner.HasProject)
+        if (name == "product" && (owner.HasProject || tableTargets is not null))
         {
             IsProductPicker = true;
-            var tokens = Tokens(value);
+            var tokens = tableTargets is null
+                ? Tokens(value)
+                : tableTargets.SelectMany(target => Tokens(target.GetAttribute("product"))).ToArray();
             foreach (var product in owner.ProductNames.Concat(tokens).Distinct(StringComparer.Ordinal))
             {
-                ProductChoices.Add(new ProductChoice(product, tokens.Contains(product, StringComparer.Ordinal), OnChoiceToggled));
+                var selected = tableTargets is null
+                    ? tokens.Contains(product, StringComparer.Ordinal)
+                    : tableTargets.All(target => TableProductAssignment.HasProduct(target, product));
+                ProductChoices.Add(new ProductChoice(product, selected, OnChoiceToggled));
             }
 
             RefilterProducts();
@@ -398,6 +503,9 @@ public sealed partial class AttributeRowViewModel : ObservableObject
 
     /// <summary>@product при открытом проекте: вместо поля ввода — выпадающий список продуктов с поиском.</summary>
     public bool IsProductPicker { get; }
+
+    /// <summary>У строки общего product для выделения кнопка «удалить атрибут» не нужна — продукт снимается флажком.</summary>
+    public bool CanRemove => _tableTargets is null;
 
     /// <summary>Обычное поле ввода: не перечисление и не @product.</summary>
     public bool IsPlainText => !IsEnumeration && !IsProductPicker;
@@ -486,11 +594,45 @@ public sealed partial class AttributeRowViewModel : ObservableObject
 
     private static string[] Tokens(string? text) => (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
+    /// <summary>Продукты, которые есть у всех целей выделения, в порядке первого элемента.</summary>
+    internal static string CommonProductValue(IReadOnlyList<DitaNode> targets)
+    {
+        if (targets.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(' ', Tokens(targets[0].GetAttribute("product"))
+            .Distinct(StringComparer.Ordinal)
+            .Where(token => targets.All(target => TableProductAssignment.HasProduct(target, token))));
+    }
+
+    /// <summary>Черновик стал реальным ph модели — строка продолжает править уже его, не пересоздаваясь.</summary>
+    internal void Retarget(DitaNode node) => _node = node;
+
     /// <summary>Флажок продукта: значение атрибута — выбранные продукты через пробел (значения вне списка сохраняются).</summary>
-    private void OnChoiceToggled()
+    private void OnChoiceToggled(ProductChoice choice)
     {
         if (_syncingChoices)
         {
+            return;
+        }
+
+        if (_tableTargets is not null)
+        {
+            var wanted = choice.IsSelected;
+            if (!_pane.Author.SetSelectedCellsProduct(choice.Name, wanted))
+            {
+                // Операция не изменила модель (например, выделение уже снято) — возвращаем флажок.
+                _syncingChoices = true;
+                choice.IsSelected = !wanted;
+                _syncingChoices = false;
+                return;
+            }
+
+            var targets = _pane.Author.SelectedCellProductTargets;
+            _owner.AfterTableProductEdit(_pane, choice.Name, wanted, targets.Count);
+            SyncTableSelectionChoices(targets);
             return;
         }
 
@@ -498,6 +640,20 @@ public sealed partial class AttributeRowViewModel : ObservableObject
         var selected = ProductChoices.Where(c => c.IsSelected).Select(c => c.Name);
         Value = string.Join(' ', Tokens(Value).Where(t => !inList.Contains(t)).Concat(selected));
         Apply();
+    }
+
+    private void SyncTableSelectionChoices(IReadOnlyList<DitaNode> targets)
+    {
+        _syncingChoices = true;
+        foreach (var choice in ProductChoices)
+        {
+            choice.IsSelected = targets.All(target => TableProductAssignment.HasProduct(target, choice.Name));
+        }
+
+        _syncingChoices = false;
+        Value = CommonProductValue(targets);
+        OnPropertyChanged(nameof(ProductDisplay));
+        OnPropertyChanged(nameof(HasProductValue));
     }
 
     partial void OnValueChanged(string value)
@@ -535,10 +691,17 @@ public sealed partial class AttributeRowViewModel : ObservableObject
     [RelayCommand]
     private void Apply()
     {
+        if (_tableTargets is not null)
+        {
+            return; // общий product меняется только флажками — одной структурной операцией на все цели
+        }
+
+        // Сняли все продукты — атрибут уходит из XML, а не остаётся пустым product="".
+        var written = Name == "product" && string.IsNullOrWhiteSpace(Value) ? null : Value;
         if (_owner.IsSelectionDraft(_node))
         {
-            _node.SetAttribute(Name, Value);
-            if (!string.IsNullOrWhiteSpace(Value))
+            _node.SetAttribute(Name, written);
+            if (_node.Attributes.Any(attribute => !string.IsNullOrWhiteSpace(attribute.Value)))
             {
                 _owner.ApplyDraftToSelection(_pane, Name);
             }
@@ -546,23 +709,34 @@ public sealed partial class AttributeRowViewModel : ObservableObject
             return;
         }
 
-        if (_node.GetAttribute(Name) == Value)
+        if (_node.GetAttribute(Name) == written)
         {
             return;
         }
 
         _pane.PushUndo(Loc.T("Msg_Change0", Name));
-        _node.SetAttribute(Name, Value);
+        _node.SetAttribute(Name, written);
         _owner.AfterAttributeEdit(_pane, _node);
-        _owner.SetStatus($"@{Name} = {Value}");
+        _owner.SetStatus($"@{Name} = {written ?? string.Empty}");
     }
 
     [RelayCommand]
     private void Remove()
     {
+        if (_tableTargets is not null)
+        {
+            return; // кнопка удаления у общего product скрыта; продукт снимается снятием флажка
+        }
+
         if (_owner.IsSelectionDraft(_node))
         {
             _owner.RemoveFromDraft(Name);
+            return;
+        }
+
+        if (_node.GetAttribute(Name) is null)
+        {
+            _owner.RefreshAttributes(); // строка добавляемого product ещё не записана в модель
             return;
         }
 
@@ -576,9 +750,9 @@ public sealed partial class AttributeRowViewModel : ObservableObject
 /// <summary>Продукт проекта с флажком в панели атрибутов: отметка добавляет или убирает его из значения <c>@product</c>.</summary>
 public sealed partial class ProductChoice : ObservableObject
 {
-    private readonly Action _changed;
+    private readonly Action<ProductChoice> _changed;
 
-    public ProductChoice(string name, bool selected, Action changed)
+    public ProductChoice(string name, bool selected, Action<ProductChoice> changed)
     {
         Name = name;
         isSelected = selected;
@@ -590,5 +764,5 @@ public sealed partial class ProductChoice : ObservableObject
     [ObservableProperty]
     private bool isSelected;
 
-    partial void OnIsSelectedChanged(bool value) => _changed();
+    partial void OnIsSelectedChanged(bool value) => _changed(this);
 }

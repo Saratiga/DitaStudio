@@ -1,4 +1,5 @@
 using DitaStudio.Core.Model;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Docx.Styling;
 using DocumentFormat.OpenXml;
 using W = DocumentFormat.OpenXml.Wordprocessing;
@@ -14,6 +15,7 @@ public sealed partial class DocxRenderer
     private readonly List<ClassContext> _inlineContexts = new();
     private readonly Dictionary<string, string> _derivedStyles = new(StringComparer.Ordinal);
     private readonly HashSet<string> _usedStyleIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _firstLineStyles = new(StringComparer.Ordinal);
     private readonly HashSet<W.Run> _classStyledRuns = new(ReferenceEqualityComparer.Instance);
 
     private DocxStyleSheet Sheet => _options.Styles;
@@ -196,6 +198,11 @@ public sealed partial class DocxRenderer
             unique = id + n;
         }
 
+        if (props.FirstLinePt is not null)
+        {
+            _firstLineStyles.Add(unique);
+        }
+
         var baseName = DocxStyleCatalog.Get(baseKey)?.Name ?? (baseKey.Length == 0 ? "Текст" : baseKey);
         var name = baseName + " · " + string.Join(" · ", contexts.Select(c => c.Key));
         _mainPart.StyleDefinitionsPart?.Styles?.Append(
@@ -210,6 +217,31 @@ public sealed partial class DocxRenderer
         var chars = seed.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray();
         var id = new string(chars);
         return id.Length > 60 ? id[..60] : id;
+    }
+
+    /// <summary>
+    /// Глобальная красная строка из «Оформления DOCX» для обычного абзаца. Прямое свойство абзаца
+    /// перекрывает стиль, поэтому не ставится, когда отступ уже задан классом first-line-* или CSS
+    /// (там его даёт стиль Word). Заголовки и подписи не затрагиваются — сюда попадают только p.
+    /// </summary>
+    private W.Paragraph ApplyDefaultFirstLine(W.Paragraph paragraph, DitaNode node)
+    {
+        if (_options.DefaultFirstLineIndentPt is not { } indent || indent <= 0 || ParagraphFormatting.FirstLineOf(node) is not null)
+        {
+            return paragraph;
+        }
+
+        var styleId = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
+        if (styleId is not null &&
+            (_firstLineStyles.Contains(styleId) ||
+             (Sheet.Styles.TryGetValue(styleId, out var props) && props.FirstLinePt is not null)))
+        {
+            return paragraph;
+        }
+
+        var properties = paragraph.ParagraphProperties ??= new W.ParagraphProperties();
+        properties.Indentation = new W.Indentation { FirstLine = DocxPropsWriter.Twips(indent).ToString() };
+        return paragraph;
     }
 
     /// <summary>Абзац заданного стиля (с учётом открытых областей классов).</summary>
@@ -362,14 +394,9 @@ public sealed partial class DocxRenderer
                 DocxPropsWriter.Border(new W.InsideHorizontalBorder(), _cellBorders is null ? look.Inner : NoBorder),
                 DocxPropsWriter.Border(new W.InsideVerticalBorder(), _cellBorders is null ? look.Inner : NoBorder)));
 
-        if (look.CellPaddingPt is { } padding)
+        if ((look.CellPaddingPt ?? _options.TableCellPaddingPt) is { } padding)
         {
-            var twips = DocxPropsWriter.Twips(padding).ToString();
-            properties.Append(new W.TableCellMarginDefault(
-                new W.TopMargin { Width = twips, Type = W.TableWidthUnitValues.Dxa },
-                new W.TableCellLeftMargin { Width = (short)DocxPropsWriter.Twips(padding), Type = W.TableWidthValues.Dxa },
-                new W.BottomMargin { Width = twips, Type = W.TableWidthUnitValues.Dxa },
-                new W.TableCellRightMargin { Width = (short)DocxPropsWriter.Twips(padding), Type = W.TableWidthValues.Dxa }));
+            properties.Append(CellMargins(padding));
         }
 
         return properties;
@@ -405,7 +432,22 @@ public sealed partial class DocxRenderer
             // Битовая маска схемы 2007 (атрибуты firstRow… — только с Word 2010): 0x0020 — первая строка, 0x0400 — без чередования столбцов.
             Val = "0420"
         };
+        if ((look.CellPaddingPt ?? _options.TableCellPaddingPt) is { } padding)
+        {
+            // tblCellMar идёт до tblLook — иначе OpenXmlValidator отвергает порядок дочерних tblPr.
+            properties.InsertBefore(CellMargins(padding), properties.TableLook);
+        }
         return properties;
+    }
+
+    private static W.TableCellMarginDefault CellMargins(double padding)
+    {
+        var twips = DocxPropsWriter.Twips(padding).ToString();
+        return new W.TableCellMarginDefault(
+            new W.TopMargin { Width = twips, Type = W.TableWidthUnitValues.Dxa },
+            new W.TableCellLeftMargin { Width = (short)DocxPropsWriter.Twips(padding), Type = W.TableWidthValues.Dxa },
+            new W.BottomMargin { Width = twips, Type = W.TableWidthUnitValues.Dxa },
+            new W.TableCellRightMargin { Width = (short)DocxPropsWriter.Twips(padding), Type = W.TableWidthValues.Dxa });
     }
 
     /// <summary>Ячейка простой таблицы (simpletable, properties, choicetable) из готовых знаков — один абзац.</summary>

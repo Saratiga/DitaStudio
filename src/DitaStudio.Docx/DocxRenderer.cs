@@ -30,6 +30,12 @@ public sealed class DocxRenderOptions
 
     public CaptionSeparator CaptionSeparator { get; set; } = CaptionSeparator.Period;
 
+    /// <summary>Красная строка обычных абзацев по умолчанию, пт; null — не задавать.</summary>
+    public double? DefaultFirstLineIndentPt { get; set; }
+
+    /// <summary>Поля ячеек таблиц по умолчанию для всех четырёх сторон, пт; null — как в Word/шаблоне.</summary>
+    public double? TableCellPaddingPt { get; set; }
+
     /// <summary>Список заголовков Word (нумерация включена) — в него же входят нумерованные абзацы; null — нумерации нет.</summary>
     public int? HeadingNumId { get; set; }
 

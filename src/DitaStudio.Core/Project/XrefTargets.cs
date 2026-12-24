@@ -23,6 +23,23 @@ public sealed record XrefTarget(XrefTargetKind Kind, DitaNode Node, string? Topi
         _ => Text
     };
 
+    /// <summary>
+    /// Текст пустой ссылки для показа в «Авторе» — по тем же правилам формы, что при публикации.
+    /// Номер здесь местный (по документу цели); сама модель ссылки остаётся пустой и пересчитывается при сборке.
+    /// </summary>
+    public string Preview(XrefForm form, Labels labels, bool numberFiguresAndTables = true, string? separator = null)
+    {
+        var label = Kind switch
+        {
+            XrefTargetKind.Figure when numberFiguresAndTables && Number is not null => labels.Figure + " " + Number,
+            XrefTargetKind.Table when numberFiguresAndTables && Number is not null => labels.Table + " " + Number,
+            _ => null
+        };
+        var sheet = new CrossReferenceLabels();
+        sheet.Record("author-preview", "id", Kind, label, Number, Text, separator);
+        return sheet.TextFor("author-preview", "id", form) ?? string.Empty;
+    }
+
     public override string ToString() => Display(Labels.For(Loc.Instance.Language));
 }
 
@@ -112,6 +129,31 @@ public static class XrefTargets
 
             result.Add(new XrefTarget(found, node, topicId, text, callout ?? number?.ToString(CultureInfo.InvariantCulture)));
         }
+    }
+
+    /// <summary>Вид цели по элементу документа — тот же, что при отборе целей в окне перекрёстной ссылки.</summary>
+    public static XrefTargetKind? KindOf(DitaNode node) => node.Name switch
+    {
+        "fig" when CaptionRules.HasCaption(node.FirstElement("title")) => XrefTargetKind.Figure,
+        "table" when CaptionRules.HasCaption(node.FirstElement("title")) => XrefTargetKind.Table,
+        "fn" => XrefTargetKind.Footnote,
+        "p" when HeadingNumbering.IsNumbered(node) => XrefTargetKind.NumberedItem,
+        "li" when node.Parent?.Name == "ol" => XrefTargetKind.NumberedItem,
+        "step" or "substep" => XrefTargetKind.NumberedItem,
+        "section" or "example" when node.FirstElement("title") is not null => XrefTargetKind.Section,
+        _ when DitaCatalog.Default.Get(node.Name)?.IsTopicType == true => XrefTargetKind.Topic,
+        _ => null
+    };
+
+    /// <summary>Цель перекрёстной ссылки для конкретного элемента (с номером и текстом в его документе).</summary>
+    public static XrefTarget? Find(DitaDocument document, DitaNode node)
+    {
+        if (KindOf(node) is not { } kind)
+        {
+            return null;
+        }
+
+        return In(document, kind).FirstOrDefault(target => ReferenceEquals(target.Node, node));
     }
 
     /// <summary>Текст пункта без вложенных списков и блоков.</summary>

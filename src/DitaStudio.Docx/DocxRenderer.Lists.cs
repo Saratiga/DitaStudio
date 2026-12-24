@@ -191,7 +191,18 @@ public sealed partial class DocxRenderer
     {
         if (block is W.Paragraph p)
         {
-            EnsureParagraphProperties(p).Append(new W.Indentation { Left = ((ilvl + 1) * 360).ToString() });
+            var left = ((ilvl + 1) * 360).ToString();
+            var properties = EnsureParagraphProperties(p);
+            // Красная строка по умолчанию уже могла создать прямой w:ind с firstLine — в pPr
+            // допускается только один Indentation, поэтому меняем Left у существующего.
+            if (properties.Indentation is { } indentation)
+            {
+                indentation.Left = left;
+            }
+            else
+            {
+                properties.Indentation = new W.Indentation { Left = left };
+            }
         }
 
         return block;

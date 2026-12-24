@@ -12,7 +12,10 @@ public enum DocxLineRule
     Multiple,
 
     /// <summary>Не меньше указанного числа пунктов.</summary>
-    AtLeast
+    AtLeast,
+
+    /// <summary>Ровно указанное число пунктов.</summary>
+    Exact
 }
 
 public sealed record DocxLineHeight(double Value, DocxLineRule Rule);
@@ -314,7 +317,9 @@ public static class DocxPropsWriter
                 else
                 {
                     spacing.Line = Math.Max(20, Twips(line.Value)).ToString();
-                    spacing.LineRule = W.LineSpacingRuleValues.AtLeast;
+                    spacing.LineRule = line.Rule == DocxLineRule.Exact
+                        ? W.LineSpacingRuleValues.Exact
+                        : W.LineSpacingRuleValues.AtLeast;
                 }
             }
 

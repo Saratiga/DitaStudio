@@ -176,6 +176,27 @@ public sealed class TopicHintTests : IDisposable
         return ToolTip.GetTip(title);
     }
 
+    private static StackPanel ProjectRowFor(Window window, ProjectTreeNode node)
+    {
+        var tree = window.GetLogicalDescendants().OfType<TreeView>().First(t => t.Name == "ProjectTree");
+        return tree.GetVisualDescendants().OfType<StackPanel>()
+                   .FirstOrDefault(row => ReferenceEquals(row.DataContext, node) &&
+                                          row.Children.OfType<TextBlock>().Any(text => text.Text == node.Name))
+               ?? throw new InvalidOperationException("Не найдена строка дерева проекта для «" + node.Name + "».");
+    }
+
+    private static object? HoverProjectRow(Window window, StackPanel row)
+    {
+        window.MouseMove(new Point(window.ClientSize.Width - 4, window.ClientSize.Height - 4), RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        var point = row.TranslatePoint(new Point(5, 5), window)
+                    ?? throw new InvalidOperationException("Строка дерева проекта не привязана к окну.");
+        window.MouseMove(point, RawInputModifiers.None);
+        window.MouseMove(point + new Vector(1, 1), RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        return ToolTip.GetTip(row);
+    }
+
     [AvaloniaFact]
     public async Task MapTree_ShowsLiveShortDescription()
     {
@@ -226,6 +247,37 @@ public sealed class TopicHintTests : IDisposable
             Assert.Null(HoverTitle(window, TitleFor(window, heading)));
             Assert.Null(HoverTitle(window, TitleFor(window, keydef)));
             Assert.Equal("Описание раздела.", HoverTitle(window, TitleFor(window, heading.Children.Single())));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ProjectTree_ShowsLiveShortDescriptionForTopicFile()
+    {
+        var (window, vm) = await OpenWindowAsync(
+            "<map><title>M</title><topicref href=\"topics/a.dita\"/></map>",
+            ("topics/a.dita",
+                "<concept id=\"a\"><title>Заголовок</title><shortdesc>Исходное описание.</shortdesc><conbody><p>Текст.</p></conbody></concept>"));
+        try
+        {
+            var leftTabs = window.GetLogicalDescendants().OfType<TabControl>().First(t => t.Name == "LeftTabs");
+            leftTabs.SelectedIndex = 0; // вкладка «Проект»
+            Dispatcher.UIThread.RunJobs();
+            ProjectTreeNode[] Flatten(ProjectTreeNode node) => node.Children.SelectMany(Flatten).Prepend(node).ToArray();
+            var node = vm.ProjectPanel.Tree.SelectMany(Flatten)
+                .Single(n => n.File?.RelativePath.EndsWith("a.dita", StringComparison.OrdinalIgnoreCase) == true);
+            var row = ProjectRowFor(window, node);
+            Assert.Equal("Исходное описание.", HoverProjectRow(window, row));
+
+            var document = vm.Project!.GetDocument(node.File!.FullPath);
+            document.Root.FirstElement("shortdesc")!.SetText("Новое описание.");
+            Assert.Equal("Новое описание.", HoverProjectRow(window, row));
+
+            document.Root.FirstElement("shortdesc")!.RemoveSelf();
+            Assert.Equal(node.ToolTip, HoverProjectRow(window, row));
         }
         finally
         {

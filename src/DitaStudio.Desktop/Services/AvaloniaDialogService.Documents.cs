@@ -180,6 +180,82 @@ public sealed partial class AvaloniaDialogService
         return await ShowAsync(window) ? result : null;
     }
 
+    public async Task<IReadOnlyList<ProjectFile>?> PickTopicsAsync(DitaProject project, IReadOnlyCollection<string> excludedPaths)
+    {
+        var excluded = new HashSet<string>(excludedPaths.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
+        var allTopics = project.Files
+            .Where(file => file.Kind == DitaDocumentKind.Topic && !excluded.Contains(Path.GetFullPath(file.FullPath)))
+            .ToList();
+        var filter = new TextBox { Padding = new Thickness(4, 3, 4, 3), Margin = new Thickness(0, 0, 0, 8) };
+        var list = new ListBox
+        {
+            // Обычный щелчок тоже переключает строку (Toggle): иначе без Ctrl/Shift отмечается только одна.
+            SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle,
+            DisplayMemberBinding = new Binding(nameof(ProjectFile.RelativePath))
+        };
+        var selected = new List<ProjectFile>();
+        IReadOnlyList<ProjectFile> visible = allTopics;
+        var restoring = false;
+        list.SelectionChanged += (_, _) =>
+        {
+            if (restoring)
+            {
+                return;
+            }
+
+            // Фильтр может скрывать уже отмеченные строки: сохраняем их и добавляем выбранные из видимых.
+            selected.RemoveAll(file => visible.Contains(file));
+            foreach (var file in list.SelectedItems.OfType<ProjectFile>())
+            {
+                if (!selected.Contains(file))
+                {
+                    selected.Add(file);
+                }
+            }
+        };
+
+        void Fill()
+        {
+            var query = (filter.Text ?? string.Empty).Trim();
+            visible = query.Length == 0
+                ? allTopics
+                : allTopics.Where(t => t.RelativePath.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                           t.Title.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+            restoring = true;
+            // Смена ItemsSource в Avalonia сама переносит выбранные строки в новый источник;
+            // поэтому старый набор очищаем и заново ставим сохранённые выбранные — без дублей.
+            list.SelectedItems.Clear();
+            list.ItemsSource = visible;
+            foreach (var file in selected.Where(visible.Contains))
+            {
+                if (!list.SelectedItems.Contains(file))
+                {
+                    list.SelectedItems.Add(file);
+                }
+            }
+
+            restoring = false;
+        }
+
+        Fill();
+        filter.TextChanged += (_, _) => Fill();
+
+        IReadOnlyList<ProjectFile>? result = null;
+        var root = new DockPanel { Margin = new Thickness(16) };
+        var window = Shell(Loc.T("Dlg_AddTopicsToTheMap"), root, 560, 520, autoHeight: false);
+        var hint = Muted(Wrapped(Loc.T("Dlg_TopicsMultiSelectHint"), 8));
+        var buttons = Buttons(window, () => result = selected.ToList(), Loc.T("Author_Paste"));
+        DockPanel.SetDock(filter, Dock.Top);
+        DockPanel.SetDock(hint, Dock.Top);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        root.Children.Add(filter);
+        root.Children.Add(hint);
+        root.Children.Add(buttons);
+        root.Children.Add(list);
+        window.Opened += (_, _) => filter.Focus();
+        return await ShowAsync(window) ? result : null;
+    }
+
     // ------------------------------------------------ таблица соответствий
 
     public async Task<List<List<RelTableCell>>?> EditRelTableAsync(DitaProject project, List<List<RelTableCell>> initialRows)

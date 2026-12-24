@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
@@ -406,9 +405,15 @@ public sealed partial class AuthorView
         return node;
     }
 
-    internal static void ApplyBlockFormat(BlockEditor editor, DitaNode node)
+    internal void ApplyBlockFormat(BlockEditor editor, DitaNode node)
     {
-        editor.SetFirstLineIndent(ParagraphFormatting.FirstLineOf(node));
+        // Явный класс first-line-* у абзаца важнее глобальной красной строки из «Оформления DOCX».
+        var firstLine = ParagraphFormatting.FirstLineOf(node);
+        if (firstLine is null && node.Name == "p" && Project?.DocxLayout is { FirstLineIndent: true } layout && layout.FirstLineIndentPt > 0)
+        {
+            firstLine = layout.FirstLineIndentPt;
+        }
+        editor.SetFirstLineIndent(firstLine);
         // Оформление контейнера (note, section, div) действует на всё внутри: берётся у ближайшего предка с классом.
         var aligned = FormatSource(node, n => TextFormatting.AlignmentOf(n) is not null);
         var sized = FormatSource(node, n => TextFormatting.SizeOf(n) is not null);
@@ -432,6 +437,24 @@ public sealed partial class AuthorView
             editor.FontSize = points * 4.0 / 3;
         }
 
+        // Для «Минимум»/«Точно» фактор зависит от итогового размера шрифта — считаем его после size-*.
+        var lineHeight = ParagraphFormatting.LineHeightSettingsOf(node);
+        if (lineHeight is { } height)
+        {
+            if (height.Rule == ParagraphFormatting.LineHeightRule.Multiple)
+            {
+                editor.SetLineHeightFactor(height.Value);
+            }
+            else
+            {
+                editor.SetLineHeightPoints(height.Value, atLeast: height.Rule == ParagraphFormatting.LineHeightRule.AtLeast);
+            }
+        }
+        else
+        {
+            editor.SetLineHeightFactor(null);
+        }
+
         if (TextFormatting.ColorOf(colored) is { } hex)
         {
             // Цвет текста редактора привязан к ресурсу темы — своя привязка его вытесняет.
@@ -443,15 +466,6 @@ public sealed partial class AuthorView
     {
         var node = content.Node;
         var editor = new BlockEditor(content, Spelling);
-        // Редакторы, созданные для ячейки таблицы (включая пересобранные частично абзацы и
-        // списки внутри неё), живут в одну строку: без автопереноса, а продолжение длинной
-        // строки доступно курсору горизонтальной прокруткой редактора. Текст сноски правится
-        // в панели «Сноски» внизу топика, а не в ячейке, поэтому он по-прежнему переносится.
-        if (node.Name != "fn" && TableCommands.CellOf(node) is not null)
-        {
-            editor.WordWrap = false;
-            editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        }
 
         if (node.Name == "fn")
         {
@@ -508,6 +522,14 @@ public sealed partial class AuthorView
                 480, 240, width => ResizeImage(chip, width, editor), growBeyondContainer: TableCommands.CellOf(chip) is not null)
             : null;
         editor.KeyTextResolver = key => Project is { } p ? p.ResolveKey(key)?.KeyText : null;
+        editor.ChipLabelResolver = chip => XrefChipLabels.Resolve(
+            chip,
+            Document,
+            Document?.FilePath,
+            path => Project?.TryGetDocument(path),
+            Labels,
+            Project?.DocxLayout.NumberFiguresAndTables ?? true,
+            Project?.DocxLayout.CaptionSeparator ?? CaptionSeparator.Period);
         editor.Focused += (_, _) =>
         {
             ClearInsertPoint(); // курсор в тексте — черта между блоками убирается

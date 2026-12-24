@@ -394,6 +394,7 @@ public sealed partial class DocxRenderer
     private List<OpenXmlCompositeElement> CellBlocks(DitaNode cell, bool isHeader)
     {
         var textStyle = isHeader ? DocxStyleCatalog.TableHeading : DocxStyleCatalog.TableText;
+        var styleFirstLine = Sheet.Styles.TryGetValue(textStyle, out var textStyleProps) ? textStyleProps.FirstLinePt : null;
         var result = new List<OpenXmlCompositeElement>();
         using (BlockScope(cell))
         {
@@ -411,6 +412,14 @@ public sealed partial class DocxRenderer
             if (paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value == DocxStyleCatalog.BodyText)
             {
                 paragraph.ParagraphProperties.ParagraphStyleId.Val = textStyle;
+                if (styleFirstLine is not null && paragraph.ParagraphProperties.Indentation is { FirstLine: not null } indentation)
+                {
+                    indentation.FirstLine = null;
+                    if (!indentation.GetAttributes().Any())
+                    {
+                        indentation.Remove();
+                    }
+                }
             }
         }
 

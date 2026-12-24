@@ -1013,5 +1013,58 @@ internal static partial class CoreChecks
 
         // Через TextFormatting.CustomClassCss (путь HTML/DOCX)
         Check(TextFormatting.CustomClassCss("indent-left-20") == "margin-left: 20pt", "CustomClassCss отдаёт CSS отступа");
+
+        var min = DitaNode.Element("p");
+        min.SetAttribute("outputclass", "line-height-min-18");
+        var exact = DitaNode.Element("p");
+        exact.SetAttribute("outputclass", "line-height-exact-14");
+        Check(ParagraphFormatting.LineHeightSettingsOf(min) ==
+              new ParagraphFormatting.LineHeightSettings(ParagraphFormatting.LineHeightRule.AtLeast, 18) &&
+              ParagraphFormatting.LineHeightSettingsOf(exact) ==
+              new ParagraphFormatting.LineHeightSettings(ParagraphFormatting.LineHeightRule.Exact, 14) &&
+              ParagraphFormatting.LineHeightSettingsOf(p) ==
+              new ParagraphFormatting.LineHeightSettings(ParagraphFormatting.LineHeightRule.Multiple, 1.5),
+            "межстрочный интервал: множитель, минимум и точно разбираются отдельно");
+        Check(ParagraphFormatting.ClassCss("line-height-min-18") == "line-height: 18pt" &&
+              ParagraphFormatting.ClassCss("line-height-exact-14") == "line-height: 14pt; mso-line-height-rule: exactly",
+            "межстрочный интервал: минимум и точно дают CSS с пунктами, точно — ещё правило exact");
+
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] =
+                "<concept id=\"t\"><title>Интервалы</title><conbody>" +
+                "<p outputclass=\"line-height-1_5\">Множитель</p>" +
+                "<p outputclass=\"line-height-min-18\">Минимум</p>" +
+                "<p outputclass=\"line-height-exact-14\">Точно</p></conbody></concept>",
+            ["m.ditamap"] = "<map><title>M</title><topicref href=\"t.dita\"/></map>"
+        }, (root, project) =>
+        {
+            var path = Path.Combine(root, "spacing.docx");
+            new DocxPublisher(project).Publish(Path.Combine(root, "m.ditamap"), new PublishOptions { Language = "ru" }, path);
+            using var package = WordprocessingDocument.Open(path, false);
+            var styles = package.MainDocumentPart!.StyleDefinitionsPart!.Styles!
+                .Elements<W.Style>().Where(s => s.StyleId?.Value is not null)
+                .ToDictionary(s => s.StyleId!.Value!, s => s);
+            var body = package.MainDocumentPart.Document.Body!;
+            W.SpacingBetweenLines? Spacing(W.Paragraph paragraph)
+            {
+                if (paragraph.ParagraphProperties?.SpacingBetweenLines is { } direct)
+                {
+                    return direct;
+                }
+
+                var id = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
+                return id is not null && styles.TryGetValue(id, out var style)
+                    ? style.StyleParagraphProperties?.SpacingBetweenLines
+                    : null;
+            }
+            var multiple = Spacing(body.Descendants<W.Paragraph>().First(p => p.InnerText == "Множитель"));
+            var minimum = Spacing(body.Descendants<W.Paragraph>().First(p => p.InnerText == "Минимум"));
+            var exactSpacing = Spacing(body.Descendants<W.Paragraph>().First(p => p.InnerText == "Точно"));
+            Check(multiple?.Line?.Value == "360" && multiple.LineRule?.Value == W.LineSpacingRuleValues.Auto &&
+                  minimum?.Line?.Value == "360" && minimum.LineRule?.Value == W.LineSpacingRuleValues.AtLeast &&
+                  exactSpacing?.Line?.Value == "280" && exactSpacing.LineRule?.Value == W.LineSpacingRuleValues.Exact,
+                "DOCX: множитель — auto, минимум — atLeast, точно — exact");
+        });
     }
 }

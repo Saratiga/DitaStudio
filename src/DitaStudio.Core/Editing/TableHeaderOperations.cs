@@ -30,11 +30,22 @@ public static class TableHeaderOperations
             return null;
         }
 
+        var validator = new DitaValidator { CheckStyleRules = false };
+        // Документ мог уже содержать посторонние ошибки — они не должны прятать команду шапки.
+        // Сравниваем количество ошибок по тексту и имени элемента: при переносе строки старая ошибка
+        // (например, дублирующийся id) может перейти на соседнюю строку, но новой ошибкой не становится.
+        var before = ErrorCounts(validator.Validate(copy));
         Apply(copiedPlan);
-        var invalid = new DitaValidator { CheckStyleRules = false }.Validate(copy)
-            .Any(i => i.Severity == IssueSeverity.Error);
+        var after = ErrorCounts(validator.Validate(copy));
+        var invalid = after.Any(pair => pair.Value > before.GetValueOrDefault(pair.Key));
         return invalid ? null : plan;
     }
+
+    private static Dictionary<(string Message, string? Element), int> ErrorCounts(
+        IEnumerable<ValidationIssue> issues) =>
+        issues.Where(issue => issue.Severity == IssueSeverity.Error)
+            .GroupBy(issue => (issue.Message, issue.Node?.Name))
+            .ToDictionary(group => group.Key, group => group.Count());
 
     public static void Apply(TableHeaderPlan plan)
     {

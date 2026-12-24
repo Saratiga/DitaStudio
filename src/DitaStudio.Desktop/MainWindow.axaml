@@ -329,6 +329,12 @@
                         <Path Classes="icon accent" Data="M9,9.5 L14.5,14.5 M14.5,10.5 V14.5 H10.5" />
                     </Panel>
                 </Button>
+                <Button Classes="tool" Name="LineSpacingButton" ToolTip.Tip="{loc:Tr Tip_LineHeightMenu}">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="↕" FontSize="14" />
+                        <TextBlock Text="⌄" FontSize="9" VerticalAlignment="Center" Opacity="0.7" />
+                    </StackPanel>
+                </Button>
                 <Button Classes="tool" Name="NumberedParagraphButton" ToolTip.Tip="{loc:Tr Tip_NumberedParagraphToolbar}">
                     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                         <TextBlock Text="№" />
@@ -732,6 +738,7 @@
                                             <StackPanel Margin="0,8,0,0">
                                                 <DockPanel>
                                                     <Button DockPanel.Dock="Right" Classes="tabclose" Margin="0" Content="✕"
+                                                            IsVisible="{Binding CanRemove}"
                                                             ToolTip.Tip="{loc:Tr Tip_DeleteAttribute}" Command="{Binding RemoveCommand}" />
                                                     <TextBlock Text="{Binding Label}" FontFamily="{DynamicResource MonoFont}" FontSize="11.5"
                                                                Foreground="{DynamicResource AttributeNameBrush}" />

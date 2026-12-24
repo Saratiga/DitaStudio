@@ -66,6 +66,35 @@ public sealed class DocxLayout
     /// <summary>Как отделяется название от номера: «Рисунок 1. Название» или «Рисунок 1 — Название».</summary>
     public CaptionSeparator CaptionSeparator { get; set; } = CaptionSeparator.Period;
 
+    /// <summary>
+    /// Красная строка всех обычных абзацев: первая строка сдвигается на <see cref="FirstLineIndentPt"/>.
+    /// Действует в DOCX и в режиме «Автор»; явный класс first-line-* у абзаца важнее.
+    /// </summary>
+    public bool FirstLineIndent { get; set; } = true;
+
+    /// <summary>Отступ первой строки по умолчанию, см.</summary>
+    public const double FirstLineIndentDefaultCm = 1.5;
+
+    /// <summary>Перевод сантиметров в пункты (типографские пункты, 1 дюйм = 72 пт).</summary>
+    public static double CmToPt(double centimeters) => centimeters * 72 / 2.54;
+
+    /// <summary>Перевод пунктов в сантиметры.</summary>
+    public static double PtToCm(double points) => points * 2.54 / 72;
+
+    /// <summary>Отступ первой строки для <see cref="FirstLineIndent"/>, пт (каноническое хранимое значение).</summary>
+    public double FirstLineIndentPt { get; set; } = CmToPt(FirstLineIndentDefaultCm);
+
+    /// <summary>То же значение в сантиметрах для ввода в «Оформлении DOCX»; в JSON не пишется.</summary>
+    [JsonIgnore]
+    public double FirstLineIndentCm
+    {
+        get => PtToCm(FirstLineIndentPt);
+        set => FirstLineIndentPt = CmToPt(value);
+    }
+
+    /// <summary>Отступ от всех четырёх краёв ячейки таблицы в DOCX, пт; CSS padding ячейки важнее.</summary>
+    public double TableCellPaddingPt { get; set; } = 0.2;
+
     /// <summary>Текст верхнего колонтитула; поля: {page}, {pages}, {title}, {date}.</summary>
     public string HeaderText { get; set; } = string.Empty;
 
@@ -318,6 +347,12 @@ public sealed class DocxLayout
         TocDepth = Math.Clamp(TocDepth, 1, 6);
         NumberingDepth = Math.Clamp(NumberingDepth, 1, 6);
         GutterMm = double.IsFinite(GutterMm) ? Math.Clamp(GutterMm, 0, 100) : 0;
+        FirstLineIndentPt = double.IsFinite(FirstLineIndentPt)
+            ? Math.Clamp(FirstLineIndentPt, 0, 600)
+            : CmToPt(FirstLineIndentDefaultCm);
+        TableCellPaddingPt = double.IsFinite(TableCellPaddingPt)
+            ? Math.Clamp(TableCellPaddingPt, 0, 72)
+            : 0.2;
         PaperSize = PaperSizesMm.Keys.FirstOrDefault(k => string.Equals(k, PaperSize?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
         if (PaperWidthMm is { } paperWidth && PaperHeightMm is { } paperHeight &&
             double.IsFinite(paperWidth) && double.IsFinite(paperHeight))

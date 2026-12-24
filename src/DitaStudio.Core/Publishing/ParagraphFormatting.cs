@@ -20,6 +20,8 @@ public static class ParagraphFormatting
     public const string SpaceBeforePrefix = "space-before-";
     public const string SpaceAfterPrefix = "space-after-";
     public const string LineHeightPrefix = "line-height-";
+    public const string LineHeightMinPrefix = "line-height-min-";
+    public const string LineHeightExactPrefix = "line-height-exact-";
 
     /// <summary>Число из класса вида «prefix13_5» (pt или множитель); null — это не наш класс.</summary>
     private static double? Parse(string token, string prefix)
@@ -240,7 +242,52 @@ public static class ParagraphFormatting
 
     public static double? SpaceBeforeOf(DitaNode node) => Of(node, SpaceBeforePrefix);
     public static double? SpaceAfterOf(DitaNode node) => Of(node, SpaceAfterPrefix);
-    public static double? LineHeightOf(DitaNode node) => Of(node, LineHeightPrefix);
+
+    /// <summary>Как понимать число межстрочного интервала: множитель, минимум или точная высота в пунктах.</summary>
+    public enum LineHeightRule
+    {
+        Multiple,
+        AtLeast,
+        Exact
+    }
+
+    /// <summary>Разобранный межстрочный интервал абзаца: множитель или высота в пунктах.</summary>
+    public readonly record struct LineHeightSettings(LineHeightRule Rule, double Value);
+
+    public static LineHeightSettings? LineHeightSettingsOf(DitaNode node)
+    {
+        foreach (var token in OutputTokens(node))
+        {
+            if (Parse(token, LineHeightExactPrefix) is { } exact)
+            {
+                return new LineHeightSettings(LineHeightRule.Exact, exact);
+            }
+
+            if (Parse(token, LineHeightMinPrefix) is { } min)
+            {
+                return new LineHeightSettings(LineHeightRule.AtLeast, min);
+            }
+
+            if (token.StartsWith(LineHeightPrefix, StringComparison.Ordinal) &&
+                Parse(token, LineHeightPrefix) is { } multiple)
+            {
+                return new LineHeightSettings(LineHeightRule.Multiple, multiple);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Множитель межстрочного интервала (прежний контракт); минимум/точно читает <see cref="LineHeightSettingsOf"/>.</summary>
+    public static double? LineHeightOf(DitaNode node) =>
+        LineHeightSettingsOf(node) is { Rule: LineHeightRule.Multiple } settings ? settings.Value : null;
+
+    public static string LineHeightToken(LineHeightRule rule, double value) => rule switch
+    {
+        LineHeightRule.AtLeast => MakeToken(LineHeightMinPrefix, value),
+        LineHeightRule.Exact => MakeToken(LineHeightExactPrefix, value),
+        _ => MakeToken(LineHeightPrefix, value)
+    };
 
     /// <summary>Имя класса для значения: decimal-точка заменяется на «_» (в имени класса точка = разделитель).</summary>
     public static string MakeToken(string prefix, double value) =>
@@ -254,6 +301,8 @@ public static class ParagraphFormatting
         if (Parse(token, FirstLinePrefix) is { } firstLine) return $"text-indent: {Css(firstLine)}pt";
         if (Parse(token, SpaceBeforePrefix) is { } spaceBefore) return $"margin-top: {Css(spaceBefore)}pt";
         if (Parse(token, SpaceAfterPrefix) is { } spaceAfter) return $"margin-bottom: {Css(spaceAfter)}pt";
+        if (Parse(token, LineHeightExactPrefix) is { } exact) return $"line-height: {Css(exact)}pt; mso-line-height-rule: exactly";
+        if (Parse(token, LineHeightMinPrefix) is { } min) return $"line-height: {Css(min)}pt";
         if (Parse(token, LineHeightPrefix) is { } lineHeight) return $"line-height: {Css(lineHeight)}";
         return null;
     }

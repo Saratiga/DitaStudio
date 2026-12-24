@@ -2,6 +2,7 @@ using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
+using DitaStudio.Core.Schema;
 using DitaStudio.Core.Validation;
 using DitaStudio.Docx;
 using DocumentFormat.OpenXml.Packaging;
@@ -421,5 +422,59 @@ internal static partial class CoreChecks
         var choiceTable = choices.Root.Descendants().Single(n => n.Name == "choicetable");
         var choiceGrid = TableCellGrid.Of(choiceTable)!;
         Rejected(choices, choiceGrid, choiceGrid.WholeRow(1), "choicetable: команда отсутствует");
+
+        Section("Шапка таблицы: посторонние ошибки документа не прячут команду");
+        var unrelated = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<p><unknownElement>Ошибка в соседнем абзаце</unknownElement></p>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row><entry>A1</entry><entry>A2</entry></row><row><entry>B1</entry><entry>B2</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var unrelatedTable = unrelated.Root.Descendants().Single(n => n.Name == "table");
+        var unrelatedGrid = CellGrid.Of(unrelatedTable.Descendants().Single(n => n.Name == "tgroup"))!;
+        Check(ErrorCount(unrelated) > 0, "до операции в документе есть ошибка вне таблицы");
+        Check(ApplyTableHeader(unrelatedGrid, unrelatedGrid.WholeRow(1)) && ErrorCount(unrelated) > 0,
+            "команда доступна при посторонней ошибке; сама ошибка остаётся, новая не появляется");
+
+        var duplicateIds = DitaDocument.Parse(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/>" +
+            "<thead><row id=\"dup\"><entry>H1</entry><entry>H2</entry></row></thead><tbody>" +
+            "<row id=\"chosen\" product=\"Альфа\"><entry>A1</entry><entry>A2</entry></row>" +
+            "<row id=\"other\"><entry>B1</entry><entry>B2</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var duplicateTable = duplicateIds.Root.Descendants().Single(n => n.Name == "table");
+        var duplicateGrid = CellGrid.Of(duplicateTable.Descendants().Single(n => n.Name == "tgroup"))!;
+        var duplicateChosen = duplicateTable.Descendants().Single(n => n.GetAttribute("id") == "chosen");
+        duplicateChosen.SetAttribute("id", "dup");
+        Check(ErrorCount(duplicateIds) > 0, "дублирующиеся id строк уже дают ошибку до операции");
+        Check(TableHeaderOperations.Plan(duplicateGrid,
+                duplicateGrid.WholeRow(duplicateGrid.CellOf(duplicateChosen.FirstElement("entry")!)!.Row)) is not null,
+            "старая ошибка дублирующегося id не прячет шапку: после переноса она на другой строке, но новых ошибок нет");
+
+        // Обратная сторона сравнения: ошибка, которую создаёт сам перенос, по-прежнему отклоняет план.
+        var builtinHead = DitaCatalog.Builtin.Get("sthead")!;
+        var strictHead = new ElementDef("sthead", builtinHead.ClassAttr, builtinHead.Display,
+            "(stentry stentry stentry)", builtinHead.Attributes, builtinHead.Description);
+        DitaCatalog.Activate(DitaCatalog.Builtin.WithElements(new[] { strictHead }));
+        try
+        {
+            var strictDoc = DitaDocument.Parse(
+                "<concept id=\"c\"><title>Т</title><conbody><simpletable>" +
+                "<strow><stentry>A</stentry><stentry>B</stentry></strow>" +
+                "<strow><stentry>C</stentry><stentry>D</stentry></strow>" +
+                "</simpletable></conbody></concept>");
+            var strictTable = strictDoc.Root.Descendants().Single(n => n.Name == "simpletable");
+            var strictGrid = TableCellGrid.Of(strictTable)!;
+            var strictBefore = strictDoc.ToXmlString();
+            Check(ErrorCount(strictDoc) == 0, "исходный документ со строгим sthead допустим без шапки");
+            Check(TableHeaderOperations.Plan(strictGrid, strictGrid.WholeRow(0)) is null &&
+                  strictDoc.ToXmlString() == strictBefore,
+                "новая ошибка от самого переноса (sthead не той длины) отклоняет план без изменения документа");
+        }
+        finally
+        {
+            DitaCatalog.Activate(null);
+        }
     }
 }

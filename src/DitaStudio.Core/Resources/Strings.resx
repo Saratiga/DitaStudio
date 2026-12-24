@@ -1053,6 +1053,24 @@ Content: {2}</value>
   <data name="Dlg_CaptionSampleTitle" xml:space="preserve">
     <value>Title</value>
   </data>
+  <data name="Dlg_AddTopicsToTheMap" xml:space="preserve">
+    <value>Add topics to map</value>
+  </data>
+  <data name="Dlg_TopicsMultiSelectHint" xml:space="preserve">
+    <value>Click a row to toggle a topic. Topics already in the map are hidden.</value>
+  </data>
+  <data name="Dlg_FirstLineIndentValue" xml:space="preserve">
+    <value>First-line indent, cm</value>
+  </data>
+  <data name="Dlg_MakeFirstLineIndent" xml:space="preserve">
+    <value>Make a first-line indent</value>
+  </data>
+  <data name="Dlg_ParagraphsAndTables" xml:space="preserve">
+    <value>Paragraphs and tables</value>
+  </data>
+  <data name="Dlg_TableCellPadding" xml:space="preserve">
+    <value>Padding around all cell edges, pt</value>
+  </data>
   <data name="Dlg_ChooseAColorInThePalette" xml:space="preserve">
     <value>Choose a color in the palette or enter a code like #RRGGBB.</value>
   </data>
@@ -1340,6 +1358,54 @@ Content: {2}</value>
   </data>
   <data name="Dlg_LineSpacing" xml:space="preserve">
     <value>Line spacing</value>
+  </data>
+  <data name="Dlg_LineHeightMultiple" xml:space="preserve">
+    <value>Multiple</value>
+  </data>
+  <data name="Dlg_LineHeightAtLeast" xml:space="preserve">
+    <value>At least</value>
+  </data>
+  <data name="Dlg_LineHeightExact" xml:space="preserve">
+    <value>Exactly</value>
+  </data>
+  <data name="Dlg_LineHeightMultipleUnit" xml:space="preserve">
+    <value>multiple</value>
+  </data>
+  <data name="Dlg_LineHeightSingle" xml:space="preserve">
+    <value>Single</value>
+  </data>
+  <data name="Dlg_LineHeightOneAndHalf" xml:space="preserve">
+    <value>1.5 lines</value>
+  </data>
+  <data name="Dlg_LineHeightDouble" xml:space="preserve">
+    <value>Double</value>
+  </data>
+  <data name="Dlg_LineHeightAtLeastMenu" xml:space="preserve">
+    <value>At least…</value>
+  </data>
+  <data name="Dlg_LineHeightExactMenu" xml:space="preserve">
+    <value>Exactly…</value>
+  </data>
+  <data name="Dlg_LineHeightMultipleMenu" xml:space="preserve">
+    <value>Multiple…</value>
+  </data>
+  <data name="Tip_LineHeightMenu" xml:space="preserve">
+    <value>Line spacing</value>
+  </data>
+  <data name="Msg_LineHeightAtLeastTitle" xml:space="preserve">
+    <value>Minimum line spacing</value>
+  </data>
+  <data name="Msg_LineHeightExactTitle" xml:space="preserve">
+    <value>Exact line spacing</value>
+  </data>
+  <data name="Msg_LineHeightValueLabel" xml:space="preserve">
+    <value>Value, pt</value>
+  </data>
+  <data name="Msg_LineHeightValueHint" xml:space="preserve">
+    <value>Whole or fractional points, for example 18</value>
+  </data>
+  <data name="Msg_LineHeightInvalid" xml:space="preserve">
+    <value>Enter a positive number of points.</value>
   </data>
   <data name="Dlg_ListReplaced0Products" xml:space="preserve">
     <value>List replaced: {0} products.</value>
@@ -5394,6 +5460,9 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   <data name="Attr_InlineContext" xml:space="preserve">
     <value>&lt;{0}&gt; "{1}" in &lt;{2}&gt;: attributes of these words</value>
   </data>
+  <data name="Attr_TableSelectionContext" xml:space="preserve">
+    <value>Selected table elements ({0}): product for all</value>
+  </data>
   <data name="Menu_LinkSettings" xml:space="preserve">
     <value>Link settings…</value>
   </data>
@@ -5687,6 +5756,9 @@ A plugin is a .dll in this folder or MyPlugin/MyPlugin.dll in a subfolder. Plugi
   </data>
   <data name="Author_ProductAssigned01" xml:space="preserve">
     <value>Product “{0}” assigned to {1} selected element(s).</value>
+  </data>
+  <data name="Author_ProductRemoved01" xml:space="preserve">
+    <value>Product “{0}” removed from {1} selected element(s).</value>
   </data>
   <data name="Author_TableRow" xml:space="preserve">
     <value>row</value>

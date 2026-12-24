@@ -749,6 +749,67 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    /// <summary>Меню «Междустрочный интервал»: готовые варианты, запрос «Точно», а произвольный множитель остаётся в «Параметрах абзаца».</summary>
+    [AvaloniaFact]
+    public async Task Toolbar_LineSpacingMenu_AppliesPresetsAndKeepsArbitraryValue()
+    {
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var paragraph = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p" && n.InnerText.Length > 20);
+        var editor = pane.AuthorEditor.EditorFor(paragraph)!;
+        editor.FocusEditor(1);
+        Dispatcher.UIThread.RunJobs();
+
+        var button = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "LineSpacingButton");
+        Assert.Contains("Междустрочный интервал", ToolTip.GetTip(button) as string);
+        var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
+        var items = flyout.ItemsSource!.OfType<MenuItem>().ToList();
+        Assert.Equal(new[] { "Одинарный", "1,5 строки", "Двойной", "Минимум…", "Точно…", "Множитель…" },
+            items.Select(i => i.Header as string).ToArray());
+
+        var oneAndHalf = items.Single(i => i.Header as string == "1,5 строки");
+        oneAndHalf.Command!.Execute(oneAndHalf.CommandParameter);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains("line-height-1_5", paragraph.GetAttribute("outputclass"));
+        Assert.Equal(1.5, pane.AuthorEditor.EditorFor(paragraph)!.Options.LineHeightFactor, 3);
+
+        // Произвольный множитель вводится в прежних «Параметрах абзаца», а не в фиксированном списке.
+        Assert.Same(vm.Insert.ParagraphSettingsCommand,
+            items.Single(i => i.Header as string == "Множитель…").Command);
+        var running = vm.Insert.ParagraphSettingsCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var rule = dialog.GetLogicalDescendants().OfType<ComboBox>()
+            .Single(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Межстрочный");
+        Assert.Equal("Множитель", rule.SelectedItem?.ToString());
+        var value = dialog.GetLogicalDescendants().OfType<TextBox>()
+            .Single(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Значение, пт");
+        Assert.Equal("1,5", value.Text);
+        value.Text = "1,25";
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await running;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains("line-height-1_25", paragraph.GetAttribute("outputclass"));
+        Assert.Equal(1.25, pane.AuthorEditor.EditorFor(paragraph)!.Options.LineHeightFactor, 3);
+
+        // «Точно…» спрашивает пункты и сохраняет отдельный режим, а не путает его с множителем.
+        var exact = vm.Insert.SetLineHeightCommand.ExecuteAsync("exact");
+        Dispatcher.UIThread.RunJobs();
+        var prompt = Assert.Single(window.OwnedWindows);
+        Assert.Equal("Точный межстрочный интервал", prompt.Title);
+        Assert.Single(prompt.GetLogicalDescendants().OfType<TextBox>()).Text = "18";
+        prompt.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await exact;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains("line-height-exact-18", paragraph.GetAttribute("outputclass"));
+        window.Close();
+    }
+
     /// <summary>Маркер маркированного списка — выпадающий список у кнопки списка на панели: выбор ставит класс marker-… на ul,
     /// «Автор» рисует список этим знаком, «Без маркера» возвращает обычный вид.</summary>
     [AvaloniaFact]
@@ -1863,6 +1924,204 @@ public sealed class MainWindowTests : IDisposable
         window.Close();
     }
 
+    /// <summary>«Оформление DOCX»: красная строка включена по умолчанию (1,5 пт), поля ячеек — 0,2 пт;
+    /// после ОК уже открытый «Автор» смещает первые строки обычных абзацев, не заголовки и не first-line-0.</summary>
+    [AvaloniaFact]
+    public async Task DocxLayoutDialog_FirstLineAndCellPadding_DefaultsAndAuthorIndent()
+    {
+        var path = Path.Combine(_project, "concepts", "layout-first-line.dita");
+        File.WriteAllText(path,
+            "<concept id=\"lfl\"><title>Отступы</title><conbody>" +
+            "<p>Первый абзац.</p><p outputclass=\"first-line-0\">Без отступа.</p>" +
+            "</conbody></concept>");
+        var (window, vm) = await OpenAsync();
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var body = pane.Document.Root.DescendantsAndSelf().ToArray();
+        var plain = body.First(n => n.Name == "p" && n.InnerText == "Первый абзац.");
+        var noIndent = body.First(n => n.Name == "p" && n.GetAttribute("outputclass") == "first-line-0");
+        var title = body.First(n => n.Name == "title");
+
+        Assert.True(vm.Project!.DocxLayout.FirstLineIndent);
+        Assert.Equal(1.5, vm.Project.DocxLayout.FirstLineIndentCm, 3);
+        Assert.Equal(0.2, vm.Project.DocxLayout.TableCellPaddingPt, 3);
+        Assert.Equal(56.693, pane.AuthorEditor.EditorFor(plain)!.FirstLineIndentDip, 3);
+        Assert.Equal(0.0, pane.AuthorEditor.EditorFor(noIndent)!.FirstLineIndentDip, 3);
+        Assert.Equal(0.0, pane.AuthorEditor.EditorFor(title)!.FirstLineIndentDip, 3);
+
+        var running = vm.Publish.DocxLayoutCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var checks = dialog.GetLogicalDescendants().OfType<CheckBox>()
+            .Where(c => (c.Content as string)?.StartsWith("Сделать красную строку", StringComparison.Ordinal) == true)
+            .Distinct().ToArray();
+        Assert.Single(checks);
+        var check = checks[0];
+        var firstLine = dialog.GetLogicalDescendants().OfType<TextBox>()
+            .Distinct().Single(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Отступ первой строки, см");
+        var cellPadding = dialog.GetLogicalDescendants().OfType<TextBox>()
+            .Distinct().Single(t => Avalonia.Automation.AutomationProperties.GetName(t) == "Отступ от всех краёв ячейки, пт");
+        Assert.True(check.IsChecked);
+        Assert.Equal("1,5", firstLine.Text);
+        Assert.Equal("0,2", cellPadding.Text);
+        Assert.True(firstLine.IsEnabled);
+
+        check.IsChecked = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(firstLine.IsEnabled);
+        check.IsChecked = true;
+        firstLine.Text = "1,25";
+        cellPadding.Text = "5";
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await running;
+
+        Assert.True(vm.Project!.DocxLayout.FirstLineIndent);
+        Assert.Equal(1.25, vm.Project.DocxLayout.FirstLineIndentCm, 3);
+        Assert.Equal(35.433, vm.Project.DocxLayout.FirstLineIndentPt, 3);
+        Assert.Equal(5, vm.Project.DocxLayout.TableCellPaddingPt, 3);
+        Assert.Equal(47.244, pane.AuthorEditor.EditorFor(plain)!.FirstLineIndentDip, 3);
+        Assert.Equal(0.0, pane.AuthorEditor.EditorFor(noIndent)!.FirstLineIndentDip, 3);
+        Assert.Equal(0.0, pane.AuthorEditor.EditorFor(title)!.FirstLineIndentDip, 3);
+
+        // Снятый флажок убирает глобальный отступ из уже открытого «Автора».
+        running = vm.Publish.DocxLayoutCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        dialog = Assert.Single(window.OwnedWindows);
+        check = dialog.GetLogicalDescendants().OfType<CheckBox>()
+            .Distinct().Single(c => (c.Content as string)?.StartsWith("Сделать красную строку", StringComparison.Ordinal) == true);
+        check.IsChecked = false;
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "ОК")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await running;
+
+        Assert.False(vm.Project.DocxLayout.FirstLineIndent);
+        Assert.Equal(0.0, pane.AuthorEditor.EditorFor(plain)!.FirstLineIndentDip, 3);
+        window.Close();
+    }
+
+    /// <summary>Добавление в карту нескольких топиков: мультивыбор, уже присутствующие (включая вложенную карту
+    /// и keyref) скрыты, вставка в выбранное место сохраняет порядок и отменяется одним шагом.</summary>
+    [AvaloniaFact]
+    public async Task AddTopicref_SelectsSeveralTopics_ExcludingThoseAlreadyInMap()
+    {
+        void Topic(string relative, string id, string title) =>
+            File.WriteAllText(Path.Combine(_project, relative),
+                $"<concept id=\"{id}\"><title>{title}</title><conbody><p>Текст.</p></conbody></concept>");
+        Topic("concepts/used-root.dita", "ur", "Уже в корне");
+        Topic("concepts/used-nested.dita", "un", "Уже во вложенной");
+        Topic("concepts/used-key.dita", "uk", "Уже по ключу");
+        Topic("concepts/new-one.dita", "n1", "Новый первый");
+        Topic("concepts/new-two.dita", "n2", "Новый второй");
+        Topic("concepts/new-three.dita", "n3", "Новый третий");
+        File.WriteAllText(Path.Combine(_project, "concepts", "nested-topics.ditamap"),
+            "<map><title>Вложенная</title><topicref href=\"used-nested.dita\"/></map>");
+        var mapPath = Path.Combine(_project, "multi-topics.ditamap");
+        File.WriteAllText(mapPath,
+            "<map><title>Несколько топиков</title>" +
+            "<topicref href=\"concepts/used-root.dita\"/>" +
+            "<mapref href=\"concepts/nested-topics.ditamap\"/>" +
+            "<keydef keys=\"used-key\" href=\"concepts/used-key.dita\"/>" +
+            "<topicref keyref=\"used-key\"/></map>");
+
+        var (window, vm) = await OpenAsync();
+        vm.Map.SelectedMap = vm.Map.Maps.First(m => Path.GetFileName(m.FullPath) == "multi-topics.ditamap");
+        Dispatcher.UIThread.RunJobs();
+        static IEnumerable<MapTreeNode> All(MapTreeNode n) => n.Children.SelectMany(All).Prepend(n);
+        vm.Map.SelectedNode = vm.Map.Tree.SelectMany(All)
+            .First(n => n.Item.TargetPath?.EndsWith("used-root.dita", StringComparison.OrdinalIgnoreCase) == true);
+
+        var running = vm.Map.AddTopicrefCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        Assert.Equal("Добавить топики в карту", dialog.Title);
+        var list = Assert.Single(dialog.GetLogicalDescendants().OfType<ListBox>());
+        Assert.True(list.SelectionMode.HasFlag(SelectionMode.Multiple));
+        Assert.True(list.SelectionMode.HasFlag(SelectionMode.Toggle));
+        Assert.Contains(dialog.GetLogicalDescendants().OfType<TextBlock>(),
+            t => t.Text?.StartsWith("Щелчок по строке отмечает топик", StringComparison.Ordinal) == true);
+        var items = list.Items.Cast<object>().ToDictionary(i => i.ToString()!.Replace('\\', '/'), i => i);
+        var paths = items.Keys.ToList();
+        Assert.Contains("concepts/new-one.dita", paths);
+        Assert.Contains("concepts/new-two.dita", paths);
+        Assert.Contains("concepts/new-three.dita", paths);
+        Assert.DoesNotContain("concepts/used-root.dita", paths);
+        Assert.DoesNotContain("concepts/used-nested.dita", paths);
+        Assert.DoesNotContain("concepts/used-key.dita", paths);
+
+        // Фильтр не должен терять или дублировать уже выбранные строки.
+        var filter = dialog.GetLogicalDescendants().OfType<TextBox>().Single();
+        filter.Text = "new-one";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(list.Items.Cast<object>());
+        list.SelectedItems.Add(list.Items.Cast<object>().Single());
+        filter.Text = "new-two";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(list.Items.Cast<object>());
+        list.SelectedItems.Add(list.Items.Cast<object>().Single());
+        filter.Text = string.Empty;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(2, list.SelectedItems.Count);
+        Assert.Equal(2, list.SelectedItems.Cast<object>().Distinct().Count());
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await running;
+        Dispatcher.UIThread.RunJobs();
+
+        var mapPane = (DocumentView)vm.OpenDocument!(mapPath)!;
+        Dispatcher.UIThread.RunJobs();
+        var hrefs = mapPane.Document.Root.ElementChildren().Select(n => n.GetAttribute("href")).ToList();
+        var at = hrefs.IndexOf("concepts/used-root.dita");
+        Assert.True(at >= 0);
+        Assert.Equal(new[] { "concepts/new-one.dita", "concepts/new-two.dita" },
+            hrefs.Skip(at + 1).Take(2).ToArray());
+
+        // Уже добавленные топики больше не предлагаются в следующем окне.
+        var again = vm.Map.AddTopicrefCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var second = Assert.Single(window.OwnedWindows);
+        var remaining = second.GetLogicalDescendants().OfType<ListBox>().Single().Items.Cast<object>()
+            .Select(i => i.ToString()!.Replace('\\', '/')).ToList();
+        Assert.DoesNotContain("concepts/new-one.dita", remaining);
+        Assert.DoesNotContain("concepts/new-two.dita", remaining);
+        Assert.Contains("concepts/new-three.dita", remaining);
+        second.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Отмена")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await again;
+
+        // Оба topicref добавлены одной операцией и отменяются вместе.
+        vm.Insert.UndoCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        var afterUndo = mapPane.Document.Root.DescendantsAndSelf().Select(n => n.GetAttribute("href")).ToList();
+        Assert.DoesNotContain("concepts/new-one.dita", afterUndo);
+        Assert.DoesNotContain("concepts/new-two.dita", afterUndo);
+
+        // Без выбранной строки (добавление в конец) порядок нескольких топиков прямой.
+        vm.Map.SelectedNode = null;
+        Dispatcher.UIThread.RunJobs();
+        var atEnd = vm.Map.AddTopicrefCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var tailDialog = Assert.Single(window.OwnedWindows);
+        var tailList = Assert.Single(tailDialog.GetLogicalDescendants().OfType<ListBox>());
+        var tailItems = tailList.Items.Cast<object>().ToDictionary(i => i.ToString()!.Replace('\\', '/'), i => i);
+        tailList.SelectedItems.Add(tailItems["concepts/new-one.dita"]);
+        tailList.SelectedItems.Add(tailItems["concepts/new-two.dita"]);
+        tailDialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await atEnd;
+        Dispatcher.UIThread.RunJobs();
+        var atEndHrefs = mapPane.Document.Root.ElementChildren()
+            .Where(n => n.Name == "topicref").Select(n => n.GetAttribute("href")).ToList();
+        Assert.Equal(new[] { "concepts/new-one.dita", "concepts/new-two.dita" },
+            atEndHrefs.Skip(atEndHrefs.Count - 2).ToArray());
+        window.Close();
+    }
+
     /// <summary>Г5: у карты «Автор» — список топиков по иерархии, «Предпросмотр» — текст всего издания; «битая» строка красная с причиной.</summary>
     [AvaloniaFact]
     public async Task MapDocument_AuthorShowsTopicHierarchy_PreviewShowsWholeText()
@@ -2329,6 +2588,52 @@ public sealed class MainWindowTests : IDisposable
         var second = pane.Document.Root.DescendantsAndSelf().Where(n => n.Name == "xref").Select(n => n.GetAttribute("href")).ToList();
         Assert.Contains("#x/two", second);
         Assert.Null(pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "xref" && n.GetAttribute("href") == "#x/two").GetAttribute("outputclass"));
+        window.Close();
+    }
+
+    /// <summary>Пустая xref на рисунок с видом «Только номер» показывает в «Авторе» номер, а не «🔗 путь».</summary>
+    [AvaloniaFact]
+    public async Task CrossReferenceFigureNumber_InAuthor_ShowsNumberInsteadOfLink()
+    {
+        var (window, vm) = await OpenAsync();
+        var path = Path.Combine(_project, "concepts", "xref-number.dita");
+        File.WriteAllText(path,
+            "<concept id=\"xn\"><title>Ссылки</title><conbody><p>См. </p>" +
+            "<fig><title>Схема</title></fig></conbody></concept>");
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p");
+        pane.AuthorEditor.EditorFor(p)!.FocusEditor(4);
+        Dispatcher.UIThread.RunJobs();
+
+        var running = vm.Insert.InsertXrefCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        ComboBox Combo(string name) => dialog.GetLogicalDescendants().OfType<ComboBox>()
+            .First(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
+        var kinds = Combo("Тип ссылки:");
+        kinds.SelectedItem = kinds.Items.Cast<object>().First(i => i.ToString() == "Рисунок");
+        Dispatcher.UIThread.RunJobs();
+        var targets = dialog.GetLogicalDescendants().OfType<ListBox>().First();
+        targets.SelectedItem = targets.Items.Cast<object>().First(i => i.ToString() == "Рисунок 1. Схема");
+        var forms = Combo("Вставить ссылку на:");
+        forms.SelectedItem = forms.Items.Cast<object>().First(i => i.ToString()!.StartsWith("Только номер", StringComparison.Ordinal));
+        dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        await running;
+        Dispatcher.UIThread.RunJobs();
+        pane.CommitPendingEdits();
+
+        var xref = pane.Document.Root.DescendantsAndSelf().Single(n => n.Name == "xref");
+        Assert.Equal("xref-number", xref.GetAttribute("outputclass"));
+        Assert.Equal(string.Empty, xref.InnerText);
+        window.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        var labels = pane.AuthorEditor.GetVisualDescendants().OfType<TextBlock>()
+            .Select(t => t.Text ?? string.Empty).ToList();
+        Assert.Contains("1", labels);
+        Assert.DoesNotContain(labels, t => t.Contains("🔗", StringComparison.Ordinal) || t.Contains("#xn/fig_1", StringComparison.Ordinal));
         window.Close();
     }
 
@@ -3076,6 +3381,43 @@ public sealed class MainWindowTests : IDisposable
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>Окно сноски принимает обычный Ctrl+V даже тогда, когда в буфере есть HTML (Word, браузер):
+    /// форматирование не переносится, но текст из буфера должен оказаться в черновике и затем в сноске.</summary>
+    [AvaloniaFact]
+    public async Task FootnoteDialog_PastesPlainText_FromRichClipboard_OnCtrlV()
+    {
+        var (window, vm) = await OpenAsync();
+        var path = Path.Combine(_project, "concepts", "footnote-paste.dita");
+        File.WriteAllText(path,
+            "<concept id=\"fnpaste\"><title>Сноски</title><conbody><p>Основной текст.</p></conbody></concept>");
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf().First(n => n.Name == "p");
+        var edit = pane.AuthorEditor.EditorFor(p)!;
+        edit.FocusEditor(edit.Text.Length);
+        Dispatcher.UIThread.RunJobs();
+
+        var running = vm.Insert.InsertFootnoteCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = Assert.Single(window.OwnedWindows);
+        var note = Assert.Single(dialog.GetLogicalDescendants().OfType<BlockEditor>());
+        note.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        await ClipboardContent.WriteRichAsync(TopLevel.GetTopLevel(dialog)!.Clipboard!,
+            "Вставленный текст", "<p>Вставленный <b>текст</b></p>");
+        dialog.KeyPress(Key.V, RawInputModifiers.Control, PhysicalKey.V, null);
+        await WaitForAsync(() => note.Text.Length > 0);
+
+        Assert.Equal("Вставленный текст", note.Text);
+        dialog.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Вставить")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await WaitForAsync(() => window.OwnedWindows.Count == 0);
+        await running;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains(p.Descendants(), n => n.Name == "fn" && n.InnerText.Contains("Вставленный текст"));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public async Task FootnoteCommand_SelectedTextAndTwoXrefs_AreOneUndoOperation()
     {
@@ -3491,6 +3833,448 @@ public sealed class MainWindowTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         Assert.DoesNotContain(document.Root.Descendants(), n => ReferenceEquals(n, added));
         Assert.Equal(before, DitaStudio.Core.Model.XmlSerializer.ToXml(document.Root));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_MultiRowSelection_AssignsOneProductToOneUndo()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "reference", "settings.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "table");
+        var tgroup = table.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        var rows = tgroup.ElementChildren().Single(n => n.Name == "tbody")
+            .ElementChildren().Where(n => n.Name == "row").ToList();
+        var before = pane.Document.ToXmlString();
+
+        Assert.True(pane.AuthorEditor.SelectCellRange(tgroup, new CellRange(1, 2, 0, grid.Columns - 1)));
+        Dispatcher.UIThread.RunJobs();
+
+        var row = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        Assert.True(row.IsProductPicker);
+        Assert.Equal(new[] { "Альфа", "Бета" }, row.ProductChoices.Select(c => c.Name));
+        Assert.All(row.ProductChoices, c => Assert.False(c.IsSelected));
+
+        row.ProductChoices[0].IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Альфа", rows[0].GetAttribute("product"));
+        Assert.Equal("Альфа", rows[1].GetAttribute("product"));
+        Assert.Null(rows[2].GetAttribute("product"));
+        Assert.All(rows.Take(2).SelectMany(r => r.Descendants()),
+            n => Assert.Null(n.GetAttribute("product")));
+        Assert.Equal(new CellRange(1, 2, 0, grid.Columns - 1), pane.AuthorEditor.SelectedCells!.Value.Range);
+        Assert.True(pane.Undo.CanUndo);
+        Assert.Equal(DitaStudio.Core.Localization.Loc.T("Msg_AssignProductToTableSelection"),
+            pane.Undo.NextUndoDescription);
+        Assert.True(row.ProductChoices[0].IsSelected);
+        var rowNotes = AuthorNotes.In(pane.AuthorEditor);
+        Assert.Equal(2, rowNotes.Count(note =>
+            note == $"product: Альфа · {DitaStudio.Core.Localization.Loc.T("Author_TableRow")}"));
+
+        pane.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before, pane.Document.ToXmlString());
+        Assert.False(pane.Undo.CanUndo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_MultiRowSelection_AddsRemovesToken_AndPreservesOtherProducts()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "reference", "settings.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "table");
+        var tgroup = table.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        var rows = tgroup.ElementChildren().Single(n => n.Name == "tbody")
+            .ElementChildren().Where(n => n.Name == "row").ToList();
+        rows[0].SetAttribute("product", "Бета");
+        rows[0].ElementChildren().First().SetAttribute("product", "Своя");
+        rows[1].SetAttribute("product", "Бета Альфа");
+        pane.ReloadViews();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(pane.AuthorEditor.SelectCellRange(tgroup, new CellRange(1, 2, 0, grid.Columns - 1)));
+        Dispatcher.UIThread.RunJobs();
+
+        var row = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        var alpha = row.ProductChoices.Single(c => c.Name == "Альфа");
+        var beta = row.ProductChoices.Single(c => c.Name == "Бета");
+        Assert.False(alpha.IsSelected, "продукт есть не у всех выделенных строк — общий флажок снят");
+        Assert.True(beta.IsSelected);
+
+        alpha.IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Бета Альфа", rows[0].GetAttribute("product"));
+        Assert.Equal("Бета Альфа", rows[1].GetAttribute("product"));
+        Assert.All(rows[0].Descendants(), n => Assert.Null(n.GetAttribute("product")));
+        Assert.Null(rows[2].GetAttribute("product"));
+        Assert.True(alpha.IsSelected);
+
+        alpha.IsSelected = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Бета", rows[0].GetAttribute("product"));
+        Assert.Equal("Бета", rows[1].GetAttribute("product"));
+
+        beta.IsSelected = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(rows[0].GetAttribute("product"));
+        Assert.Null(rows[1].GetAttribute("product"));
+        Assert.Equal(new CellRange(1, 2, 0, grid.Columns - 1), pane.AuthorEditor.SelectedCells!.Value.Range);
+
+        pane.PerformUndo();
+        pane.PerformUndo();
+        pane.PerformUndo();
+        Dispatcher.UIThread.RunJobs();
+        var restoredRows = pane.Document.Root.Descendants().Where(n => n.Name == "row").Skip(1).Take(2).ToList();
+        Assert.Equal("Бета", restoredRows[0].GetAttribute("product"));
+        Assert.Equal("Своя", restoredRows[0].ElementChildren().First().GetAttribute("product"));
+        Assert.Equal("Бета Альфа", restoredRows[1].GetAttribute("product"));
+        Assert.False(pane.Undo.CanUndo);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_PopupStaysOpen_AfterFirstProductToggle()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "reference", "settings.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "table");
+        var tgroup = table.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        Assert.True(pane.AuthorEditor.SelectCellRange(tgroup, new CellRange(1, 2, 0, grid.Columns - 1)));
+        Dispatcher.UIThread.RunJobs();
+
+        var product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        product.IsProductDropDownOpen = true;
+        Dispatcher.UIThread.RunJobs();
+        var popup = window.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+            .FirstOrDefault(p => p.IsOpen && p.Child?.GetLogicalDescendants().OfType<CheckBox>()
+                .Any(c => (string?)c.Content == "Альфа") == true);
+        Assert.NotNull(popup);
+        var check = popup!.Child!.GetLogicalDescendants().OfType<CheckBox>()
+            .Single(c => (string?)c.Content == "Альфа");
+        check.Focus();
+        Dispatcher.UIThread.RunJobs();
+        check.IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Same(product, Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product"));
+        Assert.True(product.IsProductDropDownOpen, "список продуктов не должен сворачиваться после первого выбора");
+        Assert.True(popup.IsOpen);
+        var row = tgroup.ElementChildren().Single(n => n.Name == "tbody")
+            .ElementChildren().First(n => n.Name == "row");
+        Assert.Equal("Альфа", row.GetAttribute("product"));
+
+        product.IsProductDropDownOpen = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(popup.IsOpen, "пользователь закрывает список сам — флажком раскрытия");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_MergedRows_BothGetProduct()
+    {
+        var path = Path.Combine(_project, "reference", "merged-product.dita");
+        File.WriteAllText(path,
+            "<concept id=\"merged\"><title>Объединённые строки</title><conbody>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row id=\"r1\"><entry morerows=\"1\">A</entry><entry>B</entry></row>" +
+            "<row id=\"r2\"><entry>C</entry></row>" +
+            "<row id=\"r3\"><entry>D</entry><entry>E</entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>");
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[] { new DitaStudio.Core.Project.ProductInfo("Альфа") });
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "table");
+        var tgroup = table.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        Assert.True(pane.AuthorEditor.SelectCellRange(tgroup, grid.WholeRow(0)));
+        Dispatcher.UIThread.RunJobs();
+        var product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+
+        var rows = tgroup.ElementChildren().Single(n => n.Name == "tbody")
+            .ElementChildren().Where(n => n.Name == "row").ToList();
+        Assert.Equal("Альфа", rows[0].GetAttribute("product"));
+        Assert.Equal("Альфа", rows[1].GetAttribute("product"));
+        Assert.Null(rows[2].GetAttribute("product"));
+        Assert.All(rows[0].ElementChildren(), n => Assert.Null(n.GetAttribute("product")));
+        Assert.All(rows[1].ElementChildren(), n => Assert.Null(n.GetAttribute("product")));
+        Assert.Equal("1", rows[0].ElementChildren().First().GetAttribute("morerows"));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_PartialCellSelection_AssignsOnlySelectedCells()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[] { new DitaStudio.Core.Project.ProductInfo("Альфа") });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "reference", "settings.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "table");
+        var tgroup = table.Descendants().Single(n => n.Name == "tgroup");
+        var row = tgroup.ElementChildren().Single(n => n.Name == "tbody")
+            .ElementChildren().First(n => n.Name == "row");
+        var entries = row.ElementChildren().Where(n => n.Name == "entry").ToList();
+        Assert.True(pane.AuthorEditor.SelectCellRange(tgroup, new CellRange(1, 1, 0, 1)));
+        Dispatcher.UIThread.RunJobs();
+
+        var product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(row.GetAttribute("product"));
+        Assert.Equal("Альфа", entries[0].GetAttribute("product"));
+        Assert.Equal("Альфа", entries[1].GetAttribute("product"));
+        Assert.Null(entries[2].GetAttribute("product"));
+        Assert.Equal(new CellRange(1, 1, 0, 1), pane.AuthorEditor.SelectedCells!.Value.Range);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_Simpletable_AssignsHeaderCellsAndBodyRow()
+    {
+        var path = Path.Combine(_project, "reference", "simpletable.dita");
+        File.WriteAllText(path,
+            "<concept id=\"sttopic\"><title>Простая таблица</title><conbody>" +
+            "<simpletable id=\"st\"><sthead><stentry>H1</stentry><stentry>H2</stentry></sthead>" +
+            "<strow id=\"r1\"><stentry>A</stentry><stentry>B</stentry></strow>" +
+            "<strow id=\"r2\"><stentry>C</stentry><stentry>D</stentry></strow>" +
+            "</simpletable></conbody></concept>");
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "simpletable");
+        var grid = TableCellGrid.Of(table)!;
+
+        Assert.True(pane.AuthorEditor.SelectCellRange(table, grid.WholeRow(0)));
+        Dispatcher.UIThread.RunJobs();
+        var headerProduct = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        headerProduct.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+        var head = table.ElementChildren().Single(n => n.Name == "sthead");
+        Assert.Null(head.GetAttribute("product"));
+        Assert.All(head.ElementChildren(), n => Assert.Equal("Альфа", n.GetAttribute("product")));
+
+        Assert.True(pane.AuthorEditor.SelectCellRange(table, grid.WholeRow(1)));
+        Dispatcher.UIThread.RunJobs();
+        var bodyProduct = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        Assert.All(bodyProduct.ProductChoices, c => Assert.False(c.IsSelected));
+        bodyProduct.ProductChoices.Single(c => c.Name == "Бета").IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+        var body = table.ElementChildren().First(n => n.Name == "strow");
+        Assert.Equal("Бета", body.GetAttribute("product"));
+        Assert.All(body.ElementChildren(), n => Assert.Null(n.GetAttribute("product")));
+        var last = table.ElementChildren().Last(n => n.Name == "strow");
+        Assert.Null(last.GetAttribute("product"));
+        Assert.All(last.ElementChildren(), n => Assert.Null(n.GetAttribute("product")));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task TableProductAttributes_Deselect_RemovesStaleTableProductRow()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "reference", "settings.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var table = pane.Document.Root.Descendants().Single(n => n.Name == "table");
+        var firstEntry = table.Descendants().First(n => n.Name == "entry");
+        pane.AuthorEditor.EditorFor(firstEntry)!.FocusEditor(1);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(pane.AuthorEditor.Surface.SelectCurrentRow());
+        Dispatcher.UIThread.RunJobs();
+        var oldRow = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+
+        pane.AuthorEditor.Deselect();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.DoesNotContain(vm.SidePanels.Attributes, a => a.Name == "product");
+        var before = pane.Document.ToXmlString();
+        oldRow.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(before, pane.Document.ToXmlString());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ProductAttribute_SelectedWordsInsideTag_ShowsTagProduct_AndEmptyProductIsRemoved()
+    {
+        var path = Path.Combine(_project, "reference", "product-inline.dita");
+        File.WriteAllText(path,
+            "<concept id=\"ptag\"><title>Метки</title><shortdesc>Кратко о метках.</shortdesc><conbody>" +
+            "<p id=\"p1\">Начало <ph product=\"Альфа\">особые слова</ph> конец.</p>" +
+            "<p id=\"p2\" product=\"Бета\">Абзац с продуктом.</p>" +
+            "<p id=\"p3\">Текст <codeph product=\"Гамма\">код</codeph> тут.</p>" +
+            "</conbody></concept>");
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета"),
+            new DitaStudio.Core.Project.ProductInfo("Гамма")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(path)!;
+        Dispatcher.UIThread.RunJobs();
+
+        var ph = pane.Document.Root.Descendants().Single(n => n.Name == "ph");
+        var p1 = pane.Document.Root.Descendants().Single(n => n.GetAttribute("id") == "p1");
+        var editor = pane.AuthorEditor.EditorFor(p1)!;
+        var start = editor.Text.IndexOf("особые", StringComparison.Ordinal);
+        editor.FocusEditor(start + 2);
+        editor.Select(start, 6);
+        Dispatcher.UIThread.RunJobs();
+
+        var product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        Assert.Equal("Альфа", product.Value);
+        Assert.True(product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected);
+        Assert.True(vm.SidePanels.AttributeContext.StartsWith("<ph>"), vm.SidePanels.AttributeContext);
+
+        product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(ph.GetAttribute("product"));
+        Assert.DoesNotContain("product=", XmlSerializer.ToXml(p1));
+        Assert.DoesNotContain(AuthorNotes.In(pane.AuthorEditor), note => note.Contains("Альфа"));
+
+        // Абзац с product: выделение части слов показывает продукт абзаца, а не пустой черновик.
+        var p2 = pane.Document.Root.Descendants().Single(n => n.GetAttribute("id") == "p2");
+        var p2Editor = pane.AuthorEditor.EditorFor(p2)!;
+        var p2Start = p2Editor.Text.IndexOf("продуктом", StringComparison.Ordinal);
+        p2Editor.FocusEditor(p2Start + 2);
+        p2Editor.Select(p2Start, 4);
+        Dispatcher.UIThread.RunJobs();
+        var p2Product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        Assert.Equal("Бета", p2Product.Value);
+        p2Product.ProductChoices.Single(c => c.Name == "Бета").IsSelected = false;
+        Dispatcher.UIThread.RunJobs();
+        var currentP2 = pane.Document.Root.Descendants().Single(n => n.GetAttribute("id") == "p2");
+        Assert.Null(currentP2.GetAttribute("product"));
+        Assert.DoesNotContain("product=", XmlSerializer.ToXml(currentP2));
+
+        // Любой фразовый тег с product, не только ph.
+        var codeph = pane.Document.Root.Descendants().Single(n => n.Name == "codeph");
+        var p3 = pane.Document.Root.Descendants().Single(n => n.Name == "p" && n.Descendants().Contains(codeph));
+        var p3Editor = pane.AuthorEditor.EditorFor(p3)!;
+        var p3Start = p3Editor.Text.IndexOf("код", StringComparison.Ordinal);
+        p3Editor.FocusEditor(p3Start + 1);
+        p3Editor.Select(p3Start, 3);
+        Dispatcher.UIThread.RunJobs();
+        var p3Product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        Assert.Equal("Гамма", p3Product.Value);
+        p3Product.ProductChoices.Single(c => c.Name == "Гамма").IsSelected = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(codeph.GetAttribute("product"));
+        Assert.DoesNotContain("product=", XmlSerializer.ToXml(pane.Document.Root.Descendants().Single(n => n.Name == "conbody")));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ProductPickerPopup_StaysOpen_WhenMaterializingDraftPh()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[]
+        {
+            new DitaStudio.Core.Project.ProductInfo("Альфа"),
+            new DitaStudio.Core.Project.ProductInfo("Бета")
+        });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf()
+            .First(n => n.Name == "p" && n.InnerText.Length > 20 && !n.Descendants().Any(d => d.Kind == Core.Model.NodeKind.Element));
+        var editor = pane.AuthorEditor.EditorFor(p)!;
+        var word = p.InnerText.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1];
+        var start = editor.Text.IndexOf(word, StringComparison.Ordinal);
+        editor.FocusEditor(start + 1);
+        editor.Select(start, word.Length);
+        Dispatcher.UIThread.RunJobs();
+        vm.SidePanels.RefreshAttributesIfTargetChanged();
+        Assert.Contains("product", vm.SidePanels.MissingAttributes);
+        vm.SidePanels.AddAttribute("product");
+        var product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        product.IsProductDropDownOpen = true;
+        Dispatcher.UIThread.RunJobs();
+        var popup = window.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+            .FirstOrDefault(pop => pop.IsOpen && pop.Child?.GetLogicalDescendants().OfType<CheckBox>()
+                .Any(c => (string?)c.Content == "Альфа") == true);
+        Assert.NotNull(popup);
+        var check = popup!.Child!.GetLogicalDescendants().OfType<CheckBox>()
+            .Single(c => (string?)c.Content == "Альфа");
+        check.Focus();
+        Dispatcher.UIThread.RunJobs();
+        check.IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Same(product, Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product"));
+        Assert.True(popup.IsOpen, "список не должен сворачиваться при первом выборе продукта для выделенных слов");
+        Assert.True(product.IsProductDropDownOpen);
+        var ph = Assert.Single(p.Descendants().Where(n => n.Name == "ph"));
+        Assert.Equal("Альфа", ph.GetAttribute("product"));
+        Assert.Equal(word, ph.InnerText);
+
+        product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(ph.GetAttribute("product"));
+        Assert.DoesNotContain("product=", XmlSerializer.ToXml(p));
+        Assert.True(popup.IsOpen, "снятие последнего продукта тоже не закрывает список");
+        product.IsProductDropDownOpen = false;
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(popup.IsOpen);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ProductAttribute_AddedWithoutValue_DoesNotWriteEmptyProduct()
+    {
+        var (window, vm) = await OpenAsync();
+        vm.Project!.SetProducts(new[] { new DitaStudio.Core.Project.ProductInfo("Альфа") });
+        var pane = (DocumentView)vm.OpenDocument!(Path.Combine(_project, "concepts", "about.dita"))!;
+        Dispatcher.UIThread.RunJobs();
+        var p = pane.Document.Root.DescendantsAndSelf()
+            .First(n => n.Name == "p" && n.GetAttribute("product") is null && n.InnerText.Length > 10);
+        pane.AuthorEditor.EditorFor(p)!.FocusEditor(0);
+        Dispatcher.UIThread.RunJobs();
+        vm.SidePanels.RefreshAttributes();
+        Assert.Contains("product", vm.SidePanels.MissingAttributes);
+
+        vm.SidePanels.AddAttribute("product");
+        Assert.Null(p.GetAttribute("product"));
+        Assert.DoesNotContain("product=", XmlSerializer.ToXml(p));
+        var product = Assert.Single(vm.SidePanels.Attributes, a => a.Name == "product");
+        Assert.False(product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected);
+
+        product.ProductChoices.Single(c => c.Name == "Альфа").IsSelected = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Альфа", p.GetAttribute("product"));
         window.Close();
     }
 

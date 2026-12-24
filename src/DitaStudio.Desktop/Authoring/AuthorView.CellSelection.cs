@@ -5,7 +5,6 @@ using Avalonia.Input.Platform;
 using Avalonia.Media;
 using DitaStudio.Core.Editing;
 using DitaStudio.Core.Model;
-using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
 using DitaStudio.Presentation.Authoring;
 using DitaStudio.Core.Localization;
@@ -82,6 +81,7 @@ public sealed partial class AuthorView
     private DitaNode? _cellTable;
     private ITableCellGrid? _selectedCellGrid;
     private CellRange _cellRange;
+    private bool _cellWholeRow;
     private bool _cellDragging;
 
     /// <summary>Выделенные ячейки: таблица и прямоугольник; null — ячейки не выделены.</summary>
@@ -90,16 +90,19 @@ public sealed partial class AuthorView
     /// <summary>Сетка, по которой построено текущее выделение; сохраняет конкретный tgroup, а не первую группу table.</summary>
     public ITableCellGrid? SelectedCellGrid => _selectedCellGrid;
 
+    /// <summary>Выделена именно строка явной командой «Выделить строку» (даже если в ней одна ячейка).</summary>
+    public bool SelectedCellsAreWholeRow => _cellWholeRow;
+
     /// <summary>Выделенные ячейки (узлы <c>entry</c>/<c>stentry</c>…) по порядку; пусто — не выделены.</summary>
     public IReadOnlyList<DitaNode> SelectedCellEntries =>
         _selectedCellGrid is { } current ? current.CellsIn(_cellRange).Select(c => c.Entry).ToList() : Array.Empty<DitaNode>();
 
     /// <summary>Выделяет прямоугольник ячеек (расширяется до целых объединённых ячеек). false — нет такой таблицы или ячеек.</summary>
-    public bool SelectCellRange(DitaNode node, CellRange range, bool focus = false) =>
-        TableCellGrid.Of(node) is { } grid && SelectCellRange(grid, range, focus);
+    public bool SelectCellRange(DitaNode node, CellRange range, bool focus = false, bool notify = true, bool wholeRow = false) =>
+        TableCellGrid.Of(node) is { } grid && SelectCellRange(grid, range, focus, notify, wholeRow);
 
     /// <summary>Выделяет прямоугольник по уже найденной сетке: у CALS с несколькими tgroup это именно нужная группа.</summary>
-    public bool SelectCellRange(ITableCellGrid grid, CellRange range, bool focus = false)
+    public bool SelectCellRange(ITableCellGrid grid, CellRange range, bool focus = false, bool notify = true, bool wholeRow = false)
     {
         range = grid.Expand(range);
         var cells = grid.CellsIn(range);
@@ -109,7 +112,7 @@ public sealed partial class AuthorView
             return false;
         }
 
-        ClearCellSelection();
+        ClearCellSelectionCore();
         ClearOutline();
         foreach (var editor in _order)
         {
@@ -137,19 +140,33 @@ public sealed partial class AuthorView
         _cellTable = grid.Table; // настоящая table/simpletable, НЕ tgroup
         _selectedCellGrid = grid; // вторая tgroup остаётся адресуемой
         _cellRange = range;
+        _cellWholeRow = wholeRow;
         CurrentNode = cells[0].Entry;
         if (focus)
         {
             Focus();
         }
 
-        SelectionChanged?.Invoke(this, EventArgs.Empty); // панель инструментов и атрибуты обновляются
+        if (notify)
+        {
+            NotifySelectionChanged(); // панель инструментов и атрибуты обновляются
+        }
+
         return true;
     }
 
     /// <summary>Снимает выделение ячеек (подсветка уходит, содержимое возвращается на место).</summary>
-    public void ClearCellSelection()
+    public void ClearCellSelection(bool notify = true)
     {
+        if (ClearCellSelectionCore() && notify)
+        {
+            NotifySelectionChanged(); // вкладка «Атрибуты» не должна помнить снятое выделение
+        }
+    }
+
+    private bool ClearCellSelectionCore()
+    {
+        var hadSelection = _cellTable is not null || _tints.Count > 0;
         foreach (var tint in _tints)
         {
             tint.Host.Children.Remove(tint.Content);
@@ -160,6 +177,8 @@ public sealed partial class AuthorView
         _cellTable = null;
         _selectedCellGrid = null;
         _cellRange = default;
+        _cellWholeRow = false;
+        return hadSelection;
     }
 
     // Ячейка таблицы (entry, stentry, proptype, choption…), в которой лежит узел; null — узел не в ячейке таблицы.
@@ -318,31 +337,6 @@ public sealed partial class AuthorView
             })).ToList()
         };
 
-        // Список продуктов читается из проекта в момент открытия меню; без него подменю недоступно с подсказкой о списке продуктов.
-        var products = Project?.Products ?? Array.Empty<ProductInfo>();
-        var productMenu = new MenuItem
-        {
-            Header = Loc.T("Author_Product"),
-            IsEnabled = products.Count > 0,
-            ItemsSource = products.Select(product => (Control)Item(product.Name, () =>
-            {
-                var count = selection is not null && grid is not null ? TableProductAssignment.Targets(grid, range).Count : 0;
-                if (Surface.AssignProductToSelectedCells(product.Name))
-                {
-                    MenuStatus(Loc.T("Author_ProductAssigned01", product.Name, count));
-                }
-                else
-                {
-                    MenuStatus(Loc.T("Author_ThisIsNotPossibleTheTable"));
-                }
-            })).ToList()
-        };
-        if (products.Count == 0)
-        {
-            ToolTip.SetTip(productMenu, Loc.T("Attr_ProductListEmpty"));
-            ToolTip.SetShowOnDisabled(productMenu, true);
-        }
-
         var items = new List<Control>
         {
             Item(Loc.T("Menu_TableName"), () =>
@@ -395,12 +389,11 @@ public sealed partial class AuthorView
             }, cals is not null),
             align,
             valign,
-            new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) },
-            productMenu
+            new MenuItem { Header = Loc.T("Menu_Borders"), IsEnabled = cals is not null, ItemsSource = BorderMenuItems((edges, label) => ApplyBorders(edges, label)) }
         };
         if (canMakeHeader)
         {
-            items.Add(Item(Loc.T("Author_MakeTableHeader"), () =>
+            items.Insert(1, Item(Loc.T("Author_MakeTableHeader"), () =>
             {
                 if (Surface.MakeSelectedTableHeader())
                 {

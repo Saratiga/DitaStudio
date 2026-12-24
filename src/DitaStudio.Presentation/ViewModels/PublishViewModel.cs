@@ -352,7 +352,9 @@ public partial class PublishViewModel : ObservableObject
 
         try
         {
+            var previous = project.DocxLayout.Clone();
             project.SetDocxLayout(result);
+            RefreshOpenAuthors(previous, result);
             _shell.StatusText = Loc.T("Msg_TheDOCXLayoutWasSavedIt");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -379,12 +381,41 @@ public partial class PublishViewModel : ObservableObject
 
         try
         {
+            var previous = project.DocxLayout.Clone();
             project.SetDocxLayout(result);
+            RefreshOpenAuthors(previous, result);
             _shell.StatusText = Loc.T("Msg_PageSetupSavedItAppliesAt");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             await _ui.Dialogs.MessageAsync(Loc.T("Msg_PageSetup"), Loc.T("Msg_CouldNotSaveTheSettings0", ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// Настройки «Оформления DOCX» влияют на вид открытых «Авторов» (красная строка) —
+    /// после сохранения перестраиваем их, чтобы новая настройка была видна без переоткрытия вкладки.
+    /// Сначала фиксируем незаписанный ввод редакторов: Rebuild иначе потеряет набранный текст.
+    /// Перестраиваем только при изменении полей, которые «Автор» действительно показывает.
+    /// </summary>
+    private void RefreshOpenAuthors(DocxLayout previous, DocxLayout current)
+    {
+        if (previous.FirstLineIndent == current.FirstLineIndent &&
+            Math.Abs(previous.FirstLineIndentPt - current.FirstLineIndentPt) < 0.0001 &&
+            previous.NumberFiguresAndTables == current.NumberFiguresAndTables &&
+            previous.CaptionSeparator == current.CaptionSeparator)
+        {
+            return;
+        }
+
+        foreach (var pane in _docs.Panes.Values)
+        {
+            if (pane.CommitPendingEdits() is not null)
+            {
+                continue; // правка не записалась в модель — не перестраиваем и не теряем её
+            }
+
+            pane.Author.Rebuild();
         }
     }
 

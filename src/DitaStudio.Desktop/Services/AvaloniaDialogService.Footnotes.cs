@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using DitaStudio.Core.Localization;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Desktop.Authoring;
 using DitaStudio.Presentation.Authoring;
 using DitaStudio.Presentation.Services;
@@ -17,8 +18,21 @@ public sealed partial class AvaloniaDialogService
         {
             PlaceholderText = Loc.T("Msg_FootnoteText"),
             Height = 150,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            // В окне сноски нет вставки блоков/картинок: из любого буфера переносим только текст.
+            PlainTextFallback = true
         };
+        var sourceDocument = request.SourceFile is null
+            ? null
+            : request.CrossReferences?.DocumentFor(request.SourceFile) ?? request.Project?.TryGetDocument(request.SourceFile);
+        editor.ChipLabelResolver = chip => XrefChipLabels.Resolve(
+            chip,
+            sourceDocument,
+            request.SourceFile,
+            path => request.CrossReferences?.DocumentFor(path) ?? request.Project?.TryGetDocument(path),
+            sourceDocument is null ? Labels.For(Loc.Instance.Language) : Labels.ForDocument(sourceDocument),
+            request.Project?.DocxLayout.NumberFiguresAndTables ?? true,
+            request.Project?.DocxLayout.CaptionSeparator ?? CaptionSeparator.Period);
         AutomationProperties.SetName(editor, Loc.T("Msg_FootnoteText"));
         var error = WithBrush(Wrapped(string.Empty, 0), "Danger");
         error.IsVisible = false;

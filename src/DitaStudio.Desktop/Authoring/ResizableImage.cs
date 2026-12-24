@@ -25,6 +25,7 @@ public sealed class ResizableImage : Panel
     private readonly bool _growBeyondContainer;
     private readonly double _aspect;
     private Point? _dragStart;
+    private Visual? _dragReference;
     private double _startWidth;
 
     public ResizableImage(Bitmap bitmap, double? width, double maxWidth, double maxHeight, Action<double> resized, bool growBeyondContainer = false)
@@ -74,16 +75,31 @@ public sealed class ResizableImage : Panel
     /// <summary>Сколько места у картинки в её блоке (ячейке, абзаце, примечании): шире протащить нельзя.</summary>
     private double AvailableWidth()
     {
-        // Ближайший блок «Автора» — редактор текста или рамка блока; без них — прежний предел.
+        // У отдельной картинки её собственная рамка растёт вместе с ней, поэтому её ширину
+        // брать нельзя. Для inline подходит рамка абзаца/ячейки; иначе ограничиваем шириной «Автора».
+        double? editorWidth = null;
+        double? borderWidth = null;
         foreach (var ancestor in this.GetVisualAncestors().OfType<Control>())
         {
-            if (ancestor is BlockEditor || ancestor is Border { Tag: DitaStudio.Core.Model.DitaNode })
+            if (ancestor is Border { Tag: DitaStudio.Core.Model.DitaNode node } border && node.Name != "image" &&
+                border.Bounds.Width > 0)
             {
-                return ancestor.Bounds.Width > 0 ? ancestor.Bounds.Width - 8 : 4000;
+                borderWidth ??= border.Bounds.Width - 8;
+            }
+
+            if (ancestor is BlockEditor editor && editor.Bounds.Width > 0)
+            {
+                editorWidth ??= editor.Bounds.Width - 8;
+            }
+
+            if (ancestor is AuthorView view && view.Bounds.Width > 0)
+            {
+                var widths = new[] { editorWidth, borderWidth, view.Bounds.Width - 48 }.OfType<double>().ToList();
+                return widths.Count > 0 ? widths.Min() : 4000;
             }
         }
 
-        return 4000;
+        return new[] { editorWidth, borderWidth }.OfType<double>().DefaultIfEmpty(4000).Min();
     }
 
     /// <summary>Источник события — маркер размера (а не сама картинка).</summary>
@@ -144,7 +160,10 @@ public sealed class ResizableImage : Panel
 
     private void OnThumbPressed(object? sender, PointerPressedEventArgs e)
     {
-        _dragStart = e.GetPosition(this);
+        // Координаты указателя — от неподвижного окна: inline-плашка при изменении ширины
+        // переезжает в строке, и отсчёт от неё самой давал скачки и рост вместо уменьшения.
+        _dragReference = TopLevel.GetTopLevel(this) as Visual ?? this.GetVisualRoot() as Visual ?? this;
+        _dragStart = e.GetPosition(_dragReference);
         _startWidth = _image.Width;
         e.Pointer.Capture(_thumb);
         e.Handled = true;
@@ -157,9 +176,13 @@ public sealed class ResizableImage : Panel
             return;
         }
 
-        var delta = e.GetPosition(this) - start;
+        var delta = e.GetPosition(_dragReference ?? this) - start;
         var limit = _growBeyondContainer ? Largest : Math.Max(Smallest, AvailableWidth());
-        _image.Width = Math.Clamp(_startWidth + Math.Max(delta.X, delta.Y / Math.Max(_aspect, 0.01)), Smallest, limit);
+        var vertical = delta.Y / Math.Max(_aspect, 0.01);
+        // Выбираем доминирующую ось одной со знаком: отрицательное движение влево/вверх
+        // должно уменьшать, а не перебиваться положительной составляющей по другой оси.
+        var change = Math.Abs(delta.X) >= Math.Abs(vertical) ? delta.X : vertical;
+        _image.Width = Math.Clamp(_startWidth + change, Smallest, limit);
         UpdateTip();
         e.Handled = true;
     }
@@ -179,6 +202,7 @@ public sealed class ResizableImage : Panel
     private void FinishDrag()
     {
         _dragStart = null;
+        _dragReference = null;
         _thumb.IsVisible = IsPointerOver;
         if (Math.Abs(_image.Width - _startWidth) >= 1)
         {

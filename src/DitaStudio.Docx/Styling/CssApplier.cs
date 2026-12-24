@@ -335,6 +335,18 @@ internal static class CssApplier
             case "line-height":
                 return ApplyLineHeight(p, lower, ownPt);
 
+            case "mso-line-height-rule":
+                if (p.LineHeight is not { } line || lower is not ("exact" or "exactly" or "atleast" or "at-least"))
+                {
+                    return false;
+                }
+
+                p.LineHeight = line with
+                {
+                    Rule = lower is "exact" or "exactly" ? DocxLineRule.Exact : DocxLineRule.AtLeast
+                };
+                return true;
+
             case "margin":
                 if (Sides(value, ownPt) is not { } margins)
                 {

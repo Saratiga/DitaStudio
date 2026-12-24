@@ -820,18 +820,6 @@ public sealed class TableSelectionTests
         return (window, author, document, undo, descriptions, project, root);
     }
 
-    private static MenuItem ProductSubmenu(ContextMenu menu) =>
-        menu.Items.OfType<MenuItem>().Single(item => (string?)item.Header == Loc.T("Author_Product"));
-
-    private static MenuItem ProductChoice(MenuItem submenu, string product) =>
-        submenu.ItemsSource!.OfType<MenuItem>().Single(item => (string?)item.Header == product);
-
-    private static void Click(MenuItem item)
-    {
-        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Dispatcher.UIThread.RunJobs();
-    }
-
     private static PublishOptions OnlyProduct(string product)
     {
         var options = new PublishOptions();
@@ -845,7 +833,26 @@ public sealed class TableSelectionTests
         PublishFilter.IsIncluded(node, options) && (node.Parent is null || VisibleFor(node.Parent, options));
 
     [AvaloniaFact]
-    public void CellMenu_Product_AssignsWholeRow_ShowsRowNote_AndUndoes()
+    public void CellMenu_DoesNotOfferProductSubmenu()
+    {
+        var (window, author, document, _, _, _, root) = ShowWithProducts(PlainTableTopic, "Альфа", "Бета");
+        try
+        {
+            var table = document.Root.Descendants().Single(n => n.Name == "table");
+            Assert.True(author.SelectCellRange(table, new CellRange(0, 0, 0, 2)));
+            var menu = author.BuildCellMenu();
+            Assert.DoesNotContain(menu.Items.OfType<MenuItem>(),
+                item => (string?)item.Header == Loc.T("Author_Product"));
+        }
+        finally
+        {
+            window.Close();
+            DeleteProject(root);
+        }
+    }
+
+    [AvaloniaFact]
+    public void ProductAssignment_WholeRow_ShowsRowNote_AndUndoes()
     {
         var (window, author, document, undo, descriptions, _, root) = ShowWithProducts(ProductTopic, "Альфа", "Бета");
         try
@@ -853,14 +860,8 @@ public sealed class TableSelectionTests
             var table = document.Root.Descendants().Single(n => n.Name == "table");
             var before = document.ToXmlString();
             Assert.True(author.SelectCellRange(table, new CellRange(0, 0, 0, 2)));
-            var statuses = new List<string>();
-            author.StatusRequested += (_, message) => statuses.Add(message);
-
-            var productMenu = ProductSubmenu(author.BuildCellMenu());
-            Assert.True(productMenu.IsEnabled);
-            Assert.Equal(new[] { "Альфа", "Бета" },
-                productMenu.ItemsSource!.OfType<MenuItem>().Select(item => (string?)item.Header).ToArray());
-            Click(ProductChoice(productMenu, "Альфа"));
+            Assert.True(author.Surface.AssignProductToSelectedCells("Альфа"));
+            Dispatcher.UIThread.RunJobs();
 
             var rows = table.Descendants().Where(n => n.Name == "row").ToList();
             Assert.Equal("Альфа", rows[0].GetAttribute("product"));
@@ -872,7 +873,6 @@ public sealed class TableSelectionTests
             Assert.Equal(new CellRange(0, 0, 0, 2), author.SelectedCells!.Value.Range);
             Assert.Equal(new[] { "ab", "c", "d" }, author.SelectedCellEntries.Select(n => n.InnerText).ToArray());
             Assert.Equal(new[] { Loc.T("Msg_AssignProductToTableSelection") }, descriptions);
-            Assert.Contains(Loc.T("Author_ProductAssigned01", "Альфа", 1), statuses);
 
             // Пометка строки видна только у первой ячейки строки; у второй-третьей её нет.
             var notes = AuthorNotes.In(author);
@@ -892,7 +892,39 @@ public sealed class TableSelectionTests
     }
 
     [AvaloniaFact]
-    public void CellMenu_Product_PartialSelection_AssignsCellsNotRow_AndUndoes()
+    public void SetSelectedCellsProduct_AlreadySetOnRow_ClearsNestedProduct_WithOneUndo()
+    {
+        var (window, author, document, undo, descriptions) = ShowUndoable(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row product=\"Альфа\"><entry product=\"Своя\">a</entry><entry>b</entry></row>" +
+            "<row><entry>c</entry><entry>d</entry></row></tbody></tgroup></table></conbody></concept>");
+        try
+        {
+            var tgroup = document.Root.Descendants().Single(n => n.Name == "tgroup");
+            var grid = CellGrid.Of(tgroup)!;
+            var before = document.ToXmlString();
+            Assert.True(author.SelectCellRange(tgroup, grid.WholeRow(0)));
+
+            Assert.True(author.Surface.SetSelectedCellsProduct("Альфа", true));
+            Dispatcher.UIThread.RunJobs();
+
+            var row = tgroup.Descendants().First(n => n.Name == "row");
+            Assert.Equal("Альфа", row.GetAttribute("product"));
+            Assert.All(row.Descendants(), n => Assert.Null(n.GetAttribute("product")));
+            Assert.Single(descriptions);
+            Assert.Equal(Loc.T("Msg_AssignProductToTableSelection"), undo.NextUndoDescription);
+            Assert.True(undo.Undo(document));
+            Assert.Equal(before, document.ToXmlString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void ProductAssignment_PartialSelection_AssignsCellsNotRow_AndUndoes()
     {
         var (window, author, document, undo, descriptions, _, root) = ShowWithProducts(PlainTableTopic, "Альфа", "Бета");
         try
@@ -900,11 +932,8 @@ public sealed class TableSelectionTests
             var table = document.Root.Descendants().Single(n => n.Name == "table");
             var before = document.ToXmlString();
             Assert.True(author.SelectCellRange(table, new CellRange(1, 1, 0, 1)));
-            var statuses = new List<string>();
-            author.StatusRequested += (_, message) => statuses.Add(message);
-
-            var productMenu = ProductSubmenu(author.BuildCellMenu());
-            Click(ProductChoice(productMenu, "Бета"));
+            Assert.True(author.Surface.AssignProductToSelectedCells("Бета"));
+            Dispatcher.UIThread.RunJobs();
 
             var rows = table.Descendants().Where(n => n.Name == "row").ToList();
             Assert.Null(rows[1].GetAttribute("product"));
@@ -916,7 +945,6 @@ public sealed class TableSelectionTests
             Assert.Equal(new CellRange(1, 1, 0, 1), author.SelectedCells!.Value.Range);
             Assert.Equal(new[] { "d", "e" }, author.SelectedCellEntries.Select(n => n.InnerText).ToArray());
             Assert.Equal(new[] { Loc.T("Msg_AssignProductToTableSelection") }, descriptions);
-            Assert.Contains(Loc.T("Author_ProductAssigned01", "Бета", 2), statuses);
 
             // Ячейки показывают свой product; пометки строки нет, потому что строка не получила product.
             var notes = AuthorNotes.In(author);
@@ -937,7 +965,7 @@ public sealed class TableSelectionTests
     }
 
     [AvaloniaFact]
-    public void CellMenu_Product_OnSimpletable_AssignsHeaderCellsAndBodyRow_WithNotesAndUndo()
+    public void ProductAssignment_OnSimpletable_AssignsHeaderCellsAndBodyRow_WithNotesAndUndo()
     {
         var (window, author, document, undo, descriptions, _, root) = ShowWithProducts(SimpleTopic, "Альфа", "Бета");
         try
@@ -945,24 +973,22 @@ public sealed class TableSelectionTests
             var table = document.Root.Descendants().Single(n => n.Name == "simpletable");
             var grid = TableCellGrid.Of(table)!;
             var before = document.ToXmlString();
-            var statuses = new List<string>();
-            author.StatusRequested += (_, message) => statuses.Add(message);
-
             // Шапка simpletable: цели — ячейки, а не sthead; у ячеек своя пометка, пометки строки нет.
             Assert.True(author.SelectCellRange(table, grid.WholeRow(0)));
-            Click(ProductChoice(ProductSubmenu(author.BuildCellMenu()), "Альфа"));
+            Assert.True(author.Surface.AssignProductToSelectedCells("Альфа"));
+            Dispatcher.UIThread.RunJobs();
             var head = table.ElementChildren().Single(n => n.Name == "sthead");
             Assert.Null(head.GetAttribute("product"));
             Assert.All(head.ElementChildren(), entry => Assert.Equal("Альфа", entry.GetAttribute("product")));
             var headerNotes = AuthorNotes.In(author);
             Assert.Equal(2, headerNotes.Count);
             Assert.All(headerNotes, note => Assert.Equal("product: Альфа", note));
-            Assert.Contains(Loc.T("Author_ProductAssigned01", "Альфа", 2), statuses);
             var afterHeader = document.ToXmlString();
 
             // Строка тела: цель — strow, вложенный product снят; пометка строки только у первой ячейки.
             Assert.True(author.SelectCellRange(table, grid.WholeRow(1)));
-            Click(ProductChoice(ProductSubmenu(author.BuildCellMenu()), "Бета"));
+            Assert.True(author.Surface.AssignProductToSelectedCells("Бета"));
+            Dispatcher.UIThread.RunJobs();
             var body = table.ElementChildren().Where(n => n.Name == "strow").ToList();
             Assert.Equal("Бета", body[0].GetAttribute("product"));
             Assert.All(body[0].ElementChildren(), entry => Assert.Null(entry.GetAttribute("product")));
@@ -976,7 +1002,6 @@ public sealed class TableSelectionTests
             Assert.Equal(3, notes.Count);
             Assert.Equal(2, notes.Count(note => note == "product: Альфа"));
             Assert.Single(notes, note => note == $"product: Бета · {Loc.T("Author_TableRow")}");
-            Assert.Contains(Loc.T("Author_ProductAssigned01", "Бета", 1), statuses);
             Assert.Equal(2, descriptions.Count(description => description == Loc.T("Msg_AssignProductToTableSelection")));
 
             Assert.True(undo.Undo(document));
@@ -1021,10 +1046,10 @@ public sealed class TableSelectionTests
             Assert.Contains(notes, note => note == $"product: Альфа · {rowSuffix}");
             Assert.DoesNotContain(notes, note => note.Contains("Шапка"));
 
-            // Выделение всей строки с объединённой ячейкой назначает одну цель-row; пометка не дублируется.
+            // Явная команда «Выделить строку» даже с одной объединённой ячейкой назначает цель-row; пометка не дублируется.
             var table = document.Root.Descendants().First(n => n.Name == "table");
             var grid = TableCellGrid.Of(table)!;
-            Assert.True(author.SelectCellRange(table, grid.WholeRow(0)));
+            Assert.True(author.SelectCellRange(table, grid.WholeRow(0), wholeRow: true));
             Assert.True(author.Surface.AssignProductToSelectedCells("Гамма"));
             Dispatcher.UIThread.RunJobs();
             var row = table.Descendants().First(n => n.Name == "row");
@@ -1034,6 +1059,35 @@ public sealed class TableSelectionTests
             Assert.Equal(3, notes.Count);
             Assert.Equal(1, notes.Count(note => note.Contains("product: Гамма")));
             Assert.Contains(notes, note => note == $"product: Гамма · {rowSuffix}");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Product_OnSingleFullWidthCell_GoesToCell_NotRow()
+    {
+        const string xml =
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<table><tgroup cols=\"3\"><colspec colname=\"c1\"/><colspec colname=\"c2\"/><colspec colname=\"c3\"/>" +
+            "<tbody><row><entry namest=\"c1\" nameend=\"c3\" product=\"Старое\">a<ph>x</ph></entry></row>" +
+            "</tbody></tgroup></table></conbody></concept>";
+        var (window, author, document) = Show(xml);
+        try
+        {
+            var table = document.Root.Descendants().First(n => n.Name == "table");
+            var grid = TableCellGrid.Of(table)!;
+            var row = table.Descendants().First(n => n.Name == "row");
+            var entry = row.ElementChildren().Single(n => n.Name == "entry");
+            Assert.True(author.SelectCellRange(table, grid.WholeRow(0)));
+            Assert.False(author.SelectedCellsAreWholeRow);
+            Assert.True(author.Surface.SetSelectedCellsProduct("Гамма", present: true));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("Старое Гамма", entry.GetAttribute("product"));
+            Assert.Null(row.GetAttribute("product"));
         }
         finally
         {
@@ -1127,8 +1181,8 @@ public sealed class TableSelectionTests
                 var picture = Assert.Single(author.GetVisualDescendants().OfType<ResizableImage>());
                 var imageCell = picture.GetVisualAncestors().OfType<Border>().First(border =>
                     border.Parent is Grid grid && grid.Children.OfType<Border>().Any(child => child.Tag is "column-handle"));
-                Assert.All(imageCell.GetVisualDescendants().OfType<BlockEditor>(), editor => Assert.False(editor.WordWrap,
-                    "редактору ячейки с картинкой перенос не нужен"));
+                Assert.All(imageCell.GetVisualDescendants().OfType<BlockEditor>(), editor => Assert.True(editor.WordWrap,
+                    "редактор ячейки с картинкой тоже переносит текст"));
             }
             finally
             {
@@ -1138,50 +1192,6 @@ public sealed class TableSelectionTests
         finally
         {
             try { Directory.Delete(dir, true); } catch (IOException) { }
-        }
-    }
-
-    [AvaloniaFact]
-    public void CellMenu_Product_ReadsCurrentProducts_AndDisabledWithHintWhenNone()
-    {
-        var (window, author, document, _, _, project, root) = ShowWithProducts(PlainTableTopic, "Альфа", "Бета");
-        try
-        {
-            var table = document.Root.Descendants().Single(n => n.Name == "table");
-            Assert.True(author.SelectCellRange(table, new CellRange(0, 0, 0, 2)));
-            var first = ProductSubmenu(author.BuildCellMenu());
-            Assert.True(first.IsEnabled);
-            Assert.Equal(new[] { "Альфа", "Бета" },
-                first.ItemsSource!.OfType<MenuItem>().Select(item => (string?)item.Header).ToArray());
-            Assert.Null(ToolTip.GetTip(first));
-
-            // Список читается из проекта заново при каждом открытии меню.
-            project.SetProducts(new[] { new ProductInfo("Гамма"), new ProductInfo("Дельта") });
-            var second = ProductSubmenu(author.BuildCellMenu());
-            Assert.True(second.IsEnabled);
-            Assert.Equal(new[] { "Гамма", "Дельта" },
-                second.ItemsSource!.OfType<MenuItem>().Select(item => (string?)item.Header).ToArray());
-            Click(ProductChoice(second, "Гамма"));
-            Assert.Equal("Гамма", table.Descendants().First(n => n.Name == "row").GetAttribute("product"));
-
-            project.SetProducts(Array.Empty<ProductInfo>());
-            var empty = ProductSubmenu(author.BuildCellMenu());
-            Assert.False(empty.IsEnabled);
-            Assert.Empty(empty.ItemsSource!.OfType<MenuItem>());
-            Assert.Equal(Loc.T("Attr_ProductListEmpty"), ToolTip.GetTip(empty));
-            Assert.True(ToolTip.GetShowOnDisabled(empty));
-
-            author.Project = null;
-            var noProject = ProductSubmenu(author.BuildCellMenu());
-            Assert.False(noProject.IsEnabled);
-            Assert.Empty(noProject.ItemsSource!.OfType<MenuItem>());
-            Assert.Equal(Loc.T("Attr_ProductListEmpty"), ToolTip.GetTip(noProject));
-            Assert.True(ToolTip.GetShowOnDisabled(noProject));
-        }
-        finally
-        {
-            window.Close();
-            DeleteProject(root);
         }
     }
 
@@ -1289,6 +1299,42 @@ public sealed class TableSelectionTests
             Assert.False(undo.CanUndo);
             Assert.Equal(before, document.ToXmlString());
             Assert.Equal(new CellRange(0, 0, 0, 2), author.SelectedCells!.Value.Range);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void SetSelectedCellsProduct_NoSelectionOrNoActualChange_DoesNotAddUndoStep()
+    {
+        var (window, author, document, undo, descriptions) = ShowUndoable(PlainTableTopic);
+        try
+        {
+            var tgroup = document.Root.Descendants().Single(n => n.Name == "tgroup");
+            var grid = CellGrid.Of(tgroup)!;
+            var before = document.ToXmlString();
+            Assert.False(author.Surface.SetSelectedCellsProduct("Альфа", true));
+            Assert.Empty(descriptions);
+            Assert.False(undo.CanUndo);
+            Assert.Equal(before, document.ToXmlString());
+
+            Assert.True(author.SelectCellRange(tgroup, grid.WholeRow(0)));
+            Assert.False(author.Surface.SetSelectedCellsProduct("   ", true));
+            Assert.False(author.Surface.SetSelectedCellsProduct("", false));
+            Assert.Empty(descriptions);
+            Assert.False(undo.CanUndo);
+
+            Assert.True(author.Surface.SetSelectedCellsProduct("Альфа", true));
+            Dispatcher.UIThread.RunJobs();
+            var after = document.ToXmlString();
+            Assert.Single(descriptions);
+            Assert.False(author.Surface.SetSelectedCellsProduct("Альфа", true));
+            Assert.Single(descriptions);
+            Assert.Equal(after, document.ToXmlString());
+            Assert.True(author.Surface.SetSelectedCellsProduct("Альфа", false));
+            Assert.Equal(2, descriptions.Count);
         }
         finally
         {

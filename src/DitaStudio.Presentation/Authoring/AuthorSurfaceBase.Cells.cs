@@ -15,15 +15,25 @@ public abstract partial class AuthorSurfaceBase
     /// <summary>Конкретная сетка текущего выделения; нужна для выбора tgroup CALS.</summary>
     public virtual ITableCellGrid? SelectedCellGrid => null;
 
+    /// <summary>Текущее выделение сделано явной командой «Выделить строку» (важно для одноколоночной таблицы).</summary>
+    public virtual bool SelectedCellsAreWholeRow => false;
+
     public bool HasCellSelection => CellSelection is not null;
 
+    /// <summary>Цели вкладки «Атрибуты» для текущего выделения: строки целиком или выделенные ячейки.</summary>
+    public IReadOnlyList<DitaNode> SelectedCellProductTargets =>
+        SelectedGridTarget() is { } target
+            ? TableProductAssignment.Targets(target.Grid, target.Range, SelectedCellsAreWholeRow)
+            : Array.Empty<DitaNode>();
+
     /// <summary>Выделяет ячейки прямоугольника (null — снимает выделение). Оболочка подсвечивает их; без неё — ничего не делает.</summary>
-    protected virtual void ReselectCells(DitaNode table, CellRange? range)
+    protected virtual void ReselectCells(DitaNode table, CellRange? range, bool focus = true, bool notify = true, bool? wholeRow = null)
     {
     }
 
     /// <summary>Восстановление выбора по конкретной сетке; не подменяет SelectedCells.Table на tgroup.</summary>
-    protected virtual void ReselectCells(ITableCellGrid grid, CellRange? range) => ReselectCells(grid.Table, range);
+    protected virtual void ReselectCells(ITableCellGrid grid, CellRange? range, bool focus = true, bool notify = true, bool? wholeRow = null) =>
+        ReselectCells(grid.Table, range, focus, notify, wholeRow);
 
     /// <summary>Сетка и раскрытый диапазон текущего выделения. Сетка — конкретная (SelectedCellGrid), а не первая tgroup
     /// внешней table; null — выделения нет или сетка не соответствует SelectedCells.Table.</summary>
@@ -324,20 +334,60 @@ public abstract partial class AuthorSurfaceBase
 
         var table = target.Grid.Table;
         FlushPendingEdits();
-        if (TableProductAssignment.Targets(target.Grid, target.Range).Count == 0)
+        var wholeRow = SelectedCellsAreWholeRow;
+        if (TableProductAssignment.Targets(target.Grid, target.Range, wholeRow).Count == 0)
         {
             return false;
         }
 
         BeforeStructuralEdit(Loc.T("Msg_AssignProductToTableSelection"));
-        var count = TableProductAssignment.Assign(target.Grid, target.Range, product.Trim());
+        var count = TableProductAssignment.Assign(target.Grid, target.Range, product.Trim(), wholeRow);
         if (count == 0)
         {
             return false;
         }
 
         Changed(FirstEditable(table), table.Parent, table);
-        ReselectCells(target.Grid, target.Range);
+        ReselectCells(target.Grid, target.Range, wholeRow: wholeRow);
+        return true;
+    }
+
+    /// <summary>
+    /// Добавляет или снимает один продукт у всех целей выделения, не заменяя остальные значения product.
+    /// Полная строка при добавлении снова снимает product у потомков; одна операция — один шаг отмены.
+    /// </summary>
+    public bool SetSelectedCellsProduct(string product, bool present)
+    {
+        if (Document is null || SelectedGridTarget() is not { } target || string.IsNullOrWhiteSpace(product))
+        {
+            return false;
+        }
+
+        var token = product.Trim();
+        var wholeRow = SelectedCellsAreWholeRow;
+        var targets = TableProductAssignment.Targets(target.Grid, target.Range, wholeRow);
+        if (targets.Count == 0 || targets.All(node => !TableProductAssignment.NeedsChange(node, token, present)))
+        {
+            return false; // нет целей или у всех уже именно такое состояние — не создаём пустой шаг отмены
+        }
+
+        var table = target.Grid.Table;
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Msg_AssignProductToTableSelection"));
+        var count = TableProductAssignment.SetProduct(targets, token, present);
+        if (count == 0)
+        {
+            return false;
+        }
+
+        // Выбор из вкладки «Атрибуты»: не забираем фокус у раскрытого списка продуктов
+        // и не поднимаем событие смены выделения во время технической перестройки таблицы —
+        // иначе popup закрывается после первого флажка.
+        WithoutSelectionNotifications(() =>
+        {
+            Changed(CurrentNode ?? FirstEditable(table), table.Parent, table);
+            ReselectCells(target.Grid, target.Range, focus: false, notify: false, wholeRow: wholeRow);
+        });
         return true;
     }
 
@@ -386,7 +436,7 @@ public abstract partial class AuthorSurfaceBase
             return false;
         }
 
-        ReselectCells(grid, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col));
+        ReselectCells(grid, row ? grid.WholeRow(gridCell.Row) : grid.WholeColumn(gridCell.Col), wholeRow: row);
         return true;
     }
 

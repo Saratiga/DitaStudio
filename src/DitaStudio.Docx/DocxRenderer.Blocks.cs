@@ -261,7 +261,9 @@ public sealed partial class DocxRenderer
                 var numberLevel = HeadingNumbering.LevelOf(node);
                 NumberParagraph(paragraph, numberLevel);
                 RecordTarget(paragraph, node, XrefTargetKind.NumberedItem, null, NumberMirror.Paragraph(numberLevel), node.InnerText);
-                yield return WithOutputClass(paragraph, node);
+                var numbered = WithOutputClass(paragraph, node);
+                ApplyDefaultFirstLine(paragraph, node);
+                yield return numbered;
                 yield break;
             }
 
@@ -271,7 +273,10 @@ public sealed partial class DocxRenderer
                     yield break; // весь текст абзаца отфильтрован (например, product) — пустую строку не оставляем
                 }
 
-                yield return WithOutputClass(Para(DocxStyleCatalog.BodyText, RenderInlineRuns(node)), node);
+                var bodyParagraph = Para(DocxStyleCatalog.BodyText, RenderInlineRuns(node));
+                var withClass = WithOutputClass(bodyParagraph, node);
+                ApplyDefaultFirstLine(bodyParagraph, node);
+                yield return withClass;
                 yield break;
 
             case "ol":

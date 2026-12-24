@@ -114,6 +114,14 @@ internal static partial class CoreChecks
             var second = project.TryGetDocument(Path.Combine(root, "b.dita"))!;
             var figures = XrefTargets.In(second, XrefTargetKind.Figure);
             Check(figures.Count == 2 && figures[0].Display(Labels.Russian) == "Рисунок 1. Вид сбоку", $"окно: рисунки документа ({string.Join(" | ", figures.Select(f => f.Display(Labels.Russian)))})");
+            Check(figures[0].Preview(XrefForm.Number, Labels.Russian) == "1" &&
+                  figures[0].Preview(XrefForm.Default, Labels.Russian) == "Рисунок 1" &&
+                  figures[0].Preview(XrefForm.Full, Labels.Russian) == "Рисунок 1. Вид сбоку" &&
+                  figures[0].Preview(XrefForm.Text, Labels.Russian) == "Вид сбоку" &&
+                  figures[0].Preview(XrefForm.Default, Labels.Russian, numberFiguresAndTables: false) == "Вид сбоку" &&
+                  XrefTargets.Find(second, figures[0].Node) is { Kind: XrefTargetKind.Figure, Number: "1" } found &&
+                  ReferenceEquals(found.Node, figures[0].Node),
+                "«Автор»: подпись xref по форме — номер, «Рисунок 1», полная подпись, текст; цель находится по элементу");
             var items = XrefTargets.In(second, XrefTargetKind.NumberedItem);
             Check(items.Select(i => i.Display(Labels.Russian)).SequenceEqual(new[] { "1. раз", "2. два", "1. Первый пункт", "2. Второй пункт" }),
                 $"окно: пункты списков и нумерованные абзацы ({string.Join(" | ", items.Select(i => i.Display(Labels.Russian)))})");

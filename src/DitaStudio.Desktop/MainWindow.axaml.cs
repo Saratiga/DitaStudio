@@ -94,11 +94,13 @@ public partial class MainWindow : Window
         MapTreeView.AddHandler(DragDrop.DragLeaveEvent, OnMapDragLeave);
         ViewModel.Map.Tree.CollectionChanged += OnMapTreeCollectionChanged;
         ViewModel.Map.RevealRequested += OnMapRevealRequested;
+        ProjectTree.AddHandler(PointerMovedEvent, OnProjectTreePointerMoved, RoutingStrategies.Tunnel);
         BuildColorPalette();
         BuildMarkerPalette();
         BuildCellBordersMenus();
         BuildEquationMenu();
         BuildNumberedParagraphMenu();
+        BuildLineSpacingMenu();
         BuildListMarkerMenu();
         BuildNumberedListMenu();
         BuildSymbolPanel();
@@ -498,6 +500,31 @@ public partial class MainWindow : Window
         {
             _dragStart = e.GetPosition(MapTreeView);
             _dragCandidate = MapNodeAt(e.Source);
+        }
+    }
+
+    /// <summary>Подсказка файла в дереве проекта: краткое описание топика обновляется в момент наведения.</summary>
+    private void OnProjectTreePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (e.Source is not Visual source)
+        {
+            return;
+        }
+
+        for (var visual = source; visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is not StackPanel { DataContext: ProjectTreeNode node } row)
+            {
+                continue;
+            }
+
+            var hint = node.Hint;
+            if (!Equals(ToolTip.GetTip(row), hint))
+            {
+                ToolTip.SetTip(row, hint);
+            }
+
+            return;
         }
     }
 

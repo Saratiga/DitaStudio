@@ -1053,6 +1053,24 @@
   <data name="Dlg_CaptionSampleTitle" xml:space="preserve">
     <value>Название</value>
   </data>
+  <data name="Dlg_AddTopicsToTheMap" xml:space="preserve">
+    <value>Добавить топики в карту</value>
+  </data>
+  <data name="Dlg_TopicsMultiSelectHint" xml:space="preserve">
+    <value>Щелчок по строке отмечает топик. Уже добавленные в карту здесь не показываются.</value>
+  </data>
+  <data name="Dlg_FirstLineIndentValue" xml:space="preserve">
+    <value>Отступ первой строки, см</value>
+  </data>
+  <data name="Dlg_MakeFirstLineIndent" xml:space="preserve">
+    <value>Сделать красную строку</value>
+  </data>
+  <data name="Dlg_ParagraphsAndTables" xml:space="preserve">
+    <value>Абзацы и таблицы</value>
+  </data>
+  <data name="Dlg_TableCellPadding" xml:space="preserve">
+    <value>Отступ от всех краёв ячейки, пт</value>
+  </data>
   <data name="Dlg_ChooseAColorInThePalette" xml:space="preserve">
     <value>Выберите цвет в палитре или введите код в виде #RRGGBB.</value>
   </data>
@@ -1340,6 +1358,54 @@
   </data>
   <data name="Dlg_LineSpacing" xml:space="preserve">
     <value>Межстрочный</value>
+  </data>
+  <data name="Dlg_LineHeightMultiple" xml:space="preserve">
+    <value>Множитель</value>
+  </data>
+  <data name="Dlg_LineHeightAtLeast" xml:space="preserve">
+    <value>Минимум</value>
+  </data>
+  <data name="Dlg_LineHeightExact" xml:space="preserve">
+    <value>Точно</value>
+  </data>
+  <data name="Dlg_LineHeightMultipleUnit" xml:space="preserve">
+    <value>множитель</value>
+  </data>
+  <data name="Dlg_LineHeightSingle" xml:space="preserve">
+    <value>Одинарный</value>
+  </data>
+  <data name="Dlg_LineHeightOneAndHalf" xml:space="preserve">
+    <value>1,5 строки</value>
+  </data>
+  <data name="Dlg_LineHeightDouble" xml:space="preserve">
+    <value>Двойной</value>
+  </data>
+  <data name="Dlg_LineHeightAtLeastMenu" xml:space="preserve">
+    <value>Минимум…</value>
+  </data>
+  <data name="Dlg_LineHeightExactMenu" xml:space="preserve">
+    <value>Точно…</value>
+  </data>
+  <data name="Dlg_LineHeightMultipleMenu" xml:space="preserve">
+    <value>Множитель…</value>
+  </data>
+  <data name="Tip_LineHeightMenu" xml:space="preserve">
+    <value>Междустрочный интервал</value>
+  </data>
+  <data name="Msg_LineHeightAtLeastTitle" xml:space="preserve">
+    <value>Минимум межстрочного интервала</value>
+  </data>
+  <data name="Msg_LineHeightExactTitle" xml:space="preserve">
+    <value>Точный межстрочный интервал</value>
+  </data>
+  <data name="Msg_LineHeightValueLabel" xml:space="preserve">
+    <value>Значение, пт</value>
+  </data>
+  <data name="Msg_LineHeightValueHint" xml:space="preserve">
+    <value>Целое или дробное число пунктов, например 18</value>
+  </data>
+  <data name="Msg_LineHeightInvalid" xml:space="preserve">
+    <value>Введите положительное число пунктов.</value>
   </data>
   <data name="Dlg_ListReplaced0Products" xml:space="preserve">
     <value>Список заменён: {0} продуктов.</value>
@@ -5394,6 +5460,9 @@
   <data name="Attr_InlineContext" xml:space="preserve">
     <value>&lt;{0}&gt; «{1}» в &lt;{2}&gt; — атрибуты этих слов</value>
   </data>
+  <data name="Attr_TableSelectionContext" xml:space="preserve">
+    <value>Выделенные элементы таблицы ({0}) — продукт для всех</value>
+  </data>
   <data name="Menu_LinkSettings" xml:space="preserve">
     <value>Настройка ссылки…</value>
   </data>
@@ -5687,6 +5756,9 @@
   </data>
   <data name="Author_ProductAssigned01" xml:space="preserve">
     <value>Продукт «{0}» назначен выделенным элементам ({1}).</value>
+  </data>
+  <data name="Author_ProductRemoved01" xml:space="preserve">
+    <value>Продукт «{0}» снят с выделенных элементов ({1}).</value>
   </data>
   <data name="Author_TableRow" xml:space="preserve">
     <value>строка</value>

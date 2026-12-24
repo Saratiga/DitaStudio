@@ -45,6 +45,7 @@ public sealed partial class AuthorView : UserControl
     private readonly Dictionary<DitaNode, StackPanel> _childPanels = new();
 
     private DitaNode? _current;
+    private int _selectionNotificationDepth;
     private BlockEditor? _activeEditor;
     private Border? _currentBorder;
     private IDisposable? _currentBorderBinding;
@@ -126,7 +127,32 @@ public sealed partial class AuthorView : UserControl
             }
 
             _current = value;
+            NotifySelectionChanged();
+        }
+    }
+
+    private void NotifySelectionChanged()
+    {
+        if (_selectionNotificationDepth == 0)
+        {
             SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Технические изменения выделения внутри одной операции (перестройка таблицы, возврат подсветки)
+    /// не должны пересоздавать панель «Атрибуты» и закрывать её раскрытый список продуктов.
+    /// </summary>
+    internal void WithoutSelectionNotifications(Action action)
+    {
+        _selectionNotificationDepth++;
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _selectionNotificationDepth--;
         }
     }
 
@@ -812,7 +838,7 @@ public sealed partial class AuthorView : UserControl
     {
         _markerPen = true;
         _markerPenToken = token;
-        SelectionChanged?.Invoke(this, EventArgs.Empty); // панель инструментов обновляет вид кнопки
+        NotifySelectionChanged(); // панель инструментов обновляет вид кнопки
         return true;
     }
 
@@ -825,7 +851,7 @@ public sealed partial class AuthorView : UserControl
 
         _markerPen = false;
         _markerPenToken = null;
-        SelectionChanged?.Invoke(this, EventArgs.Empty);
+        NotifySelectionChanged();
     }
 
     private void OnMouseSelectionFinished(BlockEditor editor)
@@ -954,7 +980,11 @@ public sealed partial class AuthorView : UserControl
 
             if (editor.HasPartialSelection)
             {
-                return editor.SelectionWrapper();
+                // Выделена часть слов внутри тега с условием/правкой — показываем атрибуты
+                // этого тега, а не пустой черновик новой обёртки. Точный ph — запасной вариант.
+                return editor.FormattingAtCaret().LastOrDefault(n =>
+                           InlineStyles.HasConditions(n) || DitaStudio.Core.Editing.TrackChanges.IsTracked(n))
+                       ?? editor.SelectionWrapper();
             }
 
             return editor.TextArea.Selection.IsEmpty
@@ -1040,27 +1070,34 @@ public sealed partial class AuthorView : UserControl
 
         public override ITableCellGrid? SelectedCellGrid => _view.SelectedCellGrid;
 
-        protected override void ReselectCells(DitaNode table, DitaStudio.Core.Editing.CellRange? range)
+        public override bool SelectedCellsAreWholeRow => _view.SelectedCellsAreWholeRow;
+
+        protected override void WithoutSelectionNotifications(Action action) =>
+            _view.WithoutSelectionNotifications(action);
+
+        protected override void ReselectCells(DitaNode table, DitaStudio.Core.Editing.CellRange? range,
+            bool focus = true, bool notify = true, bool? wholeRow = null)
         {
             if (range is null)
             {
-                _view.ClearCellSelection();
+                _view.ClearCellSelection(notify);
             }
             else
             {
-                _view.SelectCellRange(table, range.Value, focus: true);
+                _view.SelectCellRange(table, range.Value, focus, notify, wholeRow ?? _view.SelectedCellsAreWholeRow);
             }
         }
 
-        protected override void ReselectCells(ITableCellGrid grid, DitaStudio.Core.Editing.CellRange? range)
+        protected override void ReselectCells(ITableCellGrid grid, DitaStudio.Core.Editing.CellRange? range,
+            bool focus = true, bool notify = true, bool? wholeRow = null)
         {
             if (range is null)
             {
-                _view.ClearCellSelection();
+                _view.ClearCellSelection(notify);
             }
             else
             {
-                _view.SelectCellRange(grid, range.Value, focus: true);
+                _view.SelectCellRange(grid, range.Value, focus, notify, wholeRow ?? _view.SelectedCellsAreWholeRow);
             }
         }
 

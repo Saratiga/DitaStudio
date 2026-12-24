@@ -1,8 +1,10 @@
 using System.Globalization;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using DitaStudio.Presentation.Services;
 using DitaStudio.Core.Localization;
+using DitaStudio.Core.Publishing;
 
 namespace DitaStudio.Desktop.Services;
 
@@ -38,6 +40,29 @@ public sealed partial class AvaloniaDialogService
         var spaceBefore = Input(current.SpaceBeforePt);
         var spaceAfter = Input(current.SpaceAfterPt);
         var lineHeight = Input(current.LineHeight);
+        lineHeight.Width = 90;
+        AutomationProperties.SetName(lineHeight, Loc.T("Msg_LineHeightValueLabel"));
+        var lineRules = new[]
+        {
+            new LineHeightChoice(ParagraphFormatting.LineHeightRule.Multiple, Loc.T("Dlg_LineHeightMultiple")),
+            new LineHeightChoice(ParagraphFormatting.LineHeightRule.AtLeast, Loc.T("Dlg_LineHeightAtLeast")),
+            new LineHeightChoice(ParagraphFormatting.LineHeightRule.Exact, Loc.T("Dlg_LineHeightExact"))
+        };
+        var lineHeightRule = new ComboBox
+        {
+            ItemsSource = lineRules,
+            SelectedItem = lineRules.First(c => c.Rule == current.LineHeightRule),
+            Width = 140,
+            Padding = new Avalonia.Thickness(4, 3, 4, 3)
+        };
+        AutomationProperties.SetName(lineHeightRule, Loc.T("Dlg_LineSpacing"));
+        var lineUnit = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        void UpdateLineUnit() =>
+            lineUnit.Text = (lineHeightRule.SelectedItem as LineHeightChoice)?.Rule == ParagraphFormatting.LineHeightRule.Multiple
+                ? Loc.T("Dlg_LineHeightMultipleUnit")
+                : Loc.T("Dlg_Pt");
+        lineHeightRule.SelectionChanged += (_, _) => UpdateLineUnit();
+        UpdateLineUnit();
 
         var root = new StackPanel { Spacing = 2, Margin = new Avalonia.Thickness(14) };
         root.Children.Add(Label(Loc.T("Dlg_Alignment")));
@@ -50,7 +75,11 @@ public sealed partial class AvaloniaDialogService
         root.Children.Add(Field(Loc.T("Dlg_SpacingBefore"), spaceBefore));
         root.Children.Add(Field(Loc.T("Dlg_SpacingAfter"), spaceAfter));
         root.Children.Add(Label(Loc.T("Dlg_LineSpacing")));
-        root.Children.Add(lineHeight);
+        var lineSpacing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        lineSpacing.Children.Add(lineHeightRule);
+        lineSpacing.Children.Add(lineHeight);
+        lineSpacing.Children.Add(lineUnit);
+        root.Children.Add(lineSpacing);
 
         ParagraphSettings? result = null;
         var window = Shell(Loc.T("Dlg_Paragraph"), root, width: 440);
@@ -58,6 +87,8 @@ public sealed partial class AvaloniaDialogService
         ok.Click += (_, _) =>
         {
             var alignToken = alignOptions.First(o => o.Radio.IsChecked == true).Token;
+            var lineHeightRuleValue = (lineHeightRule.SelectedItem as LineHeightChoice)?.Rule ??
+                                      ParagraphFormatting.LineHeightRule.Multiple;
             result = new ParagraphSettings(
                 alignToken,
                 Parse(indentLeft.Text, 0, 600),
@@ -65,7 +96,10 @@ public sealed partial class AvaloniaDialogService
                 Parse(firstLine.Text, 0, 600),
                 Parse(spaceBefore.Text, 0, 600),
                 Parse(spaceAfter.Text, 0, 600),
-                Parse(lineHeight.Text, 0.5, 5));
+                lineHeightRuleValue == ParagraphFormatting.LineHeightRule.Multiple
+                    ? Parse(lineHeight.Text, 0.5, 5)
+                    : Parse(lineHeight.Text, 1, 600),
+                lineHeightRuleValue);
             window.Close(true);
         };
         var cancel = new Button { Content = Loc.T("Dlg_Cancel"), Padding = new Avalonia.Thickness(18, 5, 18, 5), IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
@@ -77,6 +111,11 @@ public sealed partial class AvaloniaDialogService
         root.Children.Add(buttons);
 
         return await ShowAsync(window) ? result : null;
+    }
+
+    private sealed record LineHeightChoice(ParagraphFormatting.LineHeightRule Rule, string Title)
+    {
+        public override string ToString() => Title;
     }
 
     private static StackPanel Field(string label, TextBox box)

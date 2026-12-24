@@ -89,6 +89,7 @@ public partial class InsertViewModel
             return;
         }
 
+        var lineHeight = ParagraphFormatting.LineHeightSettingsOf(node);
         var current = new ParagraphSettings(
             TextFormatting.AlignmentOf(node) is { } css ? TextFormatting.Alignments.First(a => a.Css == css).Token : null,
             ParagraphFormatting.IndentLeftOf(node),
@@ -96,7 +97,8 @@ public partial class InsertViewModel
             ParagraphFormatting.FirstLineOf(node),
             ParagraphFormatting.SpaceBeforeOf(node),
             ParagraphFormatting.SpaceAfterOf(node),
-            ParagraphFormatting.LineHeightOf(node));
+            lineHeight?.Value,
+            lineHeight?.Rule ?? ParagraphFormatting.LineHeightRule.Multiple);
 
         var result = await _ui.Dialogs.ParagraphSettingsAsync(current);
         if (result is null)
@@ -112,10 +114,84 @@ public partial class InsertViewModel
             (ParagraphFormatting.FirstLinePrefix, result.FirstLinePt is { } firstLine ? ParagraphFormatting.MakeToken(ParagraphFormatting.FirstLinePrefix, firstLine) : null),
             (ParagraphFormatting.SpaceBeforePrefix, result.SpaceBeforePt is { } spaceBefore ? ParagraphFormatting.MakeToken(ParagraphFormatting.SpaceBeforePrefix, spaceBefore) : null),
             (ParagraphFormatting.SpaceAfterPrefix, result.SpaceAfterPt is { } spaceAfter ? ParagraphFormatting.MakeToken(ParagraphFormatting.SpaceAfterPrefix, spaceAfter) : null),
-            (ParagraphFormatting.LineHeightPrefix, result.LineHeight is { } lineHeight ? ParagraphFormatting.MakeToken(ParagraphFormatting.LineHeightPrefix, lineHeight) : null)
+            (ParagraphFormatting.LineHeightPrefix, result.LineHeight is { } lineHeightValue
+                ? ParagraphFormatting.LineHeightToken(result.LineHeightRule, lineHeightValue)
+                : null)
         };
 
         if (author.SetBlockFormats(groups))
+        {
+            _docs.RefreshAllTabTitles();
+            _hooks.RefreshAttributePanel?.Invoke();
+            _shell.StatusText = Loc.T("Msg_ParagraphSettingsApplied");
+        }
+    }
+
+    /// <summary>
+    /// Быстрый выбор межстрочного интервала из меню на панели: готовые множители или запрос
+    /// значения в пунктах для «Минимум»/«Точно». Произвольный множитель остаётся в «Параметрах абзаца».
+    /// </summary>
+    [RelayCommand]
+    private async Task SetLineHeight(string? choice)
+    {
+        var author = _docs.Current?.Author;
+        if (author?.CurrentNode is not { } node)
+        {
+            _shell.StatusText = Loc.T("Msg_PutTheCursorInAParagraph4");
+            return;
+        }
+
+        string? token;
+        switch (choice)
+        {
+            case "single":
+                token = ParagraphFormatting.LineHeightToken(ParagraphFormatting.LineHeightRule.Multiple, 1);
+                break;
+            case "1_5":
+                token = ParagraphFormatting.LineHeightToken(ParagraphFormatting.LineHeightRule.Multiple, 1.5);
+                break;
+            case "double":
+                token = ParagraphFormatting.LineHeightToken(ParagraphFormatting.LineHeightRule.Multiple, 2);
+                break;
+            case "min":
+            case "exact":
+            {
+                var rule = choice == "min" ? ParagraphFormatting.LineHeightRule.AtLeast : ParagraphFormatting.LineHeightRule.Exact;
+                var current = ParagraphFormatting.LineHeightSettingsOf(node);
+                var initial = current is { } settings && settings.Rule == rule
+                    ? settings.Value.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture)
+                    : "12";
+                var text = await _ui.Dialogs.PromptTextAsync(
+                    Loc.T(rule == ParagraphFormatting.LineHeightRule.AtLeast ? "Msg_LineHeightAtLeastTitle" : "Msg_LineHeightExactTitle"),
+                    Loc.T("Msg_LineHeightValueLabel"), initial, Loc.T("Msg_LineHeightValueHint"));
+                if (text is null)
+                {
+                    return;
+                }
+
+                if (!double.TryParse(text.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out var value) ||
+                    !double.IsFinite(value) || value <= 0 || value > 600)
+                {
+                    _shell.StatusText = Loc.T("Msg_LineHeightInvalid");
+                    return;
+                }
+
+                var rounded = Math.Round(value, 2);
+                if (rounded < 1 || rounded > 600)
+                {
+                    _shell.StatusText = Loc.T("Msg_LineHeightInvalid");
+                    return;
+                }
+
+                token = ParagraphFormatting.LineHeightToken(rule, rounded);
+                break;
+            }
+            default:
+                return;
+        }
+
+        if (author.SetBlockFormats(new[] { (ParagraphFormatting.LineHeightPrefix, token) }))
         {
             _docs.RefreshAllTabTitles();
             _hooks.RefreshAttributePanel?.Invoke();

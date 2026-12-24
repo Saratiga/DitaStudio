@@ -293,5 +293,139 @@ internal static partial class CoreChecks
             Check(FirstLine(bodyParagraph) == "30" && FirstLine(titleParagraph) == "30",
                 "DOCX: w:firstLine=30 twips у абзаца и заголовка (напрямую или в pStyle)");
         });
+
+        Section("Первая строка по умолчанию и отступы ячеек DOCX");
+        WithProject(new Dictionary<string, string>
+        {
+            ["t.dita"] = """
+                <concept id="t">
+                  <title>Заголовок</title>
+                  <conbody>
+                    <p>Обычный абзац.</p>
+                    <p outputclass="first-line-0">Без отступа.</p>
+                    <table><tgroup cols="1"><colspec colname="c1"/><tbody>
+                      <row><entry>Ячейка</entry></row>
+                      <row><entry><p>Абзац в ячейке.</p></entry></row>
+                    </tbody></tgroup></table>
+                    <ul><li><p>Абзац в списке.</p></li></ul>
+                  </conbody>
+                </concept>
+                """,
+            ["m.ditamap"] = "<map><title>M</title><topicref href=\"t.dita\"/></map>"
+        }, (root, project) =>
+        {
+            string? FirstLine(Paragraph paragraph, Dictionary<string, Style> styles)
+            {
+                var direct = paragraph.ParagraphProperties?.Indentation?.FirstLine?.Value;
+                if (direct is not null)
+                {
+                    return direct;
+                }
+
+                var id = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
+                return id is not null && styles.TryGetValue(id, out var style)
+                    ? style.StyleParagraphProperties?.Indentation?.FirstLine?.Value
+                    : null;
+            }
+
+            void CheckExport(string fileName, string firstLineTwips, string cellPaddingTwips,
+                bool expectBodyIndent, bool expectCellIndent, string label)
+            {
+                var path = Path.Combine(root, fileName);
+                new DocxPublisher(project).Publish(Path.Combine(root, "m.ditamap"), new PublishOptions { Language = "ru" }, path);
+                CheckValidDocx(path, label);
+                using var package = WordprocessingDocument.Open(path, false);
+                var styles = package.MainDocumentPart!.StyleDefinitionsPart!.Styles!
+                    .Elements<Style>().Where(s => s.StyleId?.Value is not null)
+                    .ToDictionary(s => s.StyleId!.Value!, s => s);
+                var body = package.MainDocumentPart.Document.Body!;
+                bool NotToc(Paragraph p) => p.ParagraphProperties?.ParagraphStyleId?.Val?.Value is not { } id ||
+                    !id.StartsWith("TOC", StringComparison.Ordinal);
+                var paragraph = body.Descendants<Paragraph>().First(p => NotToc(p) && p.InnerText == "Обычный абзац.");
+                var title = body.Descendants<Paragraph>().First(p => NotToc(p) && p.InnerText == "Заголовок");
+                var zero = body.Descendants<Paragraph>().First(p => NotToc(p) && p.InnerText == "Без отступа.");
+                var cellParagraph = body.Descendants<Paragraph>().First(p => p.InnerText == "Абзац в ячейке.");
+                var listParagraph = body.Descendants<Paragraph>().First(p => p.InnerText == "Абзац в списке.");
+                Check(expectBodyIndent ? FirstLine(paragraph, styles) == firstLineTwips : FirstLine(paragraph, styles) is null,
+                    $"{label}: отступ первой строки обычного абзаца — {firstLineTwips}");
+                Check(FirstLine(zero, styles) == "0",
+                    $"{label}: явный first-line-0 у абзаца сильнее глобальной настройки");
+                Check(FirstLine(title, styles) is null,
+                    $"{label}: заголовок глобальной красной строкой не сдвигается");
+                Check(expectCellIndent ? FirstLine(cellParagraph, styles) == firstLineTwips : FirstLine(cellParagraph, styles) is null,
+                    $"{label}: абзац внутри ячейки получает ту же красную строку");
+                Check(expectBodyIndent ? FirstLine(listParagraph, styles) == firstLineTwips : FirstLine(listParagraph, styles) is null,
+                    $"{label}: абзац внутри списка получает красную строку без второго w:ind");
+
+                var table = body.Descendants<Table>().First(t => t.InnerText.Contains("Ячейка"));
+                var margins = table.GetFirstChild<TableProperties>()?.TableCellMarginDefault;
+                Check(margins?.TopMargin?.Width?.Value == cellPaddingTwips &&
+                      margins.BottomMargin?.Width?.Value == cellPaddingTwips &&
+                      margins.TableCellLeftMargin?.Width?.Value.ToString() == cellPaddingTwips &&
+                      margins.TableCellRightMargin?.Width?.Value.ToString() == cellPaddingTwips,
+                    $"{label}: w:tblCellMar со всех четырёх сторон = {cellPaddingTwips} twips");
+            }
+
+            // По умолчанию: красная строка 1,5 см (850 twips) и поля ячеек 0,2 пт (4 twips).
+            Check(project.DocxLayout.FirstLineIndent && Math.Abs(project.DocxLayout.FirstLineIndentCm - 1.5) < 0.001 &&
+                  Math.Abs(project.DocxLayout.TableCellPaddingPt - 0.2) < 0.001,
+                "параметры проекта по умолчанию: красная строка 1,5 см и поля ячеек 0,2 пт");
+            CheckExport("defaults.docx", "850", "4", expectBodyIndent: true, expectCellIndent: true, "DOCX по умолчанию");
+
+            var custom = project.DocxLayout.Clone();
+            custom.FirstLineIndentPt = 12;
+            custom.TableCellPaddingPt = 5;
+            project.SetDocxLayout(custom);
+            CheckExport("custom.docx", "240", "100", expectBodyIndent: true, expectCellIndent: true, "DOCX с настройкой");
+
+            var off = project.DocxLayout.Clone();
+            off.FirstLineIndent = false;
+            project.SetDocxLayout(off);
+            CheckExport("off.docx", "0", "100", expectBodyIndent: false, expectCellIndent: false, "DOCX без красной строки");
+
+            // CSS важнее новой общей настройки — и для обычного абзаца, и для абзаца в ячейке, и для полей ячейки.
+            var overrides = off.Clone();
+            overrides.FirstLineIndent = true;
+            overrides.FirstLineIndentPt = 12;
+            overrides.TableCellPaddingPt = 5;
+            project.SetDocxLayout(overrides);
+            File.WriteAllText(Path.Combine(root, "overrides.css"),
+                "p { text-indent: 7pt; }\ntd { text-indent: 20pt; padding: 8pt; }\n");
+            project.SetCustomCssPath("overrides.css");
+            var cssPath = Path.Combine(root, "css-overrides.docx");
+            new DocxPublisher(project).Publish(Path.Combine(root, "m.ditamap"), new PublishOptions { Language = "ru" }, cssPath);
+            CheckValidDocx(cssPath, "DOCX с CSS вместо глобальных отступов");
+            using (var package = WordprocessingDocument.Open(cssPath, false))
+            {
+                var styles = package.MainDocumentPart!.StyleDefinitionsPart!.Styles!
+                    .Elements<Style>().Where(s => s.StyleId?.Value is not null)
+                    .ToDictionary(s => s.StyleId!.Value!, s => s);
+                string? FirstLineCss(Paragraph paragraph)
+                {
+                    var direct = paragraph.ParagraphProperties?.Indentation?.FirstLine?.Value;
+                    if (direct is not null)
+                    {
+                        return direct;
+                    }
+
+                    var id = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
+                    return id is not null && styles.TryGetValue(id, out var style)
+                        ? style.StyleParagraphProperties?.Indentation?.FirstLine?.Value
+                        : null;
+                }
+
+                var body = package.MainDocumentPart.Document.Body!;
+                var paragraph = body.Descendants<Paragraph>().First(p => p.InnerText == "Обычный абзац.");
+                var cellParagraph = body.Descendants<Paragraph>().First(p => p.InnerText == "Абзац в ячейке.");
+                var table = body.Descendants<Table>().First(t => t.InnerText.Contains("Ячейка"));
+                var margins = table.GetFirstChild<TableProperties>()?.TableCellMarginDefault;
+                Check(FirstLineCss(paragraph) == "140" && FirstLineCss(cellParagraph) == "400",
+                    "CSS text-indent важнее глобальной красной строки — и в обычном абзаце, и в ячейке");
+                Check(margins?.TopMargin?.Width?.Value == "160" && margins.BottomMargin?.Width?.Value == "160" &&
+                      margins.TableCellLeftMargin?.Width?.Value.ToString() == "160" &&
+                      margins.TableCellRightMargin?.Width?.Value.ToString() == "160",
+                    "CSS padding ячейки важнее отступа 0,2/5 пт из «Оформления DOCX»");
+            }
+        });
     }
 }

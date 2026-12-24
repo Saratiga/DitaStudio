@@ -76,6 +76,7 @@ public sealed class BlockEditor : TextEditor
     private List<Misspelling>? _misspellings;
     private string? _placeholderText;
     private readonly FirstLineIndentElementGenerator _firstLineIndent = new();
+    private readonly double _defaultLineHeightFactor;
     private double _firstLineIndentDip;
     private bool _firstLineIndentFallback;
 
@@ -107,6 +108,7 @@ public sealed class BlockEditor : TextEditor
         Options.AllowScrollBelowDocument = false;
         Options.CutCopyWholeLine = false;
         Options.EnableImeSupport = true;
+        _defaultLineHeightFactor = Options.LineHeightFactor;
 
         this.Bind(FontFamilyProperty, this.GetResourceObservable("UiFont"));
         this.Bind(ForegroundProperty, this.GetResourceObservable("TextPrimary"));
@@ -216,6 +218,34 @@ public sealed class BlockEditor : TextEditor
         UpdateFirstLineIndent();
     }
 
+    /// <summary>Множитель высоты строки «Автора» из параметров абзаца; null — обычная высота редактора.</summary>
+    public void SetLineHeightFactor(double? factor)
+    {
+        var wanted = factor is { } value && double.IsFinite(value) && value > 0 ? value : _defaultLineHeightFactor;
+        if (Math.Abs(Options.LineHeightFactor - wanted) >= 0.0001)
+        {
+            Options.LineHeightFactor = wanted;
+        }
+    }
+
+    /// <summary>
+    /// Точная/минимальная высота строки в пунктах: переводим её в множитель от фактической
+    /// базовой высоты шрифта AvaloniaEdit (TextView.DefaultLineHeight), а не от FontSize.
+    /// </summary>
+    public void SetLineHeightPoints(double points, bool atLeast = false)
+    {
+        var view = TextArea.TextView;
+        var current = Options.LineHeightFactor > 0 ? Options.LineHeightFactor : _defaultLineHeightFactor;
+        var baseHeight = view.DefaultLineHeight / current;
+        var factor = baseHeight > 0 ? points * 96 / 72 / baseHeight : _defaultLineHeightFactor;
+        if (atLeast)
+        {
+            // «Минимум» не может сжать строку ниже обычной высоты шрифта.
+            factor = Math.Max(_defaultLineHeightFactor, factor);
+        }
+        SetLineHeightFactor(factor);
+    }
+
     private void UpdateFirstLineIndent()
     {
         // VisualLine.ConstructVisualElements не запускает генераторы для document line длиннее 3000:
@@ -278,6 +308,13 @@ public sealed class BlockEditor : TextEditor
     /// <summary>В буфере обмена внутреннее фразовое выделение со сноской: оболочка вставляет его настоящей <c>fn</c>
     /// одним шагом отмены (в этом редакторе или, при недопустимом месте, в точную точку вставки).</summary>
     public event EventHandler<InlinePasteEventArgs>? RichPasteRequested;
+
+    /// <summary>
+    /// У редактора нет подписчиков на HTML/фразовую вставку (например, окно сноски): если богатый
+    /// формат не обработан, вставить из буфера обычный текст. В «Авторе» остаётся false: там
+    /// неподходящую богатую вставку оболочка осознанно отклоняет, а не подменяет текстом.
+    /// </summary>
+    public bool PlainTextFallback { get; set; }
 
     /// <summary>«Рисунок с нумерацией» в меню картинки: оболочка выносит изображение в <c>fig</c> с подписью.</summary>
     public event EventHandler? ImageAsFigureRequested;
@@ -1140,32 +1177,66 @@ public sealed class BlockEditor : TextEditor
             case ClipboardKind.DitaInline:
                 if (!FootnoteClipboard.TryDecode(payload.Html, out var inlineNodes, out var decodeError))
                 {
+                    if (PlainTextFallback && !string.IsNullOrEmpty(payload.Text))
+                    {
+                        goto case ClipboardKind.Text;
+                    }
                     StatusMessage?.Invoke(this, Loc.T("Author_ClipboardFootnoteMalformed", decodeError ?? string.Empty));
                     return false;
                 }
 
                 var inlineRequest = new InlinePasteEventArgs(inlineNodes);
                 RichPasteRequested?.Invoke(this, inlineRequest);
-                if (!inlineRequest.Handled)
+                if (inlineRequest.Handled)
                 {
-                    StatusMessage?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                    return true;
                 }
 
-                return inlineRequest.Handled;
+                if (PlainTextFallback && !string.IsNullOrEmpty(payload.Text))
+                {
+                    goto case ClipboardKind.Text;
+                }
+
+                StatusMessage?.Invoke(this, Loc.T("Author_TheseBlocksCannotBePastedHere"));
+                return false;
             case ClipboardKind.Html:
                 var htmlRequest = new HtmlPasteEventArgs(payload.Html!);
                 PasteHtmlRequested?.Invoke(this, htmlRequest);
-                return htmlRequest.Handled;
+                if (htmlRequest.Handled)
+                {
+                    return true;
+                }
+
+                if (PlainTextFallback && !string.IsNullOrEmpty(payload.Text))
+                {
+                    goto case ClipboardKind.Text;
+                }
+
+                return false;
             case ClipboardKind.Image:
                 if (payload.Image is not { Length: > 0 } bytes)
                 {
+                    if (PlainTextFallback && !string.IsNullOrEmpty(payload.Text))
+                    {
+                        goto case ClipboardKind.Text;
+                    }
                     return false; // HasImage без читаемых байтов: текст «OBJ» вставлять нельзя
+                }
+
+                if (PlainTextFallback && !string.IsNullOrEmpty(payload.Text))
+                {
+                    goto case ClipboardKind.Text;
                 }
 
                 var imageRequest = new ImagePasteEventArgs(bytes, payload.ImageExtension);
                 PasteImageRequested?.Invoke(this, imageRequest);
                 return imageRequest.Handled;
             case ClipboardKind.DitaBlocks:
+                if (BlocksPasteRequested is null && PlainTextFallback && !string.IsNullOrEmpty(payload.Text))
+                {
+                    goto case ClipboardKind.Text;
+                }
+
                 BlocksPasteRequested?.Invoke(this, EventArgs.Empty);
                 return true;
             case ClipboardKind.Table:
@@ -1692,6 +1763,9 @@ public sealed class BlockEditor : TextEditor
     /// <summary>Разрешает имя ключа в его текст — для подписи плашки пустого keyref. null — не разрешать.</summary>
     public Func<string, string?>? KeyTextResolver { get; set; }
 
+    /// <summary>Подпись плашки вместо стандартной (например, номер перекрёстной ссылки); null — обычная.</summary>
+    public Func<DitaNode, string?>? ChipLabelResolver { get; set; }
+
     /// <summary>Щелчок по плашке (без протаскивания): интерфейс открывает правку её атрибутов.</summary>
     public event EventHandler<ChipClickedEventArgs>? ChipClicked;
 
@@ -1754,7 +1828,7 @@ public sealed class BlockEditor : TextEditor
             return custom;
         }
 
-        var label = node is null ? "?" : InlineContent.DescribeChip(node, KeyTextResolver);
+        var label = node is null ? "?" : ChipLabelResolver?.Invoke(node) ?? InlineContent.DescribeChip(node, KeyTextResolver);
         var chip = new Border
         {
             Background = ThemeBrush("EditorChipBackground"),

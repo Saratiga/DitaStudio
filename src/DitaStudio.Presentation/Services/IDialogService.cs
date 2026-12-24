@@ -57,6 +57,10 @@ public interface IDialogService
 
     Task<XrefResult?> InsertXrefAsync(DitaProject project, string? currentFile);
 
+    /// <summary>Выбор нескольких топиков для добавления в карту; уже присутствующие пути исключены. null — отмена.</summary>
+    Task<IReadOnlyList<ProjectFile>?> PickTopicsAsync(DitaProject project, IReadOnlyCollection<string> excludedPaths) =>
+        Task.FromResult<IReadOnlyList<ProjectFile>?>(null);
+
     /// <summary>
     /// Окно «Перекрёстная ссылка» (как в Word): тип цели (топик, раздел, рисунок, таблица, нумерованный пункт, сноска),
     /// документ, сама цель и вид текста ссылки. <paramref name="documentFor"/> — документ по пути (открытый во вкладке —

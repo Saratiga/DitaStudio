@@ -420,6 +420,26 @@ public sealed partial class AvaloniaDialogService
         panel.Children.Add(Row(Loc.T("Dlg_CaptionFormat2"), captionFormat));
         Bind(numberFigures, captionFormat);
 
+        // ---- абзацы и таблицы
+        panel.Children.Add(Header(Loc.T("Dlg_ParagraphsAndTables")));
+        var firstLine = Check(Loc.T("Dlg_MakeFirstLineIndent"), current.FirstLineIndent);
+        panel.Children.Add(firstLine);
+        var firstLineCm = Named(new TextBox
+        {
+            Text = current.FirstLineIndentCm.ToString("0.#####", CultureInfo.CurrentCulture),
+            Width = 70,
+            Padding = new Thickness(4, 3, 4, 3)
+        }, Loc.T("Dlg_FirstLineIndentValue"));
+        panel.Children.Add(Row(Loc.T("Dlg_FirstLineIndentValue"), firstLineCm));
+        Bind(firstLine, firstLineCm);
+        var cellPadding = Named(new TextBox
+        {
+            Text = current.TableCellPaddingPt.ToString("0.##", CultureInfo.CurrentCulture),
+            Width = 70,
+            Padding = new Thickness(4, 3, 4, 3)
+        }, Loc.T("Dlg_TableCellPadding"));
+        panel.Children.Add(Row(Loc.T("Dlg_TableCellPadding"), cellPadding));
+
         // ---- колонтитулы
         panel.Children.Add(Header(Loc.T("Dlg_HeadersAndFooters")));
         panel.Children.Add(Label(Loc.T("Dlg_Header")));
@@ -509,6 +529,14 @@ public sealed partial class AvaloniaDialogService
             var gutterMm = double.TryParse((gutter.Text ?? string.Empty).Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var g)
                 ? g
                 : current.GutterMm;
+            double Points(TextBox box, double fallback) =>
+                double.TryParse((box.Text ?? string.Empty).Replace(',', '.'), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var value) ? value : fallback;
+            double FirstLinePoints(TextBox box, double fallback) =>
+                double.TryParse((box.Text ?? string.Empty).Replace(',', '.'), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var cm) && double.IsFinite(cm) && cm >= 0
+                    ? DocxLayout.CmToPt(cm)
+                    : fallback;
 
             var fresh = new DocxLayout
             {
@@ -530,6 +558,9 @@ public sealed partial class AvaloniaDialogService
                 PageBreakBeforeTopLevel = pageBreak.IsChecked == true,
                 NumberFiguresAndTables = numberFigures.IsChecked == true,
                 CaptionSeparator = (CaptionSeparator)Math.Max(0, captionFormat.SelectedIndex),
+                FirstLineIndent = firstLine.IsChecked == true,
+                FirstLineIndentPt = FirstLinePoints(firstLineCm, current.FirstLineIndentPt),
+                TableCellPaddingPt = Points(cellPadding, current.TableCellPaddingPt),
                 HeaderText = header.Text ?? string.Empty,
                 HeaderAlignment = (DocxHeaderAlignment)Math.Max(0, headerAlign.SelectedIndex),
                 FooterText = footer.Text ?? string.Empty,

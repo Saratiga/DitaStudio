@@ -115,6 +115,9 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         AfterStructuralEdit(focus, parent, changed);
     }
 
+    /// <summary>Выполняет техническую перестройку выделения, не поднимая событие смены выделения наружу.</summary>
+    protected virtual void WithoutSelectionNotifications(Action action) => action();
+
     /// <summary>
     /// Новые p/title (и их потомки) получают first-line-* документа до <see cref="Changed"/>:
     /// снимок существующих берётся после подключения узлов к окончательному родителю.
@@ -606,12 +609,13 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
             return true;
         }
 
-        return TryPlaceInlineBlock("image", out _, out _);
+        return TryPlanStandaloneImage(out _) || TryPlaceInlineBlock("image", out _, out _);
     }
 
     /// <summary>
-    /// Вставляет изображение без нумерации: у курсора в тексте — в строку, иначе — абзацем в выбранную точку вставки
-    /// или после текущего блока, а если там нельзя — в конец ближайшего допустимого предка. false — места нет.
+    /// Вставляет изображение без нумерации: у курсора в тексте — в строку, иначе — прямым блочным
+    /// <c>image</c> в выбранную точку вставки или после текущего блока; если контент-модель
+    /// принимает только текстовый блок, он оборачивает картинку в него. false — места нет.
     /// </summary>
     public bool InsertUnnumberedImage(DitaNode image)
     {
@@ -624,6 +628,11 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         // иначе InsertInlineNode вернул бы true и для выбранного блока без курсора в тексте.
         // При выбранной черте вставка идёт только в её точный слот.
         if (CurrentInsertPoint is null && FormattingAtCursor() is not null && InsertInlineNode(image))
+        {
+            return true;
+        }
+
+        if (TryInsertStandaloneImage(image))
         {
             return true;
         }
@@ -650,6 +659,62 @@ public abstract partial class AuthorSurfaceBase : IAuthorSurface
         InheritFirstLine(CurrentNode, created);
         Changed(FirstEditable(created), created.Parent);
         return true;
+    }
+
+    /// <summary>
+    /// Отдельный блок картинки без обёртки <c>p</c>: <c>image</c> прямо в body/section/ячейке/fig
+    /// там, где его принимает контент-модель. false — в этом месте допустим только текстовый блок.
+    /// </summary>
+    private bool TryInsertStandaloneImage(DitaNode image)
+    {
+        if (!TryPlanStandaloneImage(out var place))
+        {
+            return false;
+        }
+
+        FlushPendingEdits();
+        BeforeStructuralEdit(Loc.T("Author_Insert0", "image"));
+        place.Parent.Insert(EditCommands.ChildIndexForElementIndex(place.Parent, place.ElementIndex), image);
+        if (!IsValidTree(image))
+        {
+            image.RemoveSelf();
+            return false;
+        }
+
+        Changed(FirstEditable(image), image.Parent);
+        return true;
+    }
+
+    /// <summary>План прямого блочного <c>image</c> без изменения документа — тот же, что у <see cref="TryInsertStandaloneImage"/>.</summary>
+    private bool TryPlanStandaloneImage(out BlockPlacement place)
+    {
+        place = default;
+        if (Document is null || CurrentNode is null)
+        {
+            return false;
+        }
+
+        if (CurrentInsertPoint is { } slot)
+        {
+            // Явная черта неприкосновенна: если её контейнер принимает только li/p/…,
+            // сработает прежний путь с подходящим текстовым блоком, а не прыжок после списка.
+            if (!DitaCatalog.Default.CanInsert(slot.Parent, "image", slot.Index))
+            {
+                return false;
+            }
+
+            place = new BlockPlacement(slot.Parent, slot.Index);
+            return true;
+        }
+
+        if (InsertionPlanner.PlaceBlock(CurrentNode, "image") is { } planned &&
+            DitaCatalog.Default.CanInsert(planned.Parent, "image", planned.ElementIndex))
+        {
+            place = planned;
+            return true;
+        }
+
+        return false;
     }
 
     private void FillFigure(DitaNode figure, DitaNode image, DitaNode? anchor = null)

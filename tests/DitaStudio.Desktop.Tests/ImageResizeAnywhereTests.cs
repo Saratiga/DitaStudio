@@ -59,6 +59,46 @@ public sealed class ImageResizeAnywhereTests
         window.Close();
     }
 
+    [AvaloniaTheory]
+    [InlineData("<p>Текст <image href=\"pic.png\"/></p>")]
+    [InlineData("<fig><title>Рис</title><image href=\"pic.png\"/></fig>")]
+    public void DragThumb_LeftWithVerticalJitter_Shrinks(string body)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "DitaStudioImageTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "pic.png"), Convert.FromBase64String(Png));
+        var path = Path.Combine(dir, "topic.dita");
+        File.WriteAllText(path, "<concept id=\"c\"><title>Картинки</title><conbody>" + body + "</conbody></concept>");
+        var document = DitaDocument.Load(path);
+        var author = new AuthorView();
+        author.Load(document);
+        var window = new Window { Width = 900, Height = 700, Content = author };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var picture = Assert.Single(author.GetVisualDescendants().OfType<ResizableImage>());
+        var before = picture.ShownWidth;
+        window.CaptureRenderedFrame();
+        window.MouseMove(new Point(1, 1), RawInputModifiers.None);
+        window.MouseMove(picture.TranslatePoint(new Point(5, 5), window)!.Value, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        var thumb = picture.Children.OfType<Border>().Single();
+        Assert.True(thumb.IsVisible);
+        var corner = thumb.TranslatePoint(new Point(5, 5), window)!.Value;
+        window.MouseDown(corner, MouseButton.Left, RawInputModifiers.None);
+        // Тянем влево и немного вниз: уменьшение не должно превращаться в рост из-за вертикальной составляющей,
+        // а inline-картинка не должна «убегать» от указателя.
+        window.MouseMove(corner + new Vector(-20, 8), RawInputModifiers.LeftMouseButton);
+        window.MouseUp(corner + new Vector(-20, 8), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(picture.ShownWidth < before - 10,
+            $"картинка должна уменьшиться: было {before}, стало {picture.ShownWidth}");
+        Assert.True(Math.Abs(picture.ShownWidth - (before - 20)) < 2,
+            $"ширина уменьшилась не на движение указателя: было {before}, стало {picture.ShownWidth}");
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void ImageInCell_ResizedWider_GrowsColumnWidth()
     {

@@ -15,8 +15,8 @@ using Xunit;
 
 namespace DitaStudio.Desktop.Tests;
 
-/// <summary>Узкие колонки «Автора»: содержимое ячейки обрезается по внутренней области ячейки
-/// и не раздвигает звёздные колонки — ни в CALS, ни в simpletable.</summary>
+/// <summary>Узкие колонки «Автора»: текст ячейки переносится внутри её ширины и не раздвигает
+/// звёздные колонки — ни в CALS, ни в simpletable.</summary>
 public sealed class TableCellLayoutTests
 {
     // Не менее 80 букв без пробелов: переносить негде, а слово длиннее колонки в 640 px окне.
@@ -156,7 +156,7 @@ public sealed class TableCellLayoutTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void LongUnbreakableWord_DoesNotGrowColumn_AndIsClippedToCell(bool simpleTable)
+    public void LongUnbreakableWord_WrapsInsideColumn_AndRowGrows(bool simpleTable)
     {
         var (window, author, document) = Show(Topic(simpleTable, LongWord));
         var cell = FirstCell(document);
@@ -167,15 +167,16 @@ public sealed class TableCellLayoutTests
 
         AssertCellDoesNotOverflow(author, border, grid);
         AssertClippedInsideCell(border, editor!);
-        Assert.False(editor!.WordWrap, "в ячейке таблицы текст не переносится");
-        Assert.Equal(1, VisualLineCount(editor));
+        Assert.True(editor!.WordWrap, "в ячейке таблицы текст переносится");
+        Assert.True(VisualLineCount(editor) > 1, "длинное слово разбито на несколько строк внутри ячейки");
 
-        // Такая же таблица с коротким словом: строка с длинным словом занимает столько же места по высоте.
+        // Такая же таблица с коротким словом: перенесённый текст увеличивает высоту строки.
         var cellHeight = border.Bounds.Height;
         var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "Коротко"));
         var shortEditor = shortAuthor.EditorFor(FirstCell(shortDocument))!;
         var shortBorder = CellBorderOf(shortEditor);
-        Assert.InRange(shortBorder.Bounds.Height, cellHeight - 2, cellHeight + 2);
+        Assert.True(cellHeight > shortBorder.Bounds.Height + 5,
+            $"строка с перенесённым словом выше короткой: {cellHeight:0.##} против {shortBorder.Bounds.Height:0.##}");
         shortWindow.Close();
 
         // Редактор не заменён статическим текстом: тот же контрол, текст цел в документе.
@@ -188,7 +189,7 @@ public sealed class TableCellLayoutTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void StructuralMultiParagraphCell_LongWord_DoesNotGrowColumn_AndIsClippedToCell(bool simpleTable)
+    public void StructuralMultiParagraphCell_LongWord_WrapsInsideColumn(bool simpleTable)
     {
         var (window, author, document) = Show(Topic(simpleTable, $"<p>{LongWord}</p><p>Второй абзац</p>"));
         var cell = FirstCell(document);
@@ -202,16 +203,17 @@ public sealed class TableCellLayoutTests
         AssertClippedInsideCell(border, editor!);
         var secondEditor = author.EditorFor(cell.FirstElement("p")!.NextSibling!)!;
         Assert.NotNull(secondEditor);
-        Assert.False(editor!.WordWrap, "абзац внутри ячейки таблицы не переносится");
-        Assert.False(secondEditor.WordWrap);
-        Assert.Equal(1, VisualLineCount(editor));
+        Assert.True(editor!.WordWrap, "абзац внутри ячейки таблицы переносится");
+        Assert.True(secondEditor.WordWrap);
+        Assert.True(VisualLineCount(editor) > 1, "длинное слово в абзаце ячейки перенесено");
         Assert.Equal(1, VisualLineCount(secondEditor));
 
-        // Два коротких абзаца — та же высота ячейки, что и с длинным словом в первом абзаце.
+        // Два коротких абзаца занимают меньше места по высоте, чем абзац с перенесённым словом.
         var cellHeight = border.Bounds.Height;
         var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "<p>Коротко</p><p>Второй абзац</p>"));
         var shortBorder = CellBorderOf(shortAuthor.EditorFor(FirstCell(shortDocument).FirstElement("p")!)!);
-        Assert.InRange(shortBorder.Bounds.Height, cellHeight - 2, cellHeight + 2);
+        Assert.True(cellHeight > shortBorder.Bounds.Height + 5,
+            $"ячейка с переносом выше ячейки из двух коротких абзацев: {cellHeight:0.##} против {shortBorder.Bounds.Height:0.##}");
         shortWindow.Close();
 
         Assert.Equal(LongWord, firstParagraph.InnerText);
@@ -246,7 +248,7 @@ public sealed class TableCellLayoutTests
             AssertClippedInsideCell(border, picture);
             Assert.NotEmpty(border.GetLogicalDescendants().OfType<BlockEditor>());
             Assert.All(border.GetLogicalDescendants().OfType<BlockEditor>(),
-                e => Assert.False(e.WordWrap, "редактору ячейки с картинкой перенос не нужен"));
+                e => Assert.True(e.WordWrap, "редактор ячейки с картинкой тоже переносит текст"));
             var cell = FirstCell(document);
             Assert.Equal("image", cell.FirstElement("image")!.Name);
             Assert.Equal("Сосед", cell.NextSibling!.InnerText);
@@ -261,7 +263,7 @@ public sealed class TableCellLayoutTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void LongWordCell_EditorKeepsFocus_EndTyping_AndDocumentText(bool simpleTable)
+    public void LongWordCell_Wraps_WhileEditorKeepsFocus_EndTyping_AndDocumentText(bool simpleTable)
     {
         var (window, author, document) = Show(Topic(simpleTable, LongWord));
         var cell = FirstCell(document);
@@ -269,8 +271,8 @@ public sealed class TableCellLayoutTests
         Assert.NotNull(editor);
         var border = CellBorderOf(editor!);
         var grid = Assert.IsType<Grid>(border.Parent);
-        Assert.False(editor!.WordWrap, "в ячейке таблицы текст не переносится");
-        Assert.Equal(1, VisualLineCount(editor));
+        Assert.True(editor!.WordWrap, "в ячейке таблицы текст переносится");
+        Assert.True(VisualLineCount(editor) > 1, "длинное слово перенесено на несколько строк");
 
         editor.FocusEditor(0);
         Dispatcher.UIThread.RunJobs();
@@ -281,17 +283,17 @@ public sealed class TableCellLayoutTests
         Assert.Equal("!" + LongWord, cell.InnerText);
         Assert.Equal("!" + LongWord, editor.Text);
 
-        window.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, null);
+        window.KeyPress(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
         Dispatcher.UIThread.RunJobs();
-        // Без переноса End — конец единственной строки, то есть весь длинный текст.
+        // Ctrl+End — конец текста, даже когда он разбит переносом на несколько визуальных строк.
         Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
-        Assert.True(editor.HorizontalOffset > 0,
-            $"длинный текст прокручен к курсору по горизонтали: {editor.HorizontalOffset:0.##}");
         window.KeyPress(Key.Home, RawInputModifiers.Shift, PhysicalKey.Home, null);
         Dispatcher.UIThread.RunJobs();
         Assert.False(editor.TextArea.Selection.IsEmpty, "выделение текста в ячейке работает");
-        Assert.Equal(editor.Text, editor.SelectedText);
-        window.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, null);
+        var selected = editor.TextArea.Selection.SurroundingSegment;
+        Assert.Equal(editor.Text[selected.Offset..selected.EndOffset], editor.SelectedText);
+        Assert.True(selected.Length < editor.Text.Length, "Shift+Home выделяет визуальную строку, а не весь перенесённый текст");
+        window.KeyPress(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
         window.KeyTextInput("хвост");
@@ -299,12 +301,9 @@ public sealed class TableCellLayoutTests
         editor.Flush();
         Assert.Equal("!" + LongWord + "хвост", cell.InnerText);
         Assert.Equal("!" + LongWord + "хвост", editor.Text);
-        Assert.Equal(1, VisualLineCount(editor));
+        Assert.True(VisualLineCount(editor) > 1, "после ввода текст по-прежнему перенесён");
 
-        // Home / Ctrl+End / стрелки тоже проводят курсор по всему тексту одной строки.
-        window.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, null);
-        Dispatcher.UIThread.RunJobs();
-        Assert.Equal(0, editor.TextArea.Caret.Offset);
+        // Ctrl+End и стрелки по-прежнему двигают курсор по всему тексту.
         window.KeyPress(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(editor.Text.Length, editor.TextArea.Caret.Offset);
@@ -322,7 +321,7 @@ public sealed class TableCellLayoutTests
     }
 
     [AvaloniaFact]
-    public void ColumnHandleResize_RecomputesClipArea_KeepingTextInsideNewCellWidth()
+    public void ColumnHandleResize_RecomputesWrapArea_KeepingTextInsideNewCellWidth()
     {
         var (window, author, document) = Show(Topic(false, LongWord));
         var cell = FirstCell(document);
@@ -331,8 +330,9 @@ public sealed class TableCellLayoutTests
         var grid = Assert.IsType<Grid>(border.Parent);
         var initialWidth = border.Bounds.Width;
         var initialHeight = border.Bounds.Height;
-        Assert.False(editor.WordWrap);
-        Assert.Equal(1, VisualLineCount(editor));
+        Assert.True(editor.WordWrap);
+        var initialLines = VisualLineCount(editor);
+        Assert.True(initialLines > 1, "длинное слово изначально занимает несколько строк");
         var viewport = FindClipViewport(border, editor);
         Assert.True(viewport is not null, "до перетаскивания у ячейки нет обрезающей области");
         var initialClipWidth = viewport!.Bounds.Width;
@@ -352,8 +352,8 @@ public sealed class TableCellLayoutTests
         Assert.True(newViewport is not null, "после изменения ширины обрезающая область пропала");
         Assert.True(newViewport!.Bounds.Width < initialClipWidth - 50,
             $"область обрезки сузилась вместе с колонкой: было {initialClipWidth:0.##}, стало {newViewport.Bounds.Width:0.##}");
-        Assert.Equal(1, VisualLineCount(editor));
-        Assert.InRange(border.Bounds.Height, initialHeight - 2, initialHeight + 2);
+        Assert.True(VisualLineCount(editor) > initialLines, "в узкой колонке текст занимает больше строк");
+        Assert.True(border.Bounds.Height > initialHeight, "высота строки выросла после сужения колонки");
         AssertClippedInsideCell(border, editor);
         AssertCellDoesNotOverflow(author, border, grid, equalColumns: false);
         Assert.Same(editor, author.EditorFor(cell));
@@ -373,8 +373,8 @@ public sealed class TableCellLayoutTests
         Assert.NotNull(editor);
         var border = CellBorderOf(editor!);
         var grid = Assert.IsType<Grid>(border.Parent);
-        Assert.False(editor!.WordWrap);
-        Assert.Equal(1, VisualLineCount(editor));
+        Assert.True(editor!.WordWrap);
+        Assert.True(VisualLineCount(editor) > 1);
 
         // Плашка и пометка атрибутов — тот же редактор внутри общего viewport: обрезаются заодно с текстом.
         Assert.Contains(author.GetVisualDescendants().OfType<TextBlock>(),
@@ -413,26 +413,26 @@ public sealed class TableCellLayoutTests
         Dispatcher.UIThread.RunJobs();
         var longFrame = longWindow.CaptureRenderedFrame()!;
 
-        // Справа от viewport ячейки: её padding и рамка, затем вся соседняя ячейка. Здесь картинка обязана
-        // совпадать с таблицей, где в первой ячейке короткое слово, иначе текст вылез за границу обрезки.
+        // Справа от viewport ячейки: её padding и рамка, затем вся соседняя ячейка. В первой строке
+        // перенесённый текст не должен попадать ни туда, ни в соседнюю колонку.
         var viewportRight = longViewport.TranslatePoint(new Point(longViewport.Bounds.Width, 0), longWindow)!.Value.X;
         var borderTop = longBorder.TranslatePoint(default, longWindow)!.Value.Y;
-        var borderBottom = borderTop + longBorder.Bounds.Height;
         var neighbor = NeighborCell(longBorder, grid);
         var neighborRight = neighbor.TranslatePoint(new Point(neighbor.Bounds.Width, 0), longWindow)!.Value.X;
         var scale = longFrame.PixelSize.Width / longWindow.Bounds.Width;
+        longWindow.Close();
+
+        var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "Коротко"));
+        var shortBorder = CellBorderOf(shortAuthor.EditorFor(FirstCell(shortDocument))!);
+        shortWindow.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        var shortFrame = shortWindow.CaptureRenderedFrame()!;
         var region = new PixelRect(
             (int)Math.Ceiling((viewportRight + 1) * scale),
             (int)Math.Ceiling((borderTop + 1) * scale),
             Math.Max(1, (int)Math.Floor((neighborRight - 1) * scale) - (int)Math.Ceiling((viewportRight + 1) * scale)),
-            Math.Max(1, (int)Math.Floor((borderBottom - 1) * scale) - (int)Math.Ceiling((borderTop + 1) * scale)));
-        longWindow.Close();
-
-        var (shortWindow, shortAuthor, shortDocument) = Show(Topic(simpleTable, "Коротко"));
-        Assert.NotNull(shortAuthor.EditorFor(FirstCell(shortDocument)));
-        shortWindow.CaptureRenderedFrame();
-        Dispatcher.UIThread.RunJobs();
-        var shortFrame = shortWindow.CaptureRenderedFrame()!;
+            Math.Max(1, (int)Math.Floor((borderTop + shortBorder.Bounds.Height - 1) * scale) -
+                         (int)Math.Ceiling((borderTop + 1) * scale)));
         shortWindow.Close();
 
         Assert.Equal(shortFrame.PixelSize, longFrame.PixelSize);
@@ -445,7 +445,7 @@ public sealed class TableCellLayoutTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void StructuralCell_BackspaceMergingParagraphs_RebuiltEditorStaysSingleLine(bool simpleTable)
+    public void StructuralCell_BackspaceMergingParagraphs_RebuiltEditorKeepsWordWrap(bool simpleTable)
     {
         var (window, author, document, undo) = ShowWithUndo(Topic(simpleTable, $"<p>{LongWord}</p><p>Второй абзац</p>"));
         var cell = FirstCell(document);
@@ -453,9 +453,10 @@ public sealed class TableCellLayoutTests
         var secondParagraph = firstParagraph.NextSibling!;
         var firstEditor = author.EditorFor(firstParagraph)!;
         var secondEditor = author.EditorFor(secondParagraph)!;
-        Assert.False(firstEditor.WordWrap);
-        Assert.False(secondEditor.WordWrap);
-        Assert.Equal(1, VisualLineCount(firstEditor));
+        Assert.True(firstEditor.WordWrap);
+        Assert.True(secondEditor.WordWrap);
+        Assert.True(VisualLineCount(firstEditor) > 1);
+        Assert.Equal(1, VisualLineCount(secondEditor));
         var twoParagraphHeight = CellBorderOf(firstEditor).Bounds.Height;
 
         secondEditor.FocusEditor(0);
@@ -469,18 +470,12 @@ public sealed class TableCellLayoutTests
         Assert.Equal(LongWord + "Второй абзац", merged.InnerText);
         var rebuilt = author.EditorFor(merged);
         Assert.NotNull(rebuilt);
-        Assert.False(rebuilt!.WordWrap, "абзац, пересобранный слиянием, остаётся без переноса");
-        Assert.Equal(1, VisualLineCount(rebuilt));
+        Assert.True(rebuilt!.WordWrap, "абзац, пересобранный слиянием, сохраняет перенос");
+        Assert.True(VisualLineCount(rebuilt) > 1, "длинный текст после слияния переносится");
         var border = CellBorderOf(rebuilt);
-        var singleLineHeight = border.Bounds.Height;
-        Assert.True(singleLineHeight < twoParagraphHeight - 5,
-            $"после слияния осталась одна строка: {singleLineHeight:0.##} против {twoParagraphHeight:0.##}");
-
-        // Один короткий абзац в такой же ячейке — эталон высоты одной строки.
-        var (referenceWindow, referenceAuthor, referenceDocument) = Show(Topic(simpleTable, "<p>Коротко</p>"));
-        var referenceBorder = CellBorderOf(referenceAuthor.EditorFor(FirstCell(referenceDocument).FirstElement("p")!)!);
-        Assert.InRange(singleLineHeight, referenceBorder.Bounds.Height - 2, referenceBorder.Bounds.Height + 2);
-        referenceWindow.Close();
+        var mergedHeight = border.Bounds.Height;
+        Assert.True(mergedHeight < twoParagraphHeight - 5,
+            $"после слияния пропал промежуток между абзацами: {mergedHeight:0.##} против {twoParagraphHeight:0.##}");
 
         // Поведение сохраняется и после ввода в пересобранный редактор.
         rebuilt.FocusEditor(rebuilt.Text.Length);
@@ -489,10 +484,10 @@ public sealed class TableCellLayoutTests
         Dispatcher.UIThread.RunJobs();
         rebuilt.Flush();
         Assert.Equal(LongWord + "Второй абзац!", merged.InnerText);
-        Assert.Equal(1, VisualLineCount(rebuilt));
-        Assert.InRange(border.Bounds.Height, singleLineHeight - 2, singleLineHeight + 2);
+        Assert.True(VisualLineCount(rebuilt) > 1);
+        Assert.InRange(border.Bounds.Height, mergedHeight - 2, mergedHeight + 2);
 
-        // Отмена возвращает два абзаца — оба редактора снова без переноса и в одну строку.
+        // Отмена возвращает два абзаца — оба редактора снова переносят текст.
         Assert.True(undo.CanUndo);
         Assert.True(undo.Undo(document));
         author.Load(document);
@@ -503,9 +498,10 @@ public sealed class TableCellLayoutTests
         {
             var editor = author.EditorFor(paragraph);
             Assert.NotNull(editor);
-            Assert.False(editor!.WordWrap);
-            Assert.Equal(1, VisualLineCount(editor));
+            Assert.True(editor!.WordWrap);
         });
+        Assert.True(VisualLineCount(author.EditorFor(restored[0])!) > 1);
+        Assert.Equal(1, VisualLineCount(author.EditorFor(restored[1])!));
         Assert.InRange(CellBorderOf(author.EditorFor(restored[0])!).Bounds.Height,
             twoParagraphHeight - 2, twoParagraphHeight + 2);
         window.Close();
@@ -514,15 +510,16 @@ public sealed class TableCellLayoutTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public void StructuralCell_EnterSplittingParagraph_RebuiltEditorsStaySingleLine(bool simpleTable)
+    public void StructuralCell_EnterSplittingParagraph_RebuiltEditorKeepsWordWrap(bool simpleTable)
     {
         var (window, author, document, undo) = ShowWithUndo(Topic(simpleTable, $"<p>{LongWord}</p><p>Второй абзац</p>"));
         var cell = FirstCell(document);
         var firstEditor = author.EditorFor(cell.FirstElement("p")!)!;
         var secondEditor = author.EditorFor(cell.FirstElement("p")!.NextSibling!)!;
-        Assert.False(firstEditor.WordWrap);
-        Assert.False(secondEditor.WordWrap);
-        Assert.Equal(1, VisualLineCount(firstEditor));
+        Assert.True(firstEditor.WordWrap);
+        Assert.True(secondEditor.WordWrap);
+        Assert.True(VisualLineCount(firstEditor) > 1);
+        Assert.Equal(1, VisualLineCount(secondEditor));
         var twoParagraphHeight = CellBorderOf(firstEditor).Bounds.Height;
 
         firstEditor.FocusEditor(5);
@@ -539,17 +536,15 @@ public sealed class TableCellLayoutTests
         Assert.All(editors, editor => Assert.NotNull(editor));
         Assert.All(editors, editor =>
         {
-            Assert.False(editor!.WordWrap, "абзац, пересобранный разделением, остаётся без переноса");
-            Assert.Equal(1, VisualLineCount(editor));
+            Assert.True(editor!.WordWrap, "абзац, пересобранный разделением, сохраняет перенос");
         });
+        Assert.Equal(1, VisualLineCount(editors[0]!));
+        Assert.True(VisualLineCount(editors[1]!) > 1, "длинный остаток строки переносится");
+        Assert.Equal(1, VisualLineCount(editors[2]!));
 
         var border = CellBorderOf(author.EditorFor(paragraphs[1])!);
-        var (referenceWindow, referenceAuthor, referenceDocument) = Show(
-            Topic(simpleTable, "<p>Коротко</p><p>Второй абзац</p><p>Третий абзац</p>"));
-        var referenceBorder = CellBorderOf(referenceAuthor.EditorFor(FirstCell(referenceDocument).FirstElement("p")!)!);
-        Assert.InRange(border.Bounds.Height, referenceBorder.Bounds.Height - 2, referenceBorder.Bounds.Height + 2);
-        referenceWindow.Close();
-        Assert.True(border.Bounds.Height > twoParagraphHeight + 5, "после разделения добавилась одна строка, а не несколько");
+        Assert.True(border.Bounds.Height > twoParagraphHeight + 5,
+            "после разделения на абзацы высота ячейки выросла");
 
         Assert.True(undo.CanUndo);
         Assert.True(undo.Undo(document));
@@ -561,19 +556,21 @@ public sealed class TableCellLayoutTests
         {
             var editor = author.EditorFor(paragraph);
             Assert.NotNull(editor);
-            Assert.False(editor!.WordWrap);
-            Assert.Equal(1, VisualLineCount(editor));
+            Assert.True(editor!.WordWrap);
         });
+        Assert.True(VisualLineCount(author.EditorFor(restored[0])!) > 1);
+        Assert.Equal(1, VisualLineCount(author.EditorFor(restored[1])!));
         window.Close();
     }
 
     [AvaloniaFact]
-    public void DirectTextCell_EnterSplit_RebuiltParagraphEditorsStaySingleLine()
+    public void DirectTextCell_EnterSplit_RebuiltParagraphEditorsKeepWordWrap()
     {
         var (window, author, document) = Show(Topic(false, LongWord));
         var cell = FirstCell(document);
         var editor = author.EditorFor(cell)!;
-        Assert.False(editor.WordWrap);
+        Assert.True(editor.WordWrap);
+        Assert.True(VisualLineCount(editor) > 1);
         editor.FocusEditor(5);
         Dispatcher.UIThread.RunJobs();
         window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
@@ -587,9 +584,9 @@ public sealed class TableCellLayoutTests
         {
             var rebuilt = author.EditorFor(paragraph);
             Assert.NotNull(rebuilt);
-            Assert.False(rebuilt!.WordWrap, "новый абзац ячейки, созданный при разделении, не переносит текст");
-            Assert.Equal(1, VisualLineCount(rebuilt));
+            Assert.True(rebuilt!.WordWrap, "новый абзац ячейки, созданный при разделении, переносит текст");
         });
+        Assert.True(VisualLineCount(author.EditorFor(paragraphs[1])!) > 1);
         window.Close();
     }
 

@@ -10,6 +10,7 @@ using DitaStudio.Core.Localization;
 using DitaStudio.Core.Model;
 using DitaStudio.Core.Project;
 using DitaStudio.Core.Publishing;
+using DitaStudio.Core.Validation;
 using DitaStudio.Desktop.Authoring;
 using DitaStudio.Desktop.Views;
 using DitaStudio.Presentation.Services;
@@ -196,6 +197,76 @@ public sealed class TableHeaderTests
         s.View.PerformUndo();
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(before, s.Document.ToXmlString());
+    }
+
+    [AvaloniaFact]
+    public void RightClick_OnSelectedBodyRow_KeepsCellMenuOpen_WithMakeHeader()
+    {
+        using var s = Show(
+            "<concept id=\"c\"><title>Т</title><conbody><table><tgroup cols=\"2\">" +
+            "<colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row id=\"r1\"><entry>A1</entry><entry>A2</entry></row>" +
+            "<row id=\"r2\"><entry>B1</entry><entry>B2</entry></row></tbody></tgroup></table></conbody></concept>");
+        var tgroup = s.Document.Root.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        var chosen = s.Document.Root.Descendants().Single(n => n.GetAttribute("id") == "r2");
+        var rowIndex = grid.CellOf(chosen.ElementChildren().First())!.Row;
+        var entries = chosen.ElementChildren().Where(n => n.Name == "entry").ToList();
+        DragAcross(s, entries[0], entries[1]);
+        Assert.NotNull(s.Author.SelectedCells);
+        Assert.Equal(grid.WholeRow(rowIndex), s.Author.SelectedCells!.Value.Range);
+        var click = InsideCell(s, entries[1]);
+
+        AuthorMenus.Close();
+        s.Window.MouseDown(click, MouseButton.Right, RawInputModifiers.None);
+        s.Window.MouseUp(click, MouseButton.Right, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        var menu = AuthorMenus.Current;
+        Assert.NotNull(menu);
+        var item = HeaderMenu(menu!);
+        Assert.NotNull(item);
+        Assert.True(item!.IsEnabled);
+
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        var head = tgroup.ElementChildren().Single(n => n.Name == "thead");
+        Assert.Same(chosen, head.ElementChildren().Single());
+        Assert.Equal(new[] { "A1", "A2" },
+            tgroup.ElementChildren().Single(n => n.Name == "tbody").Descendants()
+                .Where(n => n.Name == "entry").Select(n => n.InnerText));
+        Assert.Equal(Loc.T("Msg_MakeTableHeader"), s.View.Undo.NextUndoDescription);
+    }
+
+    [AvaloniaFact]
+    public void RightClick_OnSelectedBodyRow_WithUnrelatedDocumentError_StillShowsMakeHeader()
+    {
+        using var s = Show(
+            "<concept id=\"c\"><title>Т</title><conbody>" +
+            "<p><unknownElement>Ошибка в соседнем абзаце</unknownElement></p>" +
+            "<table><tgroup cols=\"2\"><colspec colname=\"c1\"/><colspec colname=\"c2\"/><tbody>" +
+            "<row id=\"r1\"><entry>A1</entry><entry>A2</entry></row>" +
+            "<row id=\"r2\"><entry>B1</entry><entry>B2</entry></row></tbody></tgroup></table></conbody></concept>");
+        Assert.Contains(new DitaValidator { CheckStyleRules = false }.Validate(s.Document),
+            issue => issue.Severity == IssueSeverity.Error);
+        var tgroup = s.Document.Root.Descendants().Single(n => n.Name == "tgroup");
+        var grid = CellGrid.Of(tgroup)!;
+        var chosen = s.Document.Root.Descendants().Single(n => n.GetAttribute("id") == "r2");
+        var rowIndex = grid.CellOf(chosen.ElementChildren().First())!.Row;
+        Assert.True(s.Author.SelectCellRange(tgroup, grid.WholeRow(rowIndex)));
+        var click = InsideCell(s, chosen.ElementChildren().First());
+
+        AuthorMenus.Close();
+        s.Window.MouseDown(click, MouseButton.Right, RawInputModifiers.None);
+        s.Window.MouseUp(click, MouseButton.Right, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        var item = HeaderMenu(Assert.IsType<ContextMenu>(AuthorMenus.Current));
+        Assert.NotNull(item);
+        item!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(chosen, tgroup.ElementChildren().Single(n => n.Name == "thead").ElementChildren().Single());
     }
 
     [AvaloniaFact]

@@ -1,4 +1,5 @@
 using DitaStudio.Core.Project;
+using DitaStudio.Core.Publishing;
 using DitaStudio.Core.Templates;
 
 namespace DitaStudio.Presentation.Services;
@@ -72,4 +73,5 @@ public sealed record ParagraphSettings(
     double? FirstLinePt,
     double? SpaceBeforePt,
     double? SpaceAfterPt,
-    double? LineHeight);
+    double? LineHeight,
+    ParagraphFormatting.LineHeightRule LineHeightRule = ParagraphFormatting.LineHeightRule.Multiple);

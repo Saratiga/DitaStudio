@@ -39,8 +39,8 @@ public partial class MapViewModel
             return;
         }
 
-        var result = await _ui.Dialogs.InsertXrefAsync(project, map.FullPath);
-        if (result is null)
+        var selected = await _ui.Dialogs.PickTopicsAsync(project, TopicsAlreadyInSelectedMap(project, map));
+        if (selected is null || selected.Count == 0)
         {
             return;
         }
@@ -59,11 +59,67 @@ public partial class MapViewModel
         }
 
         pane.PushUndo(Loc.T("Msg_AddReferenceToTheMap"));
-        var topicref = DitaNode.Element("topicref");
-        topicref.SetAttribute("href", RefResolver.MakeRelative(ownerMap, result.File.FullPath));
-        InsertAtSelection(pane, topicref, place);
+        var topicrefs = new List<DitaNode>();
+        foreach (var file in selected)
+        {
+            var topicref = DitaNode.Element("topicref");
+            topicref.SetAttribute("href", RefResolver.MakeRelative(ownerMap, file.FullPath));
+            topicrefs.Add(topicref);
+        }
+        // При вставке «после» выбранного соседа каждый новый узел встаёт сразу за ним — чтобы
+        // сохранить порядок выбора, добавляем их с конца. Без выбора или при выбранном корне
+        // вставка идёт в конец (как дочерняя) и порядок и так прямой.
+        var afterNeighbor = place == Place.After && SelectedNode is { } anchor && !IsMapRoot(anchor.Item.Node, pane);
+        if (afterNeighbor)
+        {
+            for (var i = topicrefs.Count - 1; i >= 0; i--)
+            {
+                InsertAtSelection(pane, topicrefs[i], place);
+            }
+        }
+        else
+        {
+            foreach (var topicref in topicrefs)
+            {
+                InsertAtSelection(pane, topicref, place);
+            }
+        }
         AfterMapEdit(pane);
-        Select(topicref, reveal: true);
+        Select(topicrefs[^1], reveal: true);
+    }
+
+    /// <summary>
+    /// Уже присутствующие в выбранной карте топики — по свежему дереву (включая вложенные
+    /// карты и keyref), по полным путям целей. Нужны, чтобы второй раз не предлагать их в списке.
+    /// </summary>
+    private HashSet<string> TopicsAlreadyInSelectedMap(DitaProject project, ProjectFile map)
+    {
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? path)
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                paths.Add(Path.GetFullPath(path));
+            }
+        }
+
+        try
+        {
+            foreach (var item in MapTree.Build(project, map.FullPath).Items)
+            {
+                Add(item.TargetPath);
+            }
+        }
+        catch
+        {
+            // Карту не удалось перечитать — не мешаем окну открыться, используем уже показанное дерево.
+            foreach (var node in Tree.SelectMany(Flatten))
+            {
+                Add(node.Item.TargetPath);
+            }
+        }
+
+        return paths;
     }
 
     /// <summary>

@@ -257,20 +257,38 @@ internal static partial class CoreChecks
         {
             TitlePage = false, Subtitle = "Подзаголовок", Author = "ООО «Ромашка»", TocDepth = 9,
             NumberHeadings = true, HeaderText = "{title} — стр. {page}", HeaderAlignment = DocxHeaderAlignment.Left,
-            GutterMm = 12.5, Language = "en-US"
+            GutterMm = 12.5, Language = "en-US", FirstLineIndent = false, FirstLineIndentPt = 12.5,
+            TableCellPaddingPt = 3.5
         };
         layout.Normalize();
         Check(layout.TocDepth == 6, "docx-layout: глубина оглавления ограничивается 6");
 
         var copy = DocxLayout.FromJson(layout.ToJson());
         Check(copy.TitlePage == false && copy.Author == "ООО «Ромашка»" && copy.NumberHeadings &&
-              copy.HeaderAlignment == DocxHeaderAlignment.Left && Math.Abs(copy.GutterMm - 12.5) < 0.001 && copy.Language == "en-US",
+              copy.HeaderAlignment == DocxHeaderAlignment.Left && Math.Abs(copy.GutterMm - 12.5) < 0.001 && copy.Language == "en-US" &&
+              !copy.FirstLineIndent && Math.Abs(copy.FirstLineIndentPt - 12.5) < 0.001 && Math.Abs(copy.TableCellPaddingPt - 3.5) < 0.001,
             "docx-layout: JSON туда и обратно");
         Check(layout.ToJson().Contains("\"Left\""), "docx-layout: перечисления хранятся словами, а не числами");
 
         var partial = DocxLayout.FromJson("{\"NumberHeadings\": true, \"Unknown\": 1}");
         Check(partial.NumberHeadings && partial.TableOfContents && partial.TocDepth == 3,
             "docx-layout: недостающие поля — по умолчанию, неизвестные пропускаются");
+        Check(new DocxLayout().FirstLineIndent && Math.Abs(new DocxLayout().FirstLineIndentCm - 1.5) < 0.001 &&
+              Math.Abs(new DocxLayout().FirstLineIndentPt - DocxLayout.CmToPt(1.5)) < 0.001 &&
+              Math.Abs(new DocxLayout().TableCellPaddingPt - 0.2) < 0.001,
+            "docx-layout: красная строка включена по умолчанию (1,5 см), отступ ячеек по умолчанию 0,2 пт");
+        Check(partial.FirstLineIndent && Math.Abs(partial.FirstLineIndentCm - 1.5) < 0.001 &&
+              Math.Abs(partial.TableCellPaddingPt - 0.2) < 0.001,
+            "docx-layout: старый JSON без новых полей получает включённую красную строку 1,5 см и отступ ячеек 0,2 пт");
+        var centimeters = new DocxLayout();
+        centimeters.FirstLineIndentCm = 1.25;
+        Check(Math.Abs(centimeters.FirstLineIndentCm - 1.25) < 0.001 &&
+              Math.Abs(centimeters.FirstLineIndentPt - DocxLayout.CmToPt(1.25)) < 0.01,
+            "docx-layout: сантиметры переводятся в пункты и обратно");
+        var normalized = new DocxLayout { FirstLineIndentPt = 9999, TableCellPaddingPt = -5 };
+        normalized.Normalize();
+        Check(normalized.FirstLineIndentPt <= 600 && normalized.TableCellPaddingPt == 0,
+            "docx-layout: новые числовые поля ограничиваются допустимым диапазоном");
     }
 
     private static void DocxStyledExportChecks(string root)

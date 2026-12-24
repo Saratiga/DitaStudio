@@ -241,6 +241,12 @@ public interface IAuthorSurface
     bool HasCellSelection => false;
 
     /// <summary>
+    /// Цели общей вкладки «Атрибуты» для выделения таблицы: полная строка — её структурный элемент,
+    /// иначе выделенные ячейки. Пусто — ячейки таблицы не выделены.
+    /// </summary>
+    IReadOnlyList<DitaNode> SelectedCellProductTargets => [];
+
+    /// <summary>
     /// Границы выделенных ячеек (или ячейки под курсором) как в меню «Границы» Word: выбранные стороны показываются, а если уже все есть —
     /// убираются. Null — курсор не в CALS-таблице; true — применено; false — применено не полностью (край таблицы — только для всей длины).
     /// </summary>
@@ -262,6 +268,12 @@ public interface IAuthorSurface
     /// product на структурном элементе строки, частичная — на выделенных ячейках. false — пустое имя, нет выделения или целей.
     /// </summary>
     bool AssignProductToSelectedCells(string product) => false;
+
+    /// <summary>
+    /// Добавляет или снимает один продукт у всех целей выделения таблицы, сохраняя остальные значения product.
+    /// false — нет выделения, продукт пустой или менять нечего.
+    /// </summary>
+    bool SetSelectedCellsProduct(string product, bool present) => false;
 
     /// <summary>Делает выбранную полную строку тела шапкой таблицы (CALS или simpletable). false — выделение не подходит.</summary>
     bool MakeSelectedTableHeader() => false;

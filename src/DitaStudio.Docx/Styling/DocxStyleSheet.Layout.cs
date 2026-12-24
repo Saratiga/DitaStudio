@@ -74,7 +74,8 @@ public sealed partial class DocxStyleSheet
             Table.ExplicitBodyFill = true;
         }
 
-        var padding = td?.PaddingLeft ?? td?.PaddingTop ?? th?.PaddingLeft ?? th?.PaddingTop;
+        var padding = td?.PaddingLeft ?? td?.PaddingTop ?? th?.PaddingLeft ?? th?.PaddingTop ??
+                      table?.PaddingLeft ?? table?.PaddingTop;
         if (padding is not null)
         {
             Table.CellPaddingPt = Math.Clamp(padding.Value, 0, 72);

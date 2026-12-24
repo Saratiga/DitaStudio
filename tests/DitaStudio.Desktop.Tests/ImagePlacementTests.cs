@@ -23,7 +23,7 @@ public sealed class ImagePlacementTests
     private static DitaNode Image() => DitaNode.Element("image");
 
     [AvaloniaFact]
-    public void UnnumberedImage_WhenCursorNotInText_GoesAfterCurrentBlock_InNewParagraph()
+    public void UnnumberedImage_WhenCursorNotInText_GoesAfterCurrentBlock_AsImageBlock()
     {
         var (window, author, document) = Show(
             "<concept id=\"c\"><title>Т</title><conbody><p>Первый</p><p>Второй</p></conbody></concept>");
@@ -34,11 +34,11 @@ public sealed class ImagePlacementTests
         image.SetAttribute("href", "pic.png");
 
         Assert.True(author.Surface.InsertUnnumberedImage(image));
-        // Текстовые абзацы не тронуты; картинка — в новом абзаце после текущего блока.
+        // Текстовые абзацы не тронуты; картинка — прямым блочным <image> после текущего блока, без <p>.
         Assert.Equal(new[] { "Первый", "Второй" }, body.ElementChildren().Where(n => n.Name == "p" && n.FirstElement("image") is null).Select(n => n.InnerText).ToArray());
         var inserted = body.ElementChildren().Skip(1).First();
-        Assert.Equal("p", inserted.Name);
-        Assert.Same(image, inserted.FirstElement("image"));
+        Assert.Equal("image", inserted.Name);
+        Assert.Same(image, inserted);
         window.Close();
     }
 
@@ -56,8 +56,8 @@ public sealed class ImagePlacementTests
 
         Assert.True(author.Surface.InsertUnnumberedImage(image));
         var names = body.ElementChildren().Select(n => n.Name).ToArray();
-        Assert.Equal(new[] { "p", "p", "p" }, names);
-        Assert.Same(image, body.ElementChildren().ElementAt(1).FirstElement("image"));
+        Assert.Equal(new[] { "p", "image", "p" }, names);
+        Assert.Same(image, body.ElementChildren().ElementAt(1));
         window.Close();
     }
 

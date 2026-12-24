@@ -185,9 +185,7 @@ public sealed class ClipboardInsertionTests
 
             Assert.True(await author.PastePayloadAsync(new ClipboardPayload(Image: png)));
 
-            var wrapper = body.ElementChildren().ElementAt(1);
-            Assert.Equal("p", wrapper.Name);
-            var image = Assert.Single(wrapper.ElementChildren());
+            var image = body.ElementChildren().ElementAt(1);
             Assert.Equal("image", image.Name);
             var href = image.GetAttribute("href")!;
             Assert.StartsWith(AuthorView.ImagesFolder + "/", href);
@@ -889,9 +887,8 @@ public sealed class ClipboardInsertionTests
 
             Assert.Equal("ui boom", ex.Message);
             var inserted = body.ElementChildren().ElementAt(1);
-            Assert.Equal("p", inserted.Name);
-            var image = Assert.Single(inserted.ElementChildren());
-            Assert.Equal("image", image.Name);
+            Assert.Equal("image", inserted.Name);
+            var image = inserted;
             var href = image.GetAttribute("href")!;
             var file = Path.Combine(root, href.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(File.Exists(file));

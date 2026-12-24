@@ -42,8 +42,8 @@ public sealed class DocumentView : UserControl, IDocumentView, IDisposable
         Document = document;
         _preview = new PreviewPane(project, document, CommitPendingEdits, pdfPrinter);
         _author.Labels = Labels.ForDocument(document); // подписи разделов — по xml:lang документа, нет его — по языку интерфейса
-        _author.Load(document);
         _author.Project = project;
+        _author.Load(document); // Project нужен уже при первой сборке: от него зависит красная строка «Оформления DOCX»
         _languageChanged = (_, _) => RefreshForLanguage();
         Loc.Instance.LanguageChanged += _languageChanged;
         _author.DocumentModified += (_, _) => RaiseDirty();

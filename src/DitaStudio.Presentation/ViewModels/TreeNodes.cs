@@ -41,6 +41,24 @@ public sealed partial class ProjectTreeNode : ObservableObject
 
     public string ToolTip => File?.RelativePath ?? FolderPath ?? Name;
 
+    /// <summary>
+    /// Краткое описание файла-топика для подсказки при наведении: читается из текущей модели
+    /// (в том числе с несохранёнными правками). Нет описания или файл не топик — путь, как раньше.
+    /// </summary>
+    public string Hint
+    {
+        get
+        {
+            if (Project is null || File is not { Kind: DitaDocumentKind.Topic } file)
+            {
+                return ToolTip;
+            }
+
+            var document = Project.TryGetDocument(file.FullPath);
+            return document is null ? ToolTip : TopicShortDescription.Read(document) ?? ToolTip;
+        }
+    }
+
     public ObservableCollection<ProjectTreeNode> Children { get; } = new();
 
     [ObservableProperty]

@@ -327,6 +327,51 @@ public partial class MainWindow
         NumberedParagraphButton.Flyout = new MenuFlyout { ItemsSource = items };
     }
 
+    /// <summary>Меню межстрочного интервала как в Word: три готовых множителя, минимум/точно в пунктах и произвольный множитель в параметрах абзаца.</summary>
+    private void BuildLineSpacingMenu()
+    {
+        var items = new List<Control>
+        {
+            new MenuItem
+            {
+                Header = Loc.T("Dlg_LineHeightSingle"),
+                Command = ViewModel.Insert.SetLineHeightCommand,
+                CommandParameter = "single"
+            },
+            new MenuItem
+            {
+                Header = Loc.T("Dlg_LineHeightOneAndHalf"),
+                Command = ViewModel.Insert.SetLineHeightCommand,
+                CommandParameter = "1_5"
+            },
+            new MenuItem
+            {
+                Header = Loc.T("Dlg_LineHeightDouble"),
+                Command = ViewModel.Insert.SetLineHeightCommand,
+                CommandParameter = "double"
+            },
+            new Separator(),
+            new MenuItem
+            {
+                Header = Loc.T("Dlg_LineHeightAtLeastMenu"),
+                Command = ViewModel.Insert.SetLineHeightCommand,
+                CommandParameter = "min"
+            },
+            new MenuItem
+            {
+                Header = Loc.T("Dlg_LineHeightExactMenu"),
+                Command = ViewModel.Insert.SetLineHeightCommand,
+                CommandParameter = "exact"
+            },
+            new MenuItem
+            {
+                Header = Loc.T("Dlg_LineHeightMultipleMenu"),
+                Command = ViewModel.Insert.ParagraphSettingsCommand
+            }
+        };
+        LineSpacingButton.Flyout = new MenuFlyout { ItemsSource = items };
+    }
+
     /// <summary>
     /// Меню стрелки у кнопки маркированного списка: выбор маркера для списка под курсором (класс marker-… на ul) — от кружка
     /// до «без маркера»; сама иконка кнопки вставляет список (в пункте списка — вложенный).
